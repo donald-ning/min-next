@@ -4336,6 +4336,7 @@ dependencies = [
  "storage",
  "tracing",
  "tracing-subscriber",
+ "ureq",
 ]
 
 [[package]]

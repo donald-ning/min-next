@@ -43,13 +43,14 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `tabs.rs` / `tasks.rs` | tab lifecycle/reorder and task operations |
 | `chrome.rs` / `render.rs` | title bar and the root view layout |
 | `search_panel.rs` | suggestion panel, bang autocomplete, `!history`/`!bookmarks` |
+| `instant.rs` | DuckDuckGo instant-answer fetch/parse and the generation-guarded request |
 | `task_sheet.rs` | full-window task sheet |
 | `find.rs` / `palette.rs` / `settings.rs` / `menu.rs` | find bar, palette, settings sheet, menus/focus mode |
 | `suggestions/` | `mod` (types/collect), `plugins`, `bangs`, `calculator`, `places`, `tests` |
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
-Tests live in all three crates: 5 in `browser-engine` (mock contract incl. synthetic find, zoom storage and page focus), 15 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution; zoom step/level math; script parsing) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
+Tests live in all three crates: 5 in `browser-engine` (mock contract incl. synthetic find, zoom storage and page focus), 20 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution; zoom step/level math; script parsing; instant-answer parsing and URL detection) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
 
 ## Updating dependencies
 
@@ -62,7 +63,7 @@ cargo update                      # move Cargo.lock to the latest compatible ver
 cargo run -p min-next-app         # confirm the window still opens
 ```
 
-`cargo update` only moves within the semver ranges of the manifests. Packages it prints as `Unchanged X (available: Y)` are held back by another crate's requirement and cannot be bumped without changing that crate. Last refreshed 2026-11-26: `gpui-kit` 0.11.0, `anyhow` 1.0.105, `thiserror` 2.0.21, `tracing` 0.1.44, `tracing-subscriber` 0.3.23, `serde` 1.0.229, `serde_json` 1.0.154.
+`cargo update` only moves within the semver ranges of the manifests. Packages it prints as `Unchanged X (available: Y)` are held back by another crate's requirement and cannot be bumped without changing that crate. Last refreshed 2026-11-26: `gpui-kit` 0.11.0, `anyhow` 1.0.105, `thiserror` 2.0.21, `tracing` 0.1.44, `tracing-subscriber` 0.3.23, `serde` 1.0.229, `serde_json` 1.0.154, `ureq` 3.5.2 (rustls/ring, gzip, webpki roots; no cookies).
 
 A GPUI / GPUI Kit bump is a UI change, not just a dependency change: re-run the app and check the window after it.
 

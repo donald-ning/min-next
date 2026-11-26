@@ -22,6 +22,7 @@ mod editor;
 mod find;
 #[cfg(target_os = "macos")]
 mod icon;
+mod instant;
 mod menu;
 mod navigation;
 mod palette;
@@ -102,6 +103,10 @@ pub(crate) struct Shell {
     renaming: Option<usize>,
     mode: Mode,
     query: String,
+    /// DuckDuckGo instant answer for the current editor text.
+    instant: Option<instant::InstantAnswer>,
+    instant_query: String,
+    instant_generation: u64,
     hovered_tab: Option<usize>,
     hovered_place: Option<usize>,
     /// Find-in-page bar (Min's `js/findinpage.js`).

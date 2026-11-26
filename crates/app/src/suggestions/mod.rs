@@ -92,7 +92,7 @@ fn encode_query(text: &str) -> String {
 }
 
 /// `encodeURIComponent` equivalent for custom bang redirects (space is `%20`).
-fn encode_component(text: &str) -> String {
+pub(crate) fn encode_component(text: &str) -> String {
     encode(text, "%20")
 }
 

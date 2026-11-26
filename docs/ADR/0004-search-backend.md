@@ -1,6 +1,6 @@
 # ADR 0004: Replaceable full-text search
 
-Status: accepted; FTS5 implemented for history in `storage` schema v2 (2026-11-26). Bookmarks, page bodies and instant answers still ahead; Tantivy remains the replaceable backend.
+Status: accepted; FTS5 implemented for history in `storage` schema v2 (2026-11-26). Bookmarks and page bodies still ahead; instant answers are fetched live from DuckDuckGo (`app/src/instant.rs`, `ureq`) rather than indexed, so they no longer depend on this backend. Tantivy remains the replaceable backend.
 
 ## Context
 

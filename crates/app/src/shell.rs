@@ -32,6 +32,7 @@ impl Shell {
                 shell.query = shell.input.read(cx).value().to_string();
                 shell.calculator_copied = false;
                 shell.hovered_place = None;
+                shell.request_instant(cx);
                 cx.notify();
             }
             _ => {}
@@ -227,6 +228,9 @@ impl Shell {
             } else {
                 String::new()
             },
+            instant: None,
+            instant_query: String::new(),
+            instant_generation: 0,
             hovered_tab: None,
             hovered_place: None,
             find_open: false,

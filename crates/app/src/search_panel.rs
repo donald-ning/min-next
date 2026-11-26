@@ -107,11 +107,58 @@ impl Shell {
             plugins.push(&search_plugin);
         }
         let results = collect(&plugins, &query, if empty { 5 } else { 6 });
-        if results.is_empty() {
+        let instant = self.current_instant(&query).cloned();
+        if results.is_empty() && instant.is_none() {
             return None;
         }
 
         let mut rows: Vec<AnyElement> = Vec::new();
+        if let Some(answer) = instant {
+            let url = answer.url.clone();
+            rows.push(
+                div()
+                    .id("suggest-instant")
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .px(px(9.))
+                    .py(px(8.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(
+                        cx.listener(move |shell, _, _window, cx| shell.commit_location(&url, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(answer.title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(TEXT_DIM))
+                                    .child("Results from DuckDuckGo"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .max_h(px(34.))
+                            .overflow_hidden()
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(answer.description),
+                    )
+                    .into_any_element(),
+            );
+        }
         for (index, suggestion) in results.iter().enumerate() {
             let row = if suggestion.kind == SuggestionKind::Calculator {
                 let copied = self.calculator_copied;
