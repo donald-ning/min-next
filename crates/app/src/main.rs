@@ -57,7 +57,8 @@ actions!([
     ToggleTasks,
     NextTask,
     PrevTask,
-    ToggleBookmark
+    ToggleBookmark,
+    NewPrivateTab
 ]);
 
 /// Min's navbar is 36 px tall on macOS (36 + control-space-top elsewhere).
@@ -205,6 +206,7 @@ enum Mode {
 
 #[derive(Clone)]
 struct DraggedTab {
+    task: TaskId,
     from: usize,
     title: String,
 }
@@ -235,6 +237,7 @@ struct TabInfo {
     is_loading: bool,
     can_go_back: bool,
     can_go_forward: bool,
+    private: bool,
 }
 
 impl TabInfo {
@@ -250,6 +253,7 @@ impl TabInfo {
             is_loading: false,
             can_go_back: false,
             can_go_forward: false,
+            private: false,
         }
     }
 }
@@ -264,6 +268,8 @@ struct Task {
     active: usize,
     collapsed: bool,
     created_at: i64,
+    /// Per-task restore stack (Min keeps this on the task).
+    closed: Vec<(String, String)>,
 }
 
 impl Task {
@@ -275,6 +281,7 @@ impl Task {
             active: 0,
             collapsed: false,
             created_at: now_epoch(),
+            closed: Vec::new(),
         }
     }
 }
@@ -321,7 +328,6 @@ struct Shell {
     query: String,
     hovered_tab: Option<usize>,
     last_wheel_close: Option<std::time::Instant>,
-    closed: Vec<(String, String)>,
     storage: Option<Storage>,
     persisted_signature: Option<String>,
     input: Entity<InputState>,
@@ -388,6 +394,7 @@ impl Shell {
                             if !tab.title.is_empty() {
                                 info.title = tab.title;
                             }
+                            info.private = tab.private;
                             info
                         })
                         .collect();
@@ -407,6 +414,7 @@ impl Shell {
                         active,
                         collapsed: stored.collapsed,
                         created_at: stored.created_at,
+                        closed: Vec::new(),
                     });
                 }
                 let selected = workspace
@@ -453,7 +461,6 @@ impl Shell {
             query: String::new(),
             hovered_tab: None,
             last_wheel_close: None,
-            closed: Vec::new(),
             storage,
             persisted_signature: None,
             input,
@@ -500,7 +507,10 @@ impl Shell {
                 task.id, task.name, task.tabs[task.active].id
             ));
             for tab in &task.tabs {
-                signature.push_str(&format!("{}:{}:{}|", tab.id, tab.url, tab.title));
+                signature.push_str(&format!(
+                    "{}:{}:{}:{}|",
+                    tab.id, tab.url, tab.title, tab.private
+                ));
             }
             signature.push('#');
         }
@@ -534,6 +544,7 @@ impl Shell {
                             id: tab.id,
                             url: tab.url.clone(),
                             title: tab.title.clone(),
+                            private: tab.private,
                         })
                         .collect(),
                     active_tab_id: Some(task.tabs[task.active].id),
@@ -572,13 +583,26 @@ impl Shell {
     }
 
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_with(false, window, cx);
+    }
+
+    fn new_private_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_with(true, window, cx);
+    }
+
+    fn new_tab_with(&mut self, private: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.blocked_in_focus(cx) {
             return;
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let task = self.task_mut();
-        task.tabs.push(TabInfo::new(id, ""));
+        let mut tab = TabInfo::new(id, "");
+        tab.private = private;
+        if private {
+            tab.title = "New Private Tab".into();
+        }
+        task.tabs.push(tab);
         task.active = task.tabs.len() - 1;
         self.commands
             .borrow_mut()
@@ -618,7 +642,8 @@ impl Shell {
         let removed = self.task_mut().tabs.remove(index);
         let tab = removed.id;
         if !removed.url.is_empty() {
-            self.closed
+            let task = self.task_mut();
+            task.closed
                 .push((removed.url.clone(), removed.title.clone()));
         }
         self.commands.borrow_mut().push(Command::Close { tab });
@@ -682,6 +707,69 @@ impl Shell {
         if active > 0 {
             self.move_tab(active, active - 1, cx);
         }
+    }
+
+    /// Moves a tab from one task to another (Min drag-between-task containers).
+    /// The tab is appended to the destination; an emptied source keeps a new tab.
+    fn move_tab_across(
+        &mut self,
+        from_task_id: TaskId,
+        from_index: usize,
+        to_task_id: TaskId,
+        cx: &mut Context<Self>,
+    ) {
+        if from_task_id == to_task_id {
+            return;
+        }
+        let Some(from_pos) = self.tasks.iter().position(|task| task.id == from_task_id) else {
+            return;
+        };
+        let Some(to_pos) = self.tasks.iter().position(|task| task.id == to_task_id) else {
+            return;
+        };
+        if from_index >= self.tasks[from_pos].tabs.len() {
+            return;
+        }
+        let was_selected = from_pos == self.selected;
+        let old_active = self.tasks[from_pos].active;
+        let tab = self.tasks[from_pos].tabs.remove(from_index);
+        let moved_id = tab.id;
+
+        let source = &mut self.tasks[from_pos];
+        if source.tabs.is_empty() {
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            source.tabs.push(TabInfo::new(id, ""));
+            source.active = 0;
+        } else if from_index < source.active {
+            source.active -= 1;
+        } else if source.active >= source.tabs.len() {
+            source.active = source.tabs.len() - 1;
+        }
+
+        self.tasks[to_pos].tabs.push(tab);
+
+        if was_selected && from_index == old_active {
+            let source = &self.tasks[from_pos];
+            let new_active = source.tabs[source.active].id;
+            let url = source.tabs[source.active].url.clone();
+            let target = if url.is_empty() {
+                "about:blank".to_string()
+            } else {
+                url
+            };
+            self.commands
+                .borrow_mut()
+                .push(Command::Close { tab: moved_id });
+            self.commands
+                .borrow_mut()
+                .push(Command::Activate { tab: new_active });
+            self.commands.borrow_mut().push(Command::Navigate {
+                tab: new_active,
+                url: target,
+            });
+        }
+        cx.notify();
     }
 
     fn move_tab_right(&mut self, cx: &mut Context<Self>) {
@@ -788,7 +876,7 @@ impl Shell {
         if self.blocked_in_focus(cx) {
             return;
         }
-        let Some((url, title)) = self.closed.pop() else {
+        let Some((url, title)) = self.task_mut().closed.pop() else {
             return;
         };
         let id = self.next_tab_id;
@@ -1135,10 +1223,11 @@ impl Shell {
             tab.can_go_forward = state.can_go_forward;
         } else {
             tab.is_loading = false;
-            if let Some(storage) = &self.storage {
-                if let Err(error) = storage.record_visit(&tab.url, &tab.title) {
-                    tracing::debug!("history: {error}");
-                }
+            if !tab.private
+                && let Some(storage) = &self.storage
+                && let Err(error) = storage.record_visit(&tab.url, &tab.title)
+            {
+                tracing::debug!("history: {error}");
             }
         }
     }
@@ -1190,6 +1279,7 @@ impl Shell {
         let active = self.active_index();
         let mode = self.mode;
         let hovered = self.hovered_tab;
+        let current_task_id = self.task().id;
 
         let middle = match mode {
             Mode::Tabs => {
@@ -1208,8 +1298,15 @@ impl Shell {
                             .as_ref()
                             .and_then(|storage| storage.is_bookmarked(&tab.url).ok())
                             .unwrap_or(false);
-                        let label = if bookmarked && !label.is_empty() {
-                            format!("★ {label}")
+                        let marker = if tab.private {
+                            "⊘"
+                        } else if bookmarked {
+                            "★"
+                        } else {
+                            ""
+                        };
+                        let label = if !marker.is_empty() && !label.is_empty() {
+                            format!("{marker} {label}")
                         } else {
                             label
                         };
@@ -1257,6 +1354,7 @@ impl Shell {
                             }))
                             .on_drag(
                                 DraggedTab {
+                                    task: current_task_id,
                                     from: index,
                                     title: label.clone(),
                                 },
@@ -1408,13 +1506,14 @@ impl Shell {
         let open_tabs: Vec<Suggestion> = self
             .tabs()
             .iter()
-            .filter(|tab| !tab.url.is_empty() && tab.url != "about:blank")
+            .filter(|tab| !tab.private && !tab.url.is_empty() && tab.url != "about:blank")
             .map(|tab| Suggestion {
                 title: tab.title.clone(),
                 url: tab.url.clone(),
                 kind: SuggestionKind::OpenTab,
             })
             .collect();
+        let calculator_plugin = CalculatorPlugin;
         let history_plugin = HistoryPlugin {
             storage: self.storage.as_ref(),
         };
@@ -1422,11 +1521,14 @@ impl Shell {
             storage: self.storage.as_ref(),
         };
         let tabs_plugin = OpenTabsPlugin { tabs: &open_tabs };
+        let bang_plugin = BangPlugin;
         let search_plugin = SearchPlugin;
-        let plugins: [&dyn SuggestionPlugin; 4] = [
+        let plugins: [&dyn SuggestionPlugin; 6] = [
+            &calculator_plugin,
             &history_plugin,
             &bookmark_plugin,
             &tabs_plugin,
+            &bang_plugin,
             &search_plugin,
         ];
         let results = collect(&plugins, &query, if empty { 5 } else { 6 });
@@ -1717,6 +1819,11 @@ impl Shell {
                     } else {
                         tab.title.clone()
                     };
+                    let title = if tab.private {
+                        format!("⊘ {title}")
+                    } else {
+                        title
+                    };
                     rows.push(
                         div()
                             .id(("task-tab", task_index * 50 + tab_index))
@@ -1732,6 +1839,17 @@ impl Shell {
                                 shell.select_task(task_index, window, cx);
                                 shell.activate(tab_index, window, cx);
                             }))
+                            .on_drag(
+                                DraggedTab {
+                                    task: task.id,
+                                    from: tab_index,
+                                    title: title.clone(),
+                                },
+                                move |dragged: &DraggedTab, _offset, _window, cx| {
+                                    let title = dragged.title.clone();
+                                    cx.new(|_| DragGhost { title })
+                                },
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -1753,6 +1871,7 @@ impl Shell {
                 }
             }
 
+            let task_id = task.id;
             sections.push(
                 div()
                     .flex()
@@ -1760,6 +1879,11 @@ impl Shell {
                     .pt(px(6.))
                     .child(header)
                     .children(rows)
+                    .on_drop(
+                        cx.listener(move |shell, dragged: &DraggedTab, _window, cx| {
+                            shell.move_tab_across(dragged.task, dragged.from, task_id, cx)
+                        }),
+                    )
                     .into_any_element(),
             );
         }
@@ -1866,6 +1990,12 @@ impl Shell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.menu_open = false;
                     shell.new_tab(window, cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-new-private-tab", "New Private Tab", "⇧⌘P")
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.menu_open = false;
+                    shell.new_private_tab(window, cx);
                 }))
                 .into_any_element(),
             menu_row("menu-new-task", "New Task", "⌘N")
@@ -2051,6 +2181,11 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &MoveTabRight, _window, cx| shell.move_tab_right(cx)))
             .on_action(cx.listener(|shell, _: &NewTask, window, cx| shell.new_task(window, cx)))
             .on_action(
+                cx.listener(|shell, _: &NewPrivateTab, window, cx| {
+                    shell.new_private_tab(window, cx)
+                }),
+            )
+            .on_action(
                 cx.listener(|shell, _: &ToggleTasks, window, cx| shell.toggle_overlay(window, cx)),
             )
             .on_action(cx.listener(|shell, _: &NextTask, window, cx| shell.next_task(window, cx)))
@@ -2183,6 +2318,7 @@ fn main() {
             KeyBinding::new("alt-cmd-shift-left", MoveTabLeft, None),
             KeyBinding::new("alt-cmd-shift-right", MoveTabRight, None),
             KeyBinding::new("cmd-d", ToggleBookmark, None),
+            KeyBinding::new("shift-cmd-p", NewPrivateTab, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),

@@ -11,7 +11,7 @@ use thiserror::Error;
 use tracing::debug;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 5;
+pub const SCHEMA_VERSION: i32 = 6;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -41,6 +41,8 @@ pub struct WorkspaceTab {
     pub id: u64,
     pub url: String,
     pub title: String,
+    /// Private tabs never enter history or suggestions.
+    pub private: bool,
 }
 
 /// Min-style task group: named tabs with a selected tab.
@@ -60,6 +62,10 @@ pub struct Workspace {
     pub tasks: Vec<WorkspaceTask>,
     pub selected_task_id: Option<u64>,
 }
+
+const SCHEMA_V6: &str = r#"
+ALTER TABLE tabs ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+"#;
 
 const SCHEMA_V5: &str = r#"
 CREATE TABLE IF NOT EXISTS bookmarks (
@@ -271,13 +277,14 @@ impl Storage {
             )?;
             for (tab_position, tab) in task.tabs.iter().enumerate() {
                 transaction.execute(
-                    "INSERT INTO tabs (id, task_id, url, title, position) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO tabs (id, task_id, url, title, position, private) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         tab.id as i64,
                         task.id as i64,
                         tab.url,
                         tab.title,
-                        tab_position as i64
+                        tab_position as i64,
+                        tab.private as i64
                     ],
                 )?;
             }
@@ -317,9 +324,9 @@ impl Storage {
             return Ok(None);
         }
 
-        let mut tab_statement = self
-            .conn
-            .prepare("SELECT id, url, title FROM tabs WHERE task_id = ?1 ORDER BY position ASC")?;
+        let mut tab_statement = self.conn.prepare(
+            "SELECT id, url, title, private FROM tabs WHERE task_id = ?1 ORDER BY position ASC",
+        )?;
         let mut tasks = Vec::with_capacity(task_rows.len());
         for (id, name, active_tab_id, collapsed, created_at) in task_rows {
             let tabs: Vec<WorkspaceTab> = tab_statement
@@ -328,6 +335,7 @@ impl Storage {
                         id: row.get::<_, i64>(0)? as u64,
                         url: row.get(1)?,
                         title: row.get(2)?,
+                        private: row.get::<_, i64>(3)? != 0,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -496,6 +504,14 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         transaction.commit()?;
         current = 5;
         debug!("storage: migrated schema to v5 (bookmarks)");
+    }
+    if current < 6 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V6)?;
+        transaction.pragma_update(None, "user_version", 6)?;
+        transaction.commit()?;
+        current = 6;
+        debug!("storage: migrated schema to v6 (private tabs)");
     }
     let _ = current;
     Ok(())
@@ -667,11 +683,13 @@ mod tests {
                             id: 1,
                             url: "https://example.com/".into(),
                             title: "Example Domain".into(),
+                            private: false,
                         },
                         WorkspaceTab {
                             id: 2,
                             url: "https://niagara.example/".into(),
                             title: "Niagara".into(),
+                            private: true,
                         },
                     ],
                     active_tab_id: Some(2),
@@ -685,6 +703,7 @@ mod tests {
                         id: 3,
                         url: String::new(),
                         title: "New Tab".into(),
+                        private: false,
                     }],
                     active_tab_id: None,
                     collapsed: true,
@@ -710,6 +729,7 @@ mod tests {
                 id: 1,
                 url: "https://a.example/".into(),
                 title: "A".into(),
+                private: false,
             }],
             active_tab_id: Some(1),
             collapsed: false,
@@ -722,6 +742,7 @@ mod tests {
             id: 2,
             url: "https://b.example/".into(),
             title: "B".into(),
+            private: false,
         });
         storage.save_workspace(&workspace).unwrap();
 
