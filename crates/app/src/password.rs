@@ -190,6 +190,16 @@ impl Shell {
             .map(|tab| (tab.url.clone(), tab.private))
     }
 
+    /// Everything needed to build a browser for a tab that is not active
+    /// (background links): its private flag and per-tab zoom factor.
+    pub(crate) fn background_tab_info(&self, tab_id: TabId) -> Option<(bool, f64)> {
+        self.tasks
+            .iter()
+            .flat_map(|task| task.tabs.iter())
+            .find(|tab| tab.id == tab_id)
+            .map(|tab| (tab.private, crate::types::zoom_level(tab.zoom)))
+    }
+
     pub(crate) fn toggle_passwords(&mut self, cx: &mut Context<Self>) {
         self.passwords_open = !self.passwords_open;
         self.settings_open = false;

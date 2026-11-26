@@ -594,6 +594,31 @@ fn main() {
                     }
                 }
 
+                // Background tabs (a link opened with the background
+                // disposition) queue their URL but get no view from `ensure`,
+                // which only handles the active tab.
+                if task_engine.borrow().is_ready()
+                    && !views.queued_tabs().is_empty()
+                    && let Ok(Some((parent, bounds))) =
+                        window.update(cx, |_view, window, _| view_placement(window))
+                {
+                    for tab in views.queued_tabs() {
+                        let Some((private, factor)) = entity
+                            .update(cx, |shell, _cx| shell.background_tab_info(tab))
+                        else {
+                            continue;
+                        };
+                        views.prepare_hidden(
+                            &mut **task_engine.borrow_mut(),
+                            parent,
+                            bounds,
+                            private,
+                            factor,
+                            tab,
+                        );
+                    }
+                }
+
                 if tick % 8 == 0
                     && let Ok(Some((_, bounds))) =
                         window.update(cx, |_view, window, _| view_placement(window))

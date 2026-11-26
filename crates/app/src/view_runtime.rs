@@ -15,6 +15,8 @@ pub(crate) const MAX_LIVE_VIEWS: usize = 10;
 pub(crate) struct ViewRuntime {
     active: Option<TabId>,
     live: BTreeSet<TabId>,
+    /// Tabs whose browser is currently shown (blank tabs stay hidden).
+    visible: BTreeSet<TabId>,
     pending: BTreeMap<TabId, String>,
     bounds: Option<ViewRect>,
     last_used: BTreeMap<TabId, u64>,
@@ -33,6 +35,7 @@ impl ViewRuntime {
         Self {
             active: None,
             live: BTreeSet::new(),
+            visible: BTreeSet::new(),
             pending: BTreeMap::new(),
             bounds: None,
             last_used: BTreeMap::new(),
@@ -43,6 +46,10 @@ impl ViewRuntime {
 
     pub(crate) fn active(&self) -> Option<TabId> {
         self.active
+    }
+
+    pub(crate) fn is_visible(&self, tab: TabId) -> bool {
+        self.visible.contains(&tab)
     }
 
     fn touch(&mut self, tab: TabId) {
@@ -102,6 +109,12 @@ impl ViewRuntime {
             if let Err(error) = engine.navigate(tab, url) {
                 tracing::debug!("navigate {tab}: {error}");
             }
+            // A tab created blank keeps its browser hidden so the GPUI new-tab
+            // page shows; the first real navigation brings it to the front.
+            if self.active == Some(tab) && url != "about:blank" && !self.is_visible(tab) {
+                let _ = engine.set_visible(tab, true);
+                self.visible.insert(tab);
+            }
         } else {
             tracing::debug!("tab {tab}: queue {url}");
             self.pending.insert(tab, url.to_string());
@@ -148,20 +161,75 @@ impl ViewRuntime {
         self.live.insert(tab);
         self.touch(tab);
         self.bounds = Some(bounds);
-        let _ = engine.set_visible(tab, true);
-        let _ = engine.set_zoom_level(tab, zoom_level);
-        let _ = engine.set_focus(tab, !editor_open);
-        let url = self
+        let pending = self
             .pending
             .remove(&tab)
             .unwrap_or_else(|| fallback_url.to_string());
-        let url = if url.is_empty() { "about:blank" } else { &url };
+        let url = if pending.is_empty() {
+            "about:blank"
+        } else {
+            pending.as_str()
+        };
+        // A blank tab shows the GPUI new-tab page, which is painted above the
+        // CEF sibling; showing the browser would cover it with about:blank's
+        // backdrop. It is revealed on the first real navigation.
+        let blank = url == "about:blank";
+        let _ = engine.set_visible(tab, !blank);
+        let _ = engine.set_zoom_level(tab, zoom_level);
+        let _ = engine.set_focus(tab, !editor_open && !blank);
         if let Err(error) = engine.navigate(tab, url) {
             tracing::warn!("navigation failed: {error}");
         }
         tracing::info!("tab {tab}: view attached; navigating to {url}");
         self.evict_over_limit(engine);
         true
+    }
+
+    /// Creates a view for a tab that is not the active one, then hides it.
+    /// Background links (Min's `openInBackground`) need a real browser or their
+    /// queued URL would never load. Unlike `ensure` this never touches focus or
+    /// visibility state of the active tab.
+    pub(crate) fn prepare_hidden(
+        &mut self,
+        engine: &mut dyn BrowserEngine,
+        parent: ParentView,
+        bounds: ViewRect,
+        private: bool,
+        zoom_level: f64,
+        tab: TabId,
+    ) -> bool {
+        if self.live.contains(&tab) || self.active == Some(tab) {
+            return false;
+        }
+        match engine.create_browser(tab, parent, bounds, private) {
+            Ok(()) => {}
+            Err(BrowserError::NotInitialized) => return false,
+            Err(error) => {
+                tracing::warn!("tab {tab}: background browser creation failed: {error}");
+                return false;
+            }
+        }
+        self.live.insert(tab);
+        self.touch(tab);
+        self.bounds = Some(bounds);
+        let _ = engine.set_visible(tab, false);
+        let _ = engine.set_focus(tab, false);
+        let _ = engine.set_zoom_level(tab, zoom_level);
+        let url = self.pending.remove(&tab).unwrap_or_default();
+        if !url.is_empty() {
+            if let Err(error) = engine.navigate(tab, &url) {
+                tracing::warn!("tab {tab}: background navigation failed: {error}");
+            } else {
+                tracing::info!("tab {tab}: background view attached; loading {url}");
+            }
+        }
+        self.evict_over_limit(engine);
+        true
+    }
+
+    /// Tabs with a queued URL but no browser yet, oldest first.
+    pub(crate) fn queued_tabs(&self) -> Vec<TabId> {
+        self.pending.keys().copied().collect()
     }
 
     /// Applies a host size change to every live view. No-op while the content
@@ -194,6 +262,29 @@ mod tests {
         );
     }
 
+    /// A blank tab must not show its browser: the visible CEF sibling would
+    /// cover the GPUI new-tab page with about:blank's black backdrop, which is
+    /// what made a fresh window look empty.
+    #[test]
+    fn blank_tab_keeps_its_view_hidden_until_it_navigates() {
+        let mut engine = MockBrowserEngine::default();
+        let mut views = ViewRuntime::default();
+
+        views.activate(&mut engine, 1);
+        assert!(!views.is_visible(1));
+        ensure(&mut views, &mut engine, "about:blank");
+
+        assert_eq!(
+            engine.is_visible(1),
+            Some(false),
+            "a blank tab leaves the page area to the new-tab page"
+        );
+
+        views.navigate(&mut engine, 1, "https://example.com");
+        assert_eq!(engine.is_visible(1), Some(true), "the page shows up");
+        assert_eq!(engine.navigation_count(1), 2);
+    }
+
     #[test]
     fn switching_keeps_the_page_and_does_not_reload() {
         let mut engine = MockBrowserEngine::default();
@@ -214,6 +305,57 @@ mod tests {
         assert_eq!(engine.navigation_count(1), 1, "tab 1 must not reload");
         assert_eq!(engine.navigation_count(2), 1);
         assert_eq!(views.active(), Some(1));
+    }
+
+    /// A background link (Min's `openInBackground`) must load without stealing
+    /// the selection or the visible view.
+    #[test]
+    fn background_tab_loads_hidden_without_stealing_the_selection() {
+        let mut engine = MockBrowserEngine::default();
+        let mut views = ViewRuntime::default();
+
+        views.activate(&mut engine, 1);
+        ensure(&mut views, &mut engine, "https://active.example");
+
+        // Queued while tab 2 has no browser: nothing loads yet.
+        views.navigate(&mut engine, 2, "https://background.example");
+        assert_eq!(views.queued_tabs(), vec![2]);
+
+        let created = views.prepare_hidden(
+            &mut engine,
+            ParentView::NONE,
+            ViewRect::default(),
+            false,
+            0.0,
+            2,
+        );
+
+        assert!(created, "the background tab needs a real browser");
+        assert_eq!(engine.navigation_count(2), 1, "the queued URL must load");
+        assert_eq!(engine.is_visible(2), Some(false), "it stays hidden");
+        assert_eq!(engine.is_visible(1), Some(true));
+        assert_eq!(views.active(), Some(1), "the active tab must not change");
+        assert!(views.queued_tabs().is_empty());
+    }
+
+    #[test]
+    fn background_prepare_skips_the_active_tab() {
+        let mut engine = MockBrowserEngine::default();
+        let mut views = ViewRuntime::default();
+        views.activate(&mut engine, 1);
+        ensure(&mut views, &mut engine, "https://active.example");
+
+        assert!(
+            views.prepare_hidden(
+                &mut engine,
+                ParentView::NONE,
+                ViewRect::default(),
+                false,
+                0.0,
+                1,
+            ) == false
+        );
+        assert_eq!(engine.navigation_count(1), 1);
     }
 
     #[test]

@@ -45,6 +45,25 @@ pub(super) fn send_to_back(handle: *mut c_void) {
     }
 }
 
+/// Asks AppKit to redraw the browser view now.
+///
+/// CEF's compositor does not paint its first frame while the host window is
+/// inactive: a launch from the Dock or a script leaves the page area black until
+/// the window is focused. Marking the layer dirty forces that frame out as soon
+/// as the window can draw.
+pub(super) fn force_redraw(handle: *mut c_void) {
+    let Some(view) = view(handle) else {
+        return;
+    };
+    unsafe {
+        let _: () = objc2::msg_send![view, setNeedsDisplay: Bool::new(true)];
+        let layer: *mut AnyObject = objc2::msg_send![view, layer];
+        if !layer.is_null() {
+            let _: () = objc2::msg_send![layer, setNeedsDisplay];
+        }
+    }
+}
+
 pub(super) fn set_frame(handle: *mut c_void, bounds: ViewRect) {
     let Some(view) = view(handle) else {
         return;
