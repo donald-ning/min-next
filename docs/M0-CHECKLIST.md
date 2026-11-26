@@ -103,7 +103,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 6 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Visual fidelity still needs a human look at the window.
 - Tasks (same day): the shell now models Min's task groups (`Task { id, name, tabs, active }`) instead of a flat tab list. The task sheet (Shift+Cmd+E or the "≡" button) covers the window with per-task tab rows (title left, URL right), a trash button per task and a New Task bar; Cmd+N creates a task and enters edit mode, Cmd+] / Cmd+[ switch tasks, clicking a row selects that task and tab, Esc closes the sheet. The engine still hosts only the selected task's active tab (switching closes and reattaches the CEF view).
 - Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 6 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Task interactions are not covered by automated tests.
-- Remaining for tasks: task search box, rename/collapse, dates/favicons, persistence (schema v3), private tabs, task-level closed-tab history, drag tabs between tasks.
+- Task persistence (same day): storage schema v3 adds `tasks`, `tabs` (FK to tasks, cascade delete) and a `meta` table for the selected task. The app restores the workspace on launch and writes it back through a structural signature check every ~480 ms (only when tasks, order, URLs or titles changed; full replace in one transaction).
+- Verified: 9 storage tests pass (workspace round-trip, replace-on-save, empty load, plus v1→v3 migration); a hand-inserted second task was restored on the next launch (`tab 10: view attached; navigating to https://niagara.example/`); mock and CEF runs stable with clean `SIGTERM`.
+- Remaining for tasks: task search box, rename/collapse, dates/favicons, private tabs, task-level closed-tab history, drag tabs between tasks.
 - Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1

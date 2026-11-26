@@ -1,6 +1,6 @@
 # ADR 0003: SQLite as the primary store
 
-Status: accepted; schema v1 implemented (history) on 2026-11-26; driver `rusqlite` (bundled).
+Status: accepted; schema v3 implemented on 2026-11-26 (history + FTS5 + task workspace); driver `rusqlite` (bundled).
 
 ## Context
 
@@ -10,7 +10,7 @@ Bookmarks, history, sessions, settings and download metadata need a local, trans
 
 SQLite is the authoritative store for bookmarks, history, sessions, settings and download metadata.
 
-- Access goes through the `storage` crate; UI code never writes SQL. Schema v1 lives in `crates/storage/src/lib.rs` with versioned migrations (`PRAGMA user_version`).
+- Access goes through the `storage` crate; UI code never writes SQL. Versioned migrations (`PRAGMA user_version`) live in `crates/storage/src/lib.rs`: v1 history, v2 FTS5, v3 task/tab workspace.
 - Driver: `rusqlite` with the bundled SQLite build — no system dependency, synchronous API fits the current single-connection, main-thread workload.
 - Schema changes are versioned migrations, and the schema version is checked at startup.
 - The connection strategy (single connection, pool or dedicated thread) is decided in a concurrency prototype; no long transactions on the UI event thread.

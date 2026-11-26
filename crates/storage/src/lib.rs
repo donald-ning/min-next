@@ -5,13 +5,13 @@
 //! here is a LIKE-based prefix/contains match that mirrors what the search panel
 //! needs today.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use thiserror::Error;
 use tracing::debug;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 3;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -28,6 +28,50 @@ pub struct HistoryEntry {
     pub url: String,
     pub title: String,
 }
+
+/// A tab as persisted in the task workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceTab {
+    pub id: u64,
+    pub url: String,
+    pub title: String,
+}
+
+/// Min-style task group: named tabs with a selected tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceTask {
+    pub id: u64,
+    pub name: String,
+    pub tabs: Vec<WorkspaceTab>,
+    pub active_tab_id: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Workspace {
+    pub tasks: Vec<WorkspaceTask>,
+    pub selected_task_id: Option<u64>,
+}
+
+const SCHEMA_V3: &str = r#"
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    active_tab_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS tabs (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    url TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tabs_task ON tabs(task_id, position);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#;
 
 const SCHEMA_V2: &str = r#"
 CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(
@@ -80,6 +124,7 @@ impl Storage {
 
     pub fn open_in_memory() -> Result<Self, StorageError> {
         let mut conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
         migrate(&mut conn)?;
         Ok(Self { conn })
     }
@@ -182,6 +227,99 @@ impl Storage {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Replaces the persisted task workspace (tasks, ordered tabs, selection).
+    pub fn save_workspace(&mut self, workspace: &Workspace) -> Result<(), StorageError> {
+        let transaction = self.conn.transaction()?;
+        transaction.execute("DELETE FROM tabs", [])?;
+        transaction.execute("DELETE FROM tasks", [])?;
+        for (position, task) in workspace.tasks.iter().enumerate() {
+            transaction.execute(
+                "INSERT INTO tasks (id, name, position, active_tab_id) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    task.id as i64,
+                    task.name,
+                    position as i64,
+                    task.active_tab_id.map(|id| id as i64)
+                ],
+            )?;
+            for (tab_position, tab) in task.tabs.iter().enumerate() {
+                transaction.execute(
+                    "INSERT INTO tabs (id, task_id, url, title, position) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        tab.id as i64,
+                        task.id as i64,
+                        tab.url,
+                        tab.title,
+                        tab_position as i64
+                    ],
+                )?;
+            }
+        }
+        match workspace.selected_task_id {
+            Some(selected) => {
+                transaction.execute(
+                    "INSERT INTO meta (key, value) VALUES ('selected_task', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![selected.to_string()],
+                )?;
+            }
+            None => {
+                transaction.execute("DELETE FROM meta WHERE key = 'selected_task'", [])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn load_workspace(&self) -> Result<Option<Workspace>, StorageError> {
+        let mut task_statement = self
+            .conn
+            .prepare("SELECT id, name, active_tab_id FROM tasks ORDER BY position ASC")?;
+        let task_rows: Vec<(i64, String, Option<i64>)> = task_statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if task_rows.is_empty() {
+            return Ok(None);
+        }
+
+        let mut tab_statement = self
+            .conn
+            .prepare("SELECT id, url, title FROM tabs WHERE task_id = ?1 ORDER BY position ASC")?;
+        let mut tasks = Vec::with_capacity(task_rows.len());
+        for (id, name, active_tab_id) in task_rows {
+            let tabs: Vec<WorkspaceTab> = tab_statement
+                .query_map(params![id], |row| {
+                    Ok(WorkspaceTab {
+                        id: row.get::<_, i64>(0)? as u64,
+                        url: row.get(1)?,
+                        title: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            tasks.push(WorkspaceTask {
+                id: id as u64,
+                name,
+                tabs,
+                active_tab_id: active_tab_id.map(|value| value as u64),
+            });
+        }
+
+        let selected_task_id = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'selected_task'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|value| value.parse::<u64>().ok());
+
+        Ok(Some(Workspace {
+            tasks,
+            selected_task_id,
+        }))
+    }
+
     pub fn visit_count(&self) -> Result<i64, StorageError> {
         Ok(self
             .conn
@@ -213,6 +351,14 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         transaction.commit()?;
         current = 2;
         debug!("storage: migrated schema to v2 (FTS5)");
+    }
+    if current < 3 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V3)?;
+        transaction.pragma_update(None, "user_version", 3)?;
+        transaction.commit()?;
+        current = 3;
+        debug!("storage: migrated schema to v3 (task workspace)");
     }
     let _ = current;
     Ok(())
@@ -362,6 +508,83 @@ mod tests {
         drop(storage);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn workspace_roundtrips() {
+        let mut storage = Storage::open_in_memory().unwrap();
+        let workspace = Workspace {
+            tasks: vec![
+                WorkspaceTask {
+                    id: 1,
+                    name: "Task 1".into(),
+                    tabs: vec![
+                        WorkspaceTab {
+                            id: 1,
+                            url: "https://example.com/".into(),
+                            title: "Example Domain".into(),
+                        },
+                        WorkspaceTab {
+                            id: 2,
+                            url: "https://niagara.example/".into(),
+                            title: "Niagara".into(),
+                        },
+                    ],
+                    active_tab_id: Some(2),
+                },
+                WorkspaceTask {
+                    id: 2,
+                    name: "Task 2".into(),
+                    tabs: vec![WorkspaceTab {
+                        id: 3,
+                        url: String::new(),
+                        title: "New Tab".into(),
+                    }],
+                    active_tab_id: None,
+                },
+            ],
+            selected_task_id: Some(2),
+        };
+        storage.save_workspace(&workspace).unwrap();
+
+        let loaded = storage.load_workspace().unwrap().unwrap();
+        assert_eq!(loaded, workspace);
+    }
+
+    #[test]
+    fn workspace_save_replaces_previous() {
+        let mut storage = Storage::open_in_memory().unwrap();
+        let mut workspace = Workspace::default();
+        workspace.tasks.push(WorkspaceTask {
+            id: 1,
+            name: "One".into(),
+            tabs: vec![WorkspaceTab {
+                id: 1,
+                url: "https://a.example/".into(),
+                title: "A".into(),
+            }],
+            active_tab_id: Some(1),
+        });
+        workspace.selected_task_id = Some(1);
+        storage.save_workspace(&workspace).unwrap();
+
+        workspace.tasks[0].tabs.push(WorkspaceTab {
+            id: 2,
+            url: "https://b.example/".into(),
+            title: "B".into(),
+        });
+        storage.save_workspace(&workspace).unwrap();
+
+        let loaded = storage.load_workspace().unwrap().unwrap();
+        assert_eq!(loaded.tasks.len(), 1);
+        assert_eq!(loaded.tasks[0].tabs.len(), 2);
+        assert_eq!(loaded.selected_task_id, Some(1));
+    }
+
+    #[test]
+    fn empty_workspace_loads_as_none() {
+        let storage = Storage::open_in_memory().unwrap();
+        assert_eq!(storage.load_workspace().unwrap(), None);
     }
 
     #[test]

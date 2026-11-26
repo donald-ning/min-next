@@ -17,7 +17,7 @@ use gpui_kit::{
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
-use storage::Storage;
+use storage::{Storage, Workspace, WorkspaceTab, WorkspaceTask};
 use suggestions::{
     HistoryPlugin, OpenTabsPlugin, SearchPlugin, Suggestion, SuggestionKind, SuggestionPlugin,
     collect, normalize_location,
@@ -285,6 +285,7 @@ struct Shell {
     last_wheel_close: Option<std::time::Instant>,
     closed: Vec<(String, String)>,
     storage: Option<Storage>,
+    persisted_signature: Option<String>,
     input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
@@ -296,6 +297,7 @@ impl Shell {
         cx: &mut Context<Self>,
         commands: Rc<RefCell<Vec<Command>>>,
         storage: Option<Storage>,
+        workspace: Option<Workspace>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
         let subscription = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| match event {
@@ -311,17 +313,74 @@ impl Shell {
         });
         input.update(cx, |state, cx| state.focus(window, cx));
 
-        commands.borrow_mut().push(Command::Activate { tab: 1 });
+        let (tasks, selected, next_tab_id, next_task_id) = match workspace {
+            Some(workspace) if !workspace.tasks.is_empty() => {
+                let mut max_tab: TabId = 1;
+                let mut max_task: TaskId = 1;
+                let mut tasks = Vec::with_capacity(workspace.tasks.len());
+                for stored in workspace.tasks {
+                    max_task = max_task.max(stored.id);
+                    let mut tabs: Vec<TabInfo> = stored
+                        .tabs
+                        .into_iter()
+                        .map(|tab| {
+                            max_tab = max_tab.max(tab.id);
+                            let mut info = TabInfo::new(tab.id, &tab.url);
+                            if !tab.title.is_empty() {
+                                info.title = tab.title;
+                            }
+                            info
+                        })
+                        .collect();
+                    if tabs.is_empty() {
+                        let id = max_tab + 1;
+                        max_tab = id;
+                        tabs.push(TabInfo::new(id, ""));
+                    }
+                    let active = stored
+                        .active_tab_id
+                        .and_then(|id| tabs.iter().position(|tab| tab.id == id))
+                        .unwrap_or(0);
+                    tasks.push(Task {
+                        id: stored.id,
+                        name: stored.name,
+                        tabs,
+                        active,
+                    });
+                }
+                let selected = workspace
+                    .selected_task_id
+                    .and_then(|id| tasks.iter().position(|task| task.id == id))
+                    .unwrap_or(0);
+                (tasks, selected, max_tab + 1, max_task + 1)
+            }
+            _ => (
+                vec![Task::new(1, "Task 1".into(), TabInfo::new(1, HOME_URL))],
+                0,
+                2,
+                2,
+            ),
+        };
+
+        let initial_tab = tasks[selected].tabs[tasks[selected].active].id;
+        let initial_url = tasks[selected].tabs[tasks[selected].active].url.clone();
+        commands
+            .borrow_mut()
+            .push(Command::Activate { tab: initial_tab });
         commands.borrow_mut().push(Command::Navigate {
-            tab: 1,
-            url: HOME_URL.into(),
+            tab: initial_tab,
+            url: if initial_url.is_empty() {
+                "about:blank".into()
+            } else {
+                initial_url
+            },
         });
 
         Self {
-            tasks: vec![Task::new(1, "Task 1".into(), TabInfo::new(1, HOME_URL))],
-            selected: 0,
-            next_task_id: 2,
-            next_tab_id: 2,
+            tasks,
+            selected,
+            next_task_id,
+            next_tab_id,
             overlay: false,
             mode: Mode::Tabs,
             query: String::new(),
@@ -329,6 +388,7 @@ impl Shell {
             last_wheel_close: None,
             closed: Vec::new(),
             storage,
+            persisted_signature: None,
             input,
             commands,
             _input_subscription: subscription,
@@ -358,6 +418,64 @@ impl Shell {
     fn set_input(&self, window: &mut Window, cx: &mut Context<Self>, text: &str) {
         self.input
             .update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+
+    /// Cheap structural signature used to skip redundant workspace writes.
+    fn workspace_signature(&self) -> String {
+        let mut signature = format!("{};", self.tasks[self.selected].id);
+        for task in &self.tasks {
+            signature.push_str(&format!(
+                "{}:{}:{}|",
+                task.id, task.name, task.tabs[task.active].id
+            ));
+            for tab in &task.tabs {
+                signature.push_str(&format!("{}:{}:{}|", tab.id, tab.url, tab.title));
+            }
+            signature.push('#');
+        }
+        signature
+    }
+
+    /// Writes the task workspace when the structure, URLs or titles changed.
+    fn persist_if_changed(&mut self) {
+        tracing::info!(
+            "workspace: persist_if_changed storage={}",
+            self.storage.is_some()
+        );
+        if self.storage.is_none() {
+            return;
+        }
+        let signature = self.workspace_signature();
+        if self.persisted_signature.as_deref() == Some(signature.as_str()) {
+            return;
+        }
+        let workspace = Workspace {
+            tasks: self
+                .tasks
+                .iter()
+                .map(|task| WorkspaceTask {
+                    id: task.id,
+                    name: task.name.clone(),
+                    tabs: task
+                        .tabs
+                        .iter()
+                        .map(|tab| WorkspaceTab {
+                            id: tab.id,
+                            url: tab.url.clone(),
+                            title: tab.title.clone(),
+                        })
+                        .collect(),
+                    active_tab_id: Some(task.tabs[task.active].id),
+                })
+                .collect(),
+            selected_task_id: Some(self.tasks[self.selected].id),
+        };
+        if let Some(storage) = self.storage.as_mut() {
+            match storage.save_workspace(&workspace) {
+                Ok(()) => self.persisted_signature = Some(signature),
+                Err(error) => tracing::debug!("workspace save: {error}"),
+            }
+        }
     }
 
     fn commit_location(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -1467,6 +1585,16 @@ fn main() {
             None
         }
     };
+    let workspace = match storage.as_ref() {
+        Some(storage) => match storage.load_workspace() {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                warn!("workspace restore failed: {error}");
+                None
+            }
+        },
+        None => None,
+    };
 
     let engine = Rc::new(RefCell::new(engine));
     let commands: Rc<RefCell<Vec<Command>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1515,7 +1643,7 @@ fn main() {
 
         let commands = run_commands.clone();
         let (window, entity) = open_window(window_options(cx), cx, move |window, cx| {
-            cx.new(|cx| Shell::new(window, cx, commands.clone(), storage))
+            cx.new(|cx| Shell::new(window, cx, commands.clone(), storage, workspace))
         })
         .expect("failed to open GPUI window");
         cx.activate(true);
@@ -1528,10 +1656,15 @@ fn main() {
             let mut urls: std::collections::BTreeMap<TabId, String> =
                 std::collections::BTreeMap::new();
 
+            let mut tick: u32 = 0;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(8))
                     .await;
+                tick = tick.wrapping_add(1);
+                if tick % 60 == 0 {
+                    entity.update(cx, |shell, _cx| shell.persist_if_changed());
+                }
                 task_engine.borrow_mut().pump();
 
                 let queued: Vec<Command> = {
