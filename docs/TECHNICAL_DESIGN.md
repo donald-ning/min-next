@@ -367,7 +367,7 @@ pub trait BrowserEngine {
 
 已实现：
 
-- `initialize` / `shutdown` / `is_ready` / `pump` 生命周期；`pump` 由宿主在 UI 线程调用（CEF：`do_message_loop_work()`）。
+- `initialize` / `shutdown` / `is_ready` / `pump` 生命周期；`pump` 由宿主在 UI 线程调用，但 CEF 用 `OnScheduleMessagePumpWork` 给出下次期限，只有到期才执行 `do_message_loop_work()`（空闲实测 ~8.5 次/秒，原固定轮询 ~125 次/秒）。
 - `create_browser(tab_id, parent, bounds, private)`：把浏览器挂到宿主视图；`private` 要求后端使用隔离的临时 profile（CEF：内存 request context）。
 - `set_visible(tab_id, visible)`：隐藏/显示常驻视图而不销毁（CEF：`BrowserHost::window_handle` 取 NSView，`setHidden:`；显示前 `addSubview:` 置顶）；`resize(tab_id, bounds)` 直接设置 NSView frame，创建时另加 `NSViewWidthSizable | NSViewHeightSizable`。
 - `take_events` 同步取事件队列（`NavigationChanged` / `LoadFinished` / `LoadFailed` / `FindResult` / `HostShortcut`），不在 CEF 回调里直接触碰 UI。
@@ -379,7 +379,7 @@ pub trait BrowserEngine {
 尚未实现 / 未验证：
 
 - 鼠标、滚轮事件的显式转发（键盘宿主快捷键已转发；鼠标/滚轮仍由 AppKit 直接投递，尚未验证焦点与 IME）。
-- 隐藏视图节流与常驻视图上限（当前所有访问过的标签都保留 CEF 实例，后台定时器继续运行）。
+- 隐藏视图节流（常驻视图已有 LRU 上限 10，但后台定时器仍继续运行；无 Chromium freeze API）。
 - DPI 变化通知（resize 已接线，缩放倍率未单独处理）。
 - profile 生命周期与多窗口。
 
@@ -394,7 +394,7 @@ M0 必须对比两条路径，并以实际可运行的原型作决定：
 
 不要仅凭文档或某个平台的演示决定路线。OSR 会增加纹理传输、GPU 合成、输入事件映射和高 DPI 处理的复杂度，因此不应默认选择，除非原生嵌入不可行或无法达到设计要求。M0 先验证最小可行路径，并记录三平台结果；若原生子窗口路径在某平台不可接受，再评估 OSR 或平台专用适配层。
 
-**原型结果（2026-11-26，macOS arm64）：** 原生子窗口嵌入已验证可行，并已落到 `browser-engine` 的 `cef` feature 中（`crates/browser-engine/src/cef_backend/`）。CEF 通过 `WindowInfo::set_as_child` 挂到窗口 contentView，作为 GPUI 视图的**兄弟视图并置于其下**；chrome 之下的区域由 CEF 绘制，页面加载完成并回传标题（例如 `example.com` → "Example Domain"）；CEF 使用 `external_message_pump`，由 GPUI 主线程任务轮询 `do_message_loop_work()` 驱动，GPUI 继续拥有 NSApplication 主循环。关键约束：GPUI 要求 NSApp 必须是 `GPUIApplication` 实例（否则 panic），CEF 要求 NSApp 满足 `CrAppProtocol`；因此顺序固定为 加载 libcef → 给 `GPUIApplication` 补协议与方法 → 创建 NSApp → `cef::initialize`。macOS 必须以 `.app` 形式运行（`scripts/bundle-macos-app.py` 生成主包与各类 Helper 子包，沙箱开启）。尚未验证输入、焦点、IME、resize、DPI 与正常退出；详细记录见 `docs/M0-CHECKLIST.md`。
+**原型结果（2026-11-26，macOS arm64）：** 原生子窗口嵌入已验证可行，并已落到 `browser-engine` 的 `cef` feature 中（`crates/browser-engine/src/cef_backend/`）。CEF 通过 `WindowInfo::set_as_child` 挂到窗口 contentView，作为 GPUI 视图的**兄弟视图并置于其下**；chrome 之下的区域由 CEF 绘制，页面加载完成并回传标题（例如 `example.com` → "Example Domain"）；CEF 使用 `external_message_pump`：`CefBrowserProcessHandler::on_schedule_message_pump_work` 记录期限，GPUI 主线程任务每 8 ms 检查一次，只有到期才调用 `do_message_loop_work()`，GPUI 继续拥有 NSApplication 主循环。关键约束：GPUI 要求 NSApp 必须是 `GPUIApplication` 实例（否则 panic），CEF 要求 NSApp 满足 `CrAppProtocol`；因此顺序固定为 加载 libcef → 给 `GPUIApplication` 补协议与方法 → 创建 NSApp → `cef::initialize`。macOS 必须以 `.app` 形式运行（`scripts/bundle-macos-app.py` 生成主包与各类 Helper 子包，沙箱开启）。尚未验证输入、焦点、IME、resize、DPI 与正常退出；详细记录见 `docs/M0-CHECKLIST.md`。
 
 **页面与浮层层级（2026-11-26）：** CEF 视图位于 GPUI 视图下方，因此命令面板、设置、任务面板、查找栏、下载面板等 GPUI 浮层可以绘制在网页之上。CEF 构建启用 `WindowBackgroundAppearance::Transparent`，根视图不再绘制页面区背景，窗口背景保持白色供 CEF 首帧前使用。`appkit::install_page_hit_test` 替换 GPUIView 已有的 `hitTest:`（内部链回 GPUI 的 native-view 实现），页面区在无浮层时返回 `nil`，让点击命中下层 CEF；编辑器/浮层打开时由 `set_page_capture` 捕获全部页面区点击。已验证的 AppKit 事实：contentView 子视图顺序为 `[CefBrowserHostView, GPUIView]`；捕获关闭时 `GPUIView.hitTest` 返回 `<nil>` 而 contentView 返回 `WebContentsViewCocoa`；捕获开启时返回 `GPUIView`。像素级效果与窗口阴影尚未人工确认（无截屏权限）。
 

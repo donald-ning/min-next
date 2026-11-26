@@ -65,7 +65,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` keeps the contract/mock in `lib.rs` and the CEF-to-GPUI key whitelist in `shortcut.rs`; the CEF backend is `cef_backend/{mod,handlers,platform_view}.rs` (`mod` = engine/client/lifecycle, `handlers` = CEF callbacks, `platform_view` = NSView hide/show/frame via objc2).
 
-Tests live in all three crates: 10 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording; shortcut whitelist mapping, repeat/page-key rejection and unique tokens), 39 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close and resize; every forwarded host token parsed by GPUI) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
+Tests live in all three crates: 10 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording; shortcut whitelist mapping, repeat/page-key rejection and unique tokens), 40 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close, resize and LRU eviction; every forwarded host token parsed by GPUI) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
 
 ## Updating dependencies
 
@@ -120,6 +120,17 @@ MIN_NEXT_LOG_STACK=1 RUST_LOG=info "/Applications/Min Next.app/Contents/MacOS/mi
 # page stack: [0] CefBrowserHostView … / [1] GPUIView …
 # page hit-test: relaxed page=<nil> content=WebContentsViewCocoa; captured page=GPUIView chrome=GPUIView
 ```
+
+## Benchmarks
+
+`scripts/benchmark-macos.sh` launches a packaged build, measures wall time until the first `view attached` log line, and sums RSS of the main process and its CEF helpers after a settle period:
+
+```sh
+./scripts/build-macos-app.sh --cef --release
+./scripts/benchmark-macos.sh --settle 6
+```
+
+The app restores its saved workspace, so keep the tab set identical between runs. The script reports one run; it does not compare against Min/Electron unless those are measured the same way.
 
 ## App icon
 
@@ -185,6 +196,8 @@ Runtime behaviour:
 - Focus: the CEF browser is a plain sibling view, so GPUI cannot reconcile first responder for it. `appkit::focus_host_view` makes GPUI's `NSView` first responder whenever a GPUI editor/overlay opens, and `CefBrowserHost::SetFocus(true)` hands it back to `RenderWidgetHostViewCocoa` when the page owns input. The shell keeps a root-tracked `content_focus` handle focused while the page is active so key bindings dispatch. `RUST_LOG=min_next_app=debug` logs the responder class after each switch.
 - Compositing: CEF is added to the window content view as a sibling **below** GPUI's view, and browsers are sent to the back after creation. CEF builds request `WindowBackgroundAppearance::Transparent`, the root leaves the page area unpainted, and the window backing is white so the page shows through. `appkit::install_page_hit_test` replaces GPUIView's `hitTest:` (chaining GPUI's own native-view implementation, which already owns the selector) and returns `nil` over the page while `render` says no editor/overlay is open (`page_captures_input` → `set_page_capture`). Log proof after attach: content stack `[CefBrowserHostView, GPUIView]`; relaxed page `<nil>` / content `WebContentsViewCocoa`; captured page/chrome `GPUIView`. Pixels and overlay visuals are not verified (screen capture is unavailable).
 - Consequence: while the find bar or downloads panel is open, the whole page area is captured by GPUI, so page links are not clickable until the overlay closes.
+- Message pump: CEF runs with `external_message_pump`; `CefBrowserProcessHandler::on_schedule_message_pump_work` stores a deadline and `CefEngine::pump` only enters `do_message_loop_work` when it is due. The GPUI loop still ticks every 8 ms for commands/UI, but an idle page now pumps ~8 times/s instead of 125 (measured over 10 s on an empty tab).
+- Live views: `ViewRuntime` keeps at most `MAX_LIVE_VIEWS` (10) browsers. Older inactive views are closed and reload their last URL when selected; the active tab is never evicted.
 
 Known gaps: typing and IME inside the web view, resize/DPI visuals and mouse-wheel edge cases are unverified; every visited tab keeps a live CEF browser (hidden views are not throttled, so memory grows with open tabs); host Cmd/Ctrl shortcuts are forwarded from CEF through `BrowserEvent::HostShortcut`; that path is compile/unit-tested only because synthetic key injection is blocked in this environment. Esc and non-menu mouse/wheel gestures still go straight to the page.
 

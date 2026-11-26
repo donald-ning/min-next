@@ -8,17 +8,66 @@
 use browser_engine::{BrowserEngine, BrowserError, ParentView, TabId, ViewRect};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+/// Views kept alive at once. Older inactive tabs are closed and reload their
+/// URL on return; Chromium renderers cost ~100 MB each.
+pub(crate) const MAX_LIVE_VIEWS: usize = 10;
+
 pub(crate) struct ViewRuntime {
     active: Option<TabId>,
     live: BTreeSet<TabId>,
     pending: BTreeMap<TabId, String>,
     bounds: Option<ViewRect>,
+    last_used: BTreeMap<TabId, u64>,
+    clock: u64,
+    limit: usize,
+}
+
+impl Default for ViewRuntime {
+    fn default() -> Self {
+        Self::with_limit(MAX_LIVE_VIEWS)
+    }
 }
 
 impl ViewRuntime {
+    pub(crate) fn with_limit(limit: usize) -> Self {
+        Self {
+            active: None,
+            live: BTreeSet::new(),
+            pending: BTreeMap::new(),
+            bounds: None,
+            last_used: BTreeMap::new(),
+            clock: 0,
+            limit: limit.max(1),
+        }
+    }
+
     pub(crate) fn active(&self) -> Option<TabId> {
         self.active
+    }
+
+    fn touch(&mut self, tab: TabId) {
+        self.clock = self.clock.wrapping_add(1);
+        self.last_used.insert(tab, self.clock);
+    }
+
+    /// Closes the least recently used inactive view above the limit. The tab
+    /// itself stays open and reloads its last URL when selected again.
+    fn evict_over_limit(&mut self, engine: &mut dyn BrowserEngine) {
+        while self.live.len() > self.limit {
+            let victim = self
+                .live
+                .iter()
+                .copied()
+                .filter(|tab| Some(*tab) != self.active)
+                .min_by_key(|tab| self.last_used.get(tab).copied().unwrap_or(0));
+            let Some(victim) = victim else {
+                break;
+            };
+            self.live.remove(&victim);
+            self.last_used.remove(&victim);
+            let _ = engine.close_browser(victim);
+            tracing::info!("tab {victim}: view evicted (live limit {})", self.limit);
+        }
     }
 
     /// True when the active tab has no browser yet and must be attached.
@@ -41,6 +90,8 @@ impl ViewRuntime {
         if self.live.contains(&tab) {
             let _ = engine.set_visible(tab, true);
         }
+        self.touch(tab);
+        self.evict_over_limit(engine);
     }
 
     /// Live views navigate immediately (hidden tabs keep loading); a tab that
@@ -59,6 +110,7 @@ impl ViewRuntime {
 
     pub(crate) fn close(&mut self, engine: &mut dyn BrowserEngine, tab: TabId) {
         self.pending.remove(&tab);
+        self.last_used.remove(&tab);
         if self.live.remove(&tab) {
             let _ = engine.close_browser(tab);
         }
@@ -94,6 +146,7 @@ impl ViewRuntime {
             }
         }
         self.live.insert(tab);
+        self.touch(tab);
         self.bounds = Some(bounds);
         let _ = engine.set_visible(tab, true);
         let _ = engine.set_zoom_level(tab, zoom_level);
@@ -107,6 +160,7 @@ impl ViewRuntime {
             tracing::warn!("navigation failed: {error}");
         }
         tracing::info!("tab {tab}: view attached; navigating to {url}");
+        self.evict_over_limit(engine);
         true
     }
 
@@ -206,6 +260,24 @@ mod tests {
         views.close(&mut engine, 1);
         assert_eq!(engine.is_visible(1), None);
         assert_eq!(views.active(), None);
+    }
+
+    #[test]
+    fn closes_least_recently_used_views_over_the_limit() {
+        let mut engine = MockBrowserEngine::default();
+        let mut views = ViewRuntime::with_limit(2);
+
+        for tab in 1..=3 {
+            views.activate(&mut engine, tab);
+            ensure(&mut views, &mut engine, "https://x.example");
+        }
+        // Tab 1 was the least recently used inactive view.
+        assert_eq!(engine.is_visible(1), None);
+        assert_eq!(engine.is_visible(3), Some(true));
+
+        views.activate(&mut engine, 1);
+        ensure(&mut views, &mut engine, "https://x.example");
+        assert_eq!(engine.navigation_count(1), 1, "evicted view reloads once");
     }
 
     #[test]

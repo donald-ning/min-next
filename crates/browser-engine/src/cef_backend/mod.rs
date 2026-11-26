@@ -26,9 +26,32 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::time::Instant;
 
 static CONTEXT_READY: AtomicBool = AtomicBool::new(false);
+
+/// Monotonic clock shared with CEF's message-pump scheduler.
+static PUMP_EPOCH: OnceLock<Instant> = OnceLock::new();
+/// Absolute pump deadline in ms since `PUMP_EPOCH`; -1 means nothing queued.
+static PUMP_DUE_MS: AtomicI64 = AtomicI64::new(-1);
+
+fn now_ms() -> i64 {
+    PUMP_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as i64
+}
+
+/// CEF tells the host when it next needs `DoMessageLoopWork`; a negative delay
+/// means "as soon as possible" and replaces any pending deadline.
+fn schedule_pump(delay_ms: i64) {
+    let due = if delay_ms <= 0 {
+        0
+    } else {
+        now_ms() + delay_ms
+    };
+    tracing::trace!("cef: schedule pump delay={delay_ms} due={due}");
+    PUMP_DUE_MS.store(due, Ordering::SeqCst);
+}
 
 thread_local! {
     static QUEUE: RefCell<Vec<BrowserEvent>> = const { RefCell::new(Vec::new()) };
@@ -74,6 +97,11 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             CONTEXT_READY.store(true, Ordering::SeqCst);
+            schedule_pump(0);
+        }
+
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            schedule_pump(delay_ms);
         }
     }
 }
@@ -236,6 +264,7 @@ impl BrowserEngine for CefEngine {
 
         tracing::info!("cef: initialize returned");
         self.started = true;
+        schedule_pump(0);
         let _ = cmd_line;
         Ok(())
     }
@@ -262,8 +291,24 @@ impl BrowserEngine for CefEngine {
     }
 
     fn pump(&mut self) {
-        if self.started {
-            do_message_loop_work();
+        if !self.started {
+            return;
+        }
+        // Only enter Chromium's loop when its scheduler asked for it; otherwise
+        // the 8 ms host tick stays out of CEF entirely.
+        loop {
+            let due = PUMP_DUE_MS.load(Ordering::SeqCst);
+            if due < 0 || now_ms() < due {
+                return;
+            }
+            if PUMP_DUE_MS
+                .compare_exchange(due, -1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                tracing::trace!("cef: do_message_loop_work at {}", now_ms());
+                do_message_loop_work();
+                return;
+            }
         }
     }
 
@@ -347,6 +392,7 @@ impl BrowserEngine for CefEngine {
             );
         });
         BROWSERS.with(|browsers| browsers.borrow_mut().insert(tab_id, browser));
+        schedule_pump(0);
         Ok(())
     }
 
@@ -354,7 +400,9 @@ impl BrowserEngine for CefEngine {
         Self::with_browser(tab_id, |browser| match browser.main_frame() {
             Some(frame) => frame.load_url(Some(&CefString::from(url))),
             None => tracing::warn!("cef: tab {tab_id} has no main frame yet"),
-        })
+        })?;
+        schedule_pump(0);
+        Ok(())
     }
 
     fn go_back(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
