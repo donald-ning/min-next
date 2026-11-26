@@ -24,7 +24,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/app` is the package `min-next-app`; `-p min-next-app` is the correct selector. A first `verify-m0.sh` run compiles the whole GPUI dependency tree (about four minutes, measured once on the arm64 Mac used for verification); later runs are incremental.
 
-Tests live in all three crates: 2 in `browser-engine` (mock contract), 9 in `app` (`suggestions` plugins, places views, calculator parser) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
+Tests live in all three crates: 2 in `browser-engine` (mock contract), 12 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
 
 ## Updating dependencies
 

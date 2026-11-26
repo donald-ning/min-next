@@ -16,13 +16,15 @@ use gpui_kit::{
 };
 use gpui_kit::{ClipboardItem, SharedString};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 use storage::{ClosedTab, Storage, Workspace, WorkspaceTab, WorkspaceTask};
 use suggestions::{
-    BangPlugin, BookmarkPlugin, CalculatorPlugin, HistoryPlugin, OpenTabsPlugin, PlaceView,
-    SearchPlugin, Suggestion, SuggestionKind, SuggestionPlugin, collect, normalize_location,
-    parse_place_view, place_rows,
+    BangCommand, BangMatch, BangMatchAction, BangPlugin, BangResolution, BookmarkPlugin,
+    CalculatorPlugin, CustomBang, CustomBangPlugin, HistoryPlugin, OpenTabsPlugin, PlaceView,
+    SearchPlugin, Suggestion, SuggestionKind, SuggestionPlugin, bang_autocomplete, collect,
+    normalize_location, parse_place_view, place_rows, resolve_bang,
 };
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -420,6 +422,15 @@ struct Shell {
     query: String,
     hovered_tab: Option<usize>,
     hovered_place: Option<usize>,
+    /// Custom bangs (Min's `customBangs` setting) and their usage counts.
+    custom_bangs: Vec<CustomBang>,
+    bang_counts: BTreeMap<String, u32>,
+    /// A bang phrase that needs the editor, filled on the next pump tick.
+    pending_fill: Option<String>,
+    /// A command bang that needs the window, run on the next pump tick.
+    pending_bang: Option<BangCommand>,
+    /// Settings' "add custom bang" pressed Enter; handled with a window.
+    pending_add_bang: bool,
     last_wheel_close: Option<std::time::Instant>,
     storage: Option<Storage>,
     persisted_signature: Option<String>,
@@ -427,11 +438,13 @@ struct Shell {
     task_search: Entity<InputState>,
     rename_input: Entity<InputState>,
     palette_input: Entity<InputState>,
+    bang_input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
     _task_subscription: Subscription,
     _rename_subscription: Subscription,
     _palette_subscription: Subscription,
+    _bang_subscription: Subscription,
 }
 
 impl Shell {
@@ -489,6 +502,15 @@ impl Shell {
                     shell.commit_rename(cx);
                 }
             });
+
+        let bang_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("!phrase https://example.com/?q=%s"));
+        let bang_subscription = cx.subscribe(&bang_input, |shell, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.pending_add_bang = true;
+                cx.notify();
+            }
+        });
 
         let (tasks, selected, next_tab_id, next_task_id) = match workspace {
             Some(workspace) if !workspace.tasks.is_empty() => {
@@ -556,6 +578,16 @@ impl Shell {
             .as_ref()
             .and_then(|storage| storage.visit_count().ok())
             .unwrap_or(0);
+        let custom_bangs = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("custom_bangs").ok().flatten())
+            .and_then(|json| serde_json::from_str::<Vec<CustomBang>>(&json).ok())
+            .unwrap_or_default();
+        let bang_counts = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("bang_counts").ok().flatten())
+            .and_then(|json| serde_json::from_str::<BTreeMap<String, u32>>(&json).ok())
+            .unwrap_or_default();
 
         let initial_tab = tasks[selected].tabs[tasks[selected].active].id;
         let initial_url = tasks[selected].tabs[tasks[selected].active].url.clone();
@@ -593,6 +625,11 @@ impl Shell {
             query: String::new(),
             hovered_tab: None,
             hovered_place: None,
+            custom_bangs,
+            bang_counts,
+            pending_fill: None,
+            pending_bang: None,
+            pending_add_bang: false,
             last_wheel_close: None,
             storage,
             persisted_signature: None,
@@ -600,11 +637,13 @@ impl Shell {
             task_search,
             rename_input,
             palette_input,
+            bang_input,
             commands,
             _input_subscription: subscription,
             _task_subscription: task_subscription,
             _rename_subscription: rename_subscription,
             _palette_subscription: palette_subscription,
+            _bang_subscription: bang_subscription,
         }
     }
 
@@ -718,11 +757,19 @@ impl Shell {
     }
 
     /// Min's custom-bang `fn`: Enter inside a places view opens the first match
-    /// (`historyViewer.js` / `bookmarkManager.js`); with no filter text it is a
-    /// no-op. Everything else keeps the normal URL/search behaviour.
+    /// (`historyViewer.js` / `bookmarkManager.js`); a bare phrase appends the
+    /// space Min needs before the argument. Everything else goes through the
+    /// bang resolution first, then the normal URL/search behaviour.
     fn press_enter(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some((view, filter)) = parse_place_view(text) {
+            let phrase = match view {
+                PlaceView::History => "!history",
+                PlaceView::Bookmarks => "!bookmarks",
+            };
             if filter.is_empty() {
+                self.bump_bang(phrase);
+                self.pending_fill = Some(format!("{phrase} "));
+                cx.notify();
                 return;
             }
             let Some(storage) = self.storage.as_ref() else {
@@ -735,7 +782,168 @@ impl Shell {
             }
             return;
         }
-        self.commit_location(text, cx);
+        match resolve_bang(text, &self.custom_bangs) {
+            Some(BangResolution::Run(command)) => {
+                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                self.bump_bang(phrase);
+                self.mode = Mode::Tabs;
+                self.query.clear();
+                self.hovered_place = None;
+                self.pending_bang = Some(command);
+                cx.notify();
+            }
+            Some(BangResolution::Fill(phrase)) => {
+                self.bump_bang(phrase.trim());
+                self.pending_fill = Some(phrase);
+                cx.notify();
+            }
+            Some(BangResolution::Navigate(url)) => {
+                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                self.bump_bang(phrase);
+                self.commit_location(&url, cx);
+            }
+            None => self.commit_location(text, cx),
+        }
+    }
+
+    fn bump_bang(&mut self, phrase: &str) {
+        let phrase = phrase.trim();
+        if phrase.is_empty() {
+            return;
+        }
+        let entry = self.bang_counts.entry(phrase.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        // Min decays counts past 100 so long-lived profiles stay bounded
+        // (`bangsPlugin.js`).
+        if *entry > 100 {
+            for value in self.bang_counts.values_mut() {
+                *value = ((*value as f32) * 0.8) as u32;
+            }
+            self.bang_counts.retain(|_, value| *value >= 2);
+        }
+        self.save_bang_counts();
+    }
+
+    fn save_bang_counts(&self) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let Ok(json) = serde_json::to_string(&self.bang_counts) else {
+            return;
+        };
+        if let Err(error) = storage.set_setting("bang_counts", &json) {
+            tracing::debug!("bang counts save: {error}");
+        }
+    }
+
+    fn save_custom_bangs(&self) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let Ok(json) = serde_json::to_string(&self.custom_bangs) else {
+            return;
+        };
+        if let Err(error) = storage.set_setting("custom_bangs", &json) {
+            tracing::debug!("custom bangs save: {error}");
+        }
+    }
+
+    /// Fills the editor from the pump (Input handlers have no window).
+    fn apply_fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay = false;
+        self.mode = Mode::Search;
+        self.query = text.to_string();
+        self.hovered_place = None;
+        self.set_input(window, cx, text);
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    fn run_bang_match(&mut self, row: BangMatch, window: &mut Window, cx: &mut Context<Self>) {
+        self.bump_bang(&row.phrase);
+        match row.action {
+            BangMatchAction::Run(command) => {
+                self.mode = Mode::Tabs;
+                self.query.clear();
+                self.hovered_place = None;
+                self.run_bang_command(command, window, cx);
+            }
+            BangMatchAction::Fill => {
+                let text = format!("{} ", row.phrase);
+                self.apply_fill(&text, window, cx);
+            }
+        }
+    }
+
+    fn run_bang_command(
+        &mut self,
+        command: BangCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            BangCommand::Back => self.go_back(cx),
+            BangCommand::Forward => self.go_forward(cx),
+            BangCommand::NewTask => self.new_task(window, cx),
+            BangCommand::AddBookmark => self.add_bookmark(cx),
+            BangCommand::ClearHistory => self.clear_history(cx),
+            BangCommand::Settings => self.open_settings(cx),
+            BangCommand::ShowHistory => self.open_place_view(PlaceView::History, window, cx),
+            BangCommand::ShowBookmarks => self.open_place_view(PlaceView::Bookmarks, window, cx),
+        }
+    }
+
+    fn add_bookmark(&mut self, cx: &mut Context<Self>) {
+        let url = self.active_tab().url.clone();
+        if url.is_empty() || url == "about:blank" {
+            return;
+        }
+        let title = self.active_tab().title.clone();
+        if let Some(storage) = &self.storage
+            && let Err(error) = storage.add_bookmark(&url, &title)
+        {
+            tracing::debug!("bookmark add: {error}");
+        }
+        cx.notify();
+    }
+
+    fn add_custom_bang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.bang_input.read(cx).value().to_string();
+        let mut parts = text.trim().splitn(2, char::is_whitespace);
+        let phrase = parts
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches('!')
+            .to_string();
+        let redirect = parts.next().unwrap_or_default().trim().to_string();
+        let bang = CustomBang {
+            snippet: phrase.clone(),
+            phrase,
+            redirect,
+        };
+        if !bang.is_valid() {
+            tracing::debug!("custom bang rejected: {text}");
+            return;
+        }
+        if let Some(existing) = self
+            .custom_bangs
+            .iter_mut()
+            .find(|entry| entry.phrase == bang.phrase)
+        {
+            *existing = bang;
+        } else {
+            self.custom_bangs.push(bang);
+        }
+        self.save_custom_bangs();
+        self.bang_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn remove_custom_bang(&mut self, phrase: &str, cx: &mut Context<Self>) {
+        self.custom_bangs.retain(|bang| bang.phrase != phrase);
+        self.save_custom_bangs();
+        cx.notify();
     }
 
     fn remove_place_entry(&mut self, view: PlaceView, url: &str, cx: &mut Context<Self>) {
@@ -1843,8 +2051,14 @@ impl Shell {
         if let Some((view, filter)) = parse_place_view(&self.query) {
             return self.place_view_panel(view, &filter, cx);
         }
+        if let Some(panel) = self.bang_autocomplete_panel(cx) {
+            return Some(panel);
+        }
         let query = self.query.trim().to_string();
         let empty = query.is_empty();
+        // A recognized `!phrase` suppresses the "search the web" row; Min's
+        // bangs section owns the results for those inputs.
+        let bang_mode = resolve_bang(&query, &self.custom_bangs).is_some();
 
         let open_tabs: Vec<Suggestion> = self
             .tabs()
@@ -1865,15 +2079,21 @@ impl Shell {
         };
         let tabs_plugin = OpenTabsPlugin { tabs: &open_tabs };
         let bang_plugin = BangPlugin;
+        let custom_bang_plugin = CustomBangPlugin {
+            custom: &self.custom_bangs,
+        };
         let search_plugin = SearchPlugin;
-        let plugins: [&dyn SuggestionPlugin; 6] = [
+        let mut plugins: Vec<&dyn SuggestionPlugin> = vec![
             &calculator_plugin,
             &history_plugin,
             &bookmark_plugin,
             &tabs_plugin,
             &bang_plugin,
-            &search_plugin,
+            &custom_bang_plugin,
         ];
+        if !bang_mode {
+            plugins.push(&search_plugin);
+        }
         let results = collect(&plugins, &query, if empty { 5 } else { 6 });
         if results.is_empty() {
             return None;
@@ -2031,6 +2251,76 @@ impl Shell {
             );
         }
 
+        Some(
+            div()
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .pt(px(4.))
+                .pb(px(8.))
+                .pl(px(52.))
+                .pr(px(16.))
+                .occlude()
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+}
+
+impl Shell {
+    /// Min's `!` autocomplete (`bangsPlugin.js`): built-in search bangs, command
+    /// bangs and custom bangs, most-used first.
+    fn bang_autocomplete_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let matches = bang_autocomplete(&self.query, &self.custom_bangs, &self.bang_counts, 8);
+        if matches.is_empty() {
+            return None;
+        }
+        let rows: Vec<AnyElement> = matches
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let phrase = row.phrase.clone();
+                let title = row.title.clone();
+                let clicked = row.clone();
+                div()
+                    .id(("bang-row", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.run_bang_match(clicked.clone(), window, cx)
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("!"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(15.))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(phrase),
+                    )
+                    .into_any_element()
+            })
+            .collect();
         Some(
             div()
                 .absolute()
@@ -2639,6 +2929,109 @@ impl Shell {
                                 ),
                         )
                         .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .pt(px(4.))
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Custom bangs"),
+                                )
+                                .child(
+                                    div().text_size(px(12.)).text_color(rgb(TEXT_DIM)).child(
+                                        "Type !phrase and a URL; %s becomes the search text.",
+                                    ),
+                                )
+                                .children(self.custom_bangs.iter().take(8).enumerate().map(
+                                    |(index, bang)| {
+                                        let phrase = bang.phrase.clone();
+                                        div()
+                                            .id(("custom-bang", index))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .h(px(24.))
+                                            .child(
+                                                div()
+                                                    .w(px(96.))
+                                                    .overflow_hidden()
+                                                    .text_size(px(13.))
+                                                    .child(format!("!{}", bang.phrase)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .overflow_hidden()
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(TEXT_DIM))
+                                                    .child(bang.redirect.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(("custom-bang-remove", index))
+                                                    .cursor_pointer()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .size(px(20.))
+                                                    .rounded(px(4.))
+                                                    .text_size(px(13.))
+                                                    .text_color(rgb(TEXT_DIM))
+                                                    .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                                    .on_click(cx.listener(
+                                                        move |shell, _, _window, cx| {
+                                                            shell.remove_custom_bang(&phrase, cx)
+                                                        },
+                                                    ))
+                                                    .child("×"),
+                                            )
+                                            .into_any_element()
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .h(px(30.))
+                                                .flex()
+                                                .items_center()
+                                                .rounded(px(6.))
+                                                .bg(rgb(0xf4f4f4))
+                                                .px(px(8.))
+                                                .child(
+                                                    Input::new(&self.bang_input)
+                                                        .appearance(false)
+                                                        .bordered(false)
+                                                        .with_size(Size::Small),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("add-bang")
+                                                .cursor_pointer()
+                                                .h(px(28.))
+                                                .px(px(12.))
+                                                .rounded(px(6.))
+                                                .bg(rgb(0xf2f2f2))
+                                                .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                                .flex()
+                                                .items_center()
+                                                .text_size(px(13.))
+                                                .on_click(cx.listener(|shell, _, window, cx| {
+                                                    shell.add_custom_bang(window, cx)
+                                                }))
+                                                .child("Add"),
+                                        ),
+                                ),
+                        )
+                        .child(
                             div().flex().justify_end().child(
                                 div()
                                     .id("settings-done")
@@ -3074,6 +3467,25 @@ fn main() {
                 if let Some(command) = pending {
                     let _ = window.update(cx, |_view, window, cx| {
                         entity.update(cx, |shell, cx| shell.run_palette(command, window, cx));
+                    });
+                }
+                let pending_bang = entity.update(cx, |shell, _cx| shell.pending_bang.take());
+                if let Some(command) = pending_bang {
+                    let _ = window.update(cx, |_view, window, cx| {
+                        entity.update(cx, |shell, cx| shell.run_bang_command(command, window, cx));
+                    });
+                }
+                let pending_fill = entity.update(cx, |shell, _cx| shell.pending_fill.take());
+                if let Some(text) = pending_fill {
+                    let _ = window.update(cx, |_view, window, cx| {
+                        entity.update(cx, |shell, cx| shell.apply_fill(&text, window, cx));
+                    });
+                }
+                let add_bang =
+                    entity.update(cx, |shell, _cx| std::mem::take(&mut shell.pending_add_bang));
+                if add_bang {
+                    let _ = window.update(cx, |_view, window, cx| {
+                        entity.update(cx, |shell, cx| shell.add_custom_bang(window, cx));
                     });
                 }
                 task_engine.borrow_mut().pump();
