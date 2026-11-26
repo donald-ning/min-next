@@ -83,8 +83,8 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 
 ## 7. 其它已识别但未复刻
 
-- 任务之外的模块：阅读视图（`js/readerView.js`）、下载、密码管理。
-- 阅读视图与 Reader 判定：`js/readerView.js`、`readerDecision.js`。
+- 任务之外的模块：阅读视图（已复刻，见下）、下载（未做）、密码管理（未做）。
+- 阅读视图（`js/readerView.js`）：⌘⇧R / View 菜单 / 命令面板切换（Min `toggleReaderView` 为 shift+mod+r）。本仓库不加载独立的 `min://reader` 页面，而是注入脚本就地提取：克隆 body、移除 script/style/nav/header/footer/aside 等站点框架，按段落长度给祖先容器打分取最高分容器，正文不足 400 字符则不处理；成功后替换文档并注入 Min 风格的阅读样式（700 px 限宽、衬线正文、图片自适应），`console.log('min-next-reader: …')` 输出诊断。状态按标签记录，再次切换或 ⌘R 重新加载原页面。**部分**：没有 `readerDecision` 的自动进入/域名偏好，未移植 byline/打印/字体控制；正文提取是启发式（非完整 Readability），样式与画面未人工确认；替换文档后阅读页内的前进/后退不可用。
 - 下载、密码管理：`js/downloadManager.js`、`js/places/*` 等。
 - 页面缩放（`js/webviewGestures.js` 的菜单入口，`main/menu.js` 的 accelerators）：每标签 `zoomFactor`，±0.2、0.5–3.0，Actual Size 重置为 1.0；⌘= / ⇧⌘= / ⌘- / ⌘0 与 View 菜单、命令面板均可触发，切换标签或重建视图时重新应用。**部分**：未实现 Cmd+滚轮缩放手势、缩放指示浮层；缩放不跨启动持久化（Min 也不保存），实际画面缩放需人工确认。
 - 查找页面内（`js/findinpage.js` + `css/findinpage.css`）：⌘F / Edit → Find 打开 36 px 查找栏（输入框、`n of m matches`、↑/↓、×），回车/Shift+回车前后切换，Esc 关闭；标签/任务切换、导航、刷新、前进后退、关闭分页视图时结束查找，关闭后焦点还给网页。**部分**：`mod+enter` 的 followLink/activateSelection 与 PDF 查看器的查找路径未移植；查找栏是 GPUI 覆盖层（与建议面板相同的视觉未验证项）。Chromium 对新会话返回 active=0，界面按 Min 习惯显示为「1 of N」。
@@ -100,5 +100,5 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 1. 建议面板已基本完成：网络即时答案与 DuckDuckGo 远程补全均已落地，任务命令 bang（`!task`/`!movetotask`/`!closetask`/`!nametask`）也已复刻；仍缺截图/书签导入导出/内容拦截等命令 bang，以及 Min 远程补全的站点图标区分与最后活动排序。计算器、内置/自定义 bangs、频次排序、历史、书签、`!history`/`!bookmarks` 均已落地；分组按 Min 的平铺形态不单独实现。
 2. 任务的后续项：私有会话隔离（独立 CEF request context/profile）、关闭历史栈持久化、拖拽插入位置。
 3. 菜单与专注模式的后续项：全屏（⌃⌘F / View 菜单 / 命令面板）与专注模式进入说明已落地；仍缺下载、隐私、搜索引擎等应用菜单/设置项，以及专注模式进入时的系统原生对话框（本仓库用 GPUI 浮层复刻同一文案）。
-4. 阅读视图、下载等页面级能力；书签的 `#tag` 过滤、编辑与导入。
+4. 页面级能力：阅读视图已落地（**部分**）；仍缺下载与密码管理；书签的 `#tag` 过滤、编辑与导入。
 5. 动画细节：标签关闭滑出、编辑框从标签位置展开。

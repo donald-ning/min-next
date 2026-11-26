@@ -23,6 +23,7 @@ pub(crate) enum PaletteCommand {
     Reload,
     CloseTab,
     ToggleFocus,
+    ReaderView,
     Fullscreen,
     TaskSheet,
     NextTask,
@@ -47,6 +48,7 @@ const PALETTE: &[(PaletteCommand, &str, &str)] = &[
     (PaletteCommand::Reload, "Reload", "⌘R"),
     (PaletteCommand::TaskSheet, "Open Task Sheet", "⇧⌘E"),
     (PaletteCommand::ToggleFocus, "Toggle Focus Mode", ""),
+    (PaletteCommand::ReaderView, "Toggle Reader View", "⇧⌘R"),
     (PaletteCommand::Fullscreen, "Toggle Full Screen", "⌃⌘F"),
     (PaletteCommand::NextTask, "Next Task", "⌘]"),
     (PaletteCommand::PrevTask, "Previous Task", "⌘["),
@@ -122,6 +124,7 @@ impl Shell {
                 let enabled = !self.focus_mode;
                 self.set_focus_mode(enabled, cx);
             }
+            PaletteCommand::ReaderView => self.toggle_reader(cx),
             PaletteCommand::Fullscreen => window.toggle_fullscreen(),
             PaletteCommand::TaskSheet => self.toggle_overlay(window, cx),
             PaletteCommand::NextTask => self.next_task(window, cx),

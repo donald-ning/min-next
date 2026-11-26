@@ -132,6 +132,8 @@ pub trait BrowserEngine {
     fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError>;
     /// Gives keyboard focus to the page, or releases it so host UI fields can type.
     fn set_focus(&mut self, tab_id: TabId, focused: bool) -> Result<(), BrowserError>;
+    /// Runs JavaScript in the page's main frame (reader view).
+    fn execute_script(&mut self, tab_id: TabId, code: &str) -> Result<(), BrowserError>;
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
 
     /// Tell the engine the host view changed size. Resizing the platform view is
@@ -146,6 +148,7 @@ pub trait BrowserEngine {
 pub struct MockBrowserEngine {
     tabs: std::collections::BTreeMap<TabId, NavigationState>,
     zoom_levels: std::collections::BTreeMap<TabId, f64>,
+    scripts: std::collections::BTreeMap<TabId, Vec<String>>,
     events: Vec<BrowserEvent>,
 }
 
@@ -153,6 +156,14 @@ impl MockBrowserEngine {
     /// Last zoom level passed to `set_zoom_level`; lets tests assert the wiring.
     pub fn zoom_level(&self, tab_id: TabId) -> Option<f64> {
         self.zoom_levels.get(&tab_id).copied()
+    }
+
+    /// Last script passed to `execute_script` for this tab.
+    pub fn last_script(&self, tab_id: TabId) -> Option<&str> {
+        self.scripts
+            .get(&tab_id)
+            .and_then(|scripts| scripts.last())
+            .map(String::as_str)
     }
 
     fn update(
@@ -300,12 +311,24 @@ impl BrowserEngine for MockBrowserEngine {
         Ok(())
     }
 
+    fn execute_script(&mut self, tab_id: TabId, code: &str) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        self.scripts
+            .entry(tab_id)
+            .or_default()
+            .push(code.to_string());
+        Ok(())
+    }
+
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
         self.tabs
             .remove(&tab_id)
             .map(|_| ())
             .ok_or(BrowserError::UnknownTab(tab_id))?;
         self.zoom_levels.remove(&tab_id);
+        self.scripts.remove(&tab_id);
         Ok(())
     }
 
@@ -410,6 +433,21 @@ mod tests {
         ));
         engine.close_browser(1).unwrap();
         assert_eq!(engine.zoom_level(1), None);
+    }
+
+    #[test]
+    fn mock_execute_script_records_per_tab() {
+        let mut engine = MockBrowserEngine::default();
+        engine
+            .create_browser(1, ParentView::NONE, ViewRect::default(), false)
+            .unwrap();
+        engine.execute_script(1, "console.log(1)").unwrap();
+        engine.execute_script(1, "console.log(2)").unwrap();
+        assert_eq!(engine.last_script(1), Some("console.log(2)"));
+        assert!(matches!(
+            engine.execute_script(9, "x"),
+            Err(BrowserError::UnknownTab(9))
+        ));
     }
 
     #[test]

@@ -96,6 +96,7 @@ impl Shell {
             tab.can_go_forward = state.can_go_forward;
         } else {
             tab.is_loading = false;
+            self.reader_tabs.remove(&tab_id);
             if !tab.private
                 && self.record_history
                 && let Some(storage) = &self.storage

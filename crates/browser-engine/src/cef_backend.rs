@@ -199,6 +199,20 @@ wrap_display_handler! {
             update_state(tab_id, |state| state.url = url);
         }
 
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            if let Some(message) = message {
+                tracing::debug!("page console: {message}");
+            }
+            1
+        }
+
         fn on_title_change(
             &self,
             browser: Option<&mut Browser>,
@@ -496,6 +510,18 @@ impl BrowserEngine for CefEngine {
         Self::with_browser(tab_id, |browser| {
             if let Some(host) = browser.host() {
                 host.set_focus(i32::from(focused));
+            }
+        })
+    }
+
+    fn execute_script(&mut self, tab_id: TabId, code: &str) -> Result<(), BrowserError> {
+        Self::with_browser(tab_id, |browser| {
+            if let Some(frame) = browser.main_frame() {
+                frame.execute_java_script(
+                    Some(&CefString::from(code)),
+                    Some(&CefString::from("")),
+                    0,
+                );
             }
         })
     }

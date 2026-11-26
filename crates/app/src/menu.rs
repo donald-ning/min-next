@@ -6,7 +6,7 @@ use crate::types::*;
 use crate::{
     CloseTab, FindInPage, FocusLocation, NewPrivateTab, NewTab, NewTask, OpenPalette, OpenSettings,
     QuitApp, ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode,
-    ToggleFullscreen, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
+    ToggleFullscreen, ToggleReaderView, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
 };
 use gpui_kit::FontWeight;
 use gpui_kit::prelude::*;
@@ -43,6 +43,7 @@ pub(crate) fn build_menus(focus_mode: bool) -> Vec<Menu> {
             MenuItem::action("Zoom Out", ZoomOut),
             MenuItem::action("Actual Size", ZoomReset),
             MenuItem::separator(),
+            MenuItem::action("Reader View", ToggleReaderView),
             MenuItem::action("Focus Mode", ToggleFocusMode).checked(focus_mode),
             MenuItem::separator(),
             MenuItem::action("Toggle Full Screen", ToggleFullscreen),

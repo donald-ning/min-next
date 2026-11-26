@@ -232,6 +232,7 @@ impl Shell {
             instant: None,
             instant_query: String::new(),
             instant_generation: 0,
+            reader_tabs: std::collections::BTreeSet::new(),
             remote_suggestions: Vec::new(),
             remote_query: String::new(),
             remote_generation: 0,
@@ -422,7 +423,7 @@ fn register_actions(cx: &mut Context<Shell>, window: &mut Window) {
         PrevTab, PrevTask, QuitApp, ReloadPage, RestoreTab, SelectFirstTab, SelectLastTab,
         SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7,
         SelectTab8, ShowBookmarks, ShowHistory, StopOrDismiss, ToggleBookmark, ToggleFocusMode,
-        ToggleFullscreen, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
+        ToggleFullscreen, ToggleReaderView, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
     };
 
     on_action::<NewTab>(cx, window, |shell, window, cx| shell.new_tab(window, cx));
@@ -507,6 +508,7 @@ fn register_actions(cx: &mut Context<Shell>, window: &mut Window) {
         shell.set_focus_mode(enabled, cx);
     });
     on_action::<QuitApp>(cx, window, |_shell, _window, cx| cx.quit());
+    on_action::<ToggleReaderView>(cx, window, |shell, _window, cx| shell.toggle_reader(cx));
     on_action::<ToggleFullscreen>(cx, window, |_shell, window, _cx| {
         tracing::debug!("window: toggle fullscreen");
         window.toggle_fullscreen();

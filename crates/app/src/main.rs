@@ -27,6 +27,7 @@ mod menu;
 mod navigation;
 mod palette;
 mod platform;
+mod reader;
 mod remote;
 mod render;
 mod search_panel;
@@ -83,6 +84,7 @@ actions!([
     OpenSettings,
     ToggleFocusMode,
     ToggleFullscreen,
+    ToggleReaderView,
     QuitApp
 ]);
 pub(crate) struct Shell {
@@ -109,6 +111,8 @@ pub(crate) struct Shell {
     instant: Option<instant::InstantAnswer>,
     instant_query: String,
     instant_generation: u64,
+    /// Tabs currently showing the injected reader view.
+    reader_tabs: std::collections::BTreeSet<TabId>,
     /// DuckDuckGo search completions for the current editor text.
     remote_suggestions: Vec<String>,
     remote_query: String,
@@ -258,6 +262,7 @@ fn main() {
             KeyBinding::new("shift-cmd-f", ToggleFocusMode, None),
             // Min's macOS fullscreen accelerator (View → Toggle Full Screen).
             KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
+            KeyBinding::new("shift-cmd-r", ToggleReaderView, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),
@@ -444,6 +449,11 @@ fn main() {
                             if let Err(error) = task_engine.borrow_mut().set_zoom_level(tab, level)
                             {
                                 tracing::debug!("zoom: {error}");
+                            }
+                        }
+                        Command::ExecuteScript { tab, code } => {
+                            if let Err(error) = task_engine.borrow_mut().execute_script(tab, &code) {
+                                tracing::debug!("script: {error}");
                             }
                         }
                         Command::SetPageFocus { tab, focused } => {

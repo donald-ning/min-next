@@ -74,6 +74,10 @@ pub(crate) enum Command {
         tab: TabId,
         focused: bool,
     },
+    ExecuteScript {
+        tab: TabId,
+        code: String,
+    },
     Close {
         tab: TabId,
     },
