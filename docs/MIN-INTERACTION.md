@@ -44,7 +44,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 打开时用当前 URL 填充（`min://newtab` 视为空），并**全选**文本（14–39 行）。本仓库已复刻（`select_all`）。
 - 打开期间标签淡出（`.is-edit-mode .tab-item { opacity: 0 }`），页面显示占位层（`requestPlaceholder('editMode')`）。本仓库**部分**：编辑框直接替换标签区（等效视觉），没有页面占位层。
 - 输入即出建议；**空查询也展示结果**（`showResults('')`，45–51 行）。本仓库**部分**：空查询列出当前打开的标签（没有历史数据库与 top sites）。
-- 建议来自插件流水线：places（历史/书签）、search suggestions、instant answers、bangs、calculator 等（`js/searchbar/*Plugin.js`）。**部分**：本仓库已有 SQLite 历史（前缀/包含匹配）+ 会话内标签 + 单条搜索行 + 预览卡；书签、即时答案、bangs 与插件化排序未做。
+- 建议来自插件流水线：places（历史/书签）、search suggestions、instant answers、bangs、calculator 等（`js/searchbar/*Plugin.js`）。**部分**：本仓库已有插件结构（`app/src/suggestions.rs`：History → OpenTabs → Search，按序合并去重），历史走 FTS5 前缀查询（bm25 排序，URL 前缀优先，无命中回退 LIKE）；书签、即时答案、bangs 插件未做。
 - 回车打开选中项：优先使用自动补全项的原始文本（114–119 行）。本仓库**部分**：无行内自动补全，直接打开输入内容。
 - 点击网页区域关闭编辑框（132–134 行）。已复刻：编辑模式下在标题栏以下铺一层透明遮罩，点击即关闭；CEF 页面在编辑模式下不可交互，与 Min 的 placeholder 行为一致。
 - Esc 关闭编辑框（`defaultKeybindings.js` esc 分支）。本仓库已复刻。
@@ -74,7 +74,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 
 已完成的标签手势（拖动排序、滚轮关闭、编辑模式遮罩）不再列为待办。剩余按依赖顺序：
 
-1. 建议面板继续补全：FTS5 索引、书签、即时答案/bangs 与插件化排序（`js/searchbar/*Plugin.js`）——SQLite 历史已落地。
+1. 建议面板继续补全：书签插件、即时答案/bangs、插件优先级与展示分组（`js/searchbar/*Plugin.js`）——FTS5 历史与插件结构已落地。
 2. 任务模型与 `mod+n` / `option+shift+mod+1–9` 任务切换键（`js/tabState/task.js`、`js/taskOverlay/*`）。
 3. 专注模式与菜单驱动的开关（`js/focusMode.js`；菜单本身尚未实现）。
 4. 阅读视图、查找、缩放、下载等页面级能力。

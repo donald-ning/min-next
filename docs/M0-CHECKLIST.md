@@ -97,7 +97,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Follow-up (same day): tab drag reorder via gpui `on_drag` / `on_drop` (active tab stays selected), wheel-swipe close (>65 px, no modifiers, 900 ms debounce), Option+Shift+Cmd+←/→ tab move, and a transparent edit-mode overlay so clicking the page area dismisses the editor (CEF stays non-interactive while editing, matching Min's placeholder).
 - Storage (same day): new `storage` crate with `rusqlite` (bundled), schema v1 (`PRAGMA user_version = 1`, `history` table with unique `url` and `visit_count`) and 4 unit tests. The app writes a visit when a page finishes loading and the suggestion panel now lists history first (prefix/contains via LIKE), then open tabs, then the search row and preview card.
 - Verified: `./scripts/verify-m0.sh` passes (2 browser-engine + 4 storage tests); mock and CEF runs recorded `https://example.com/` with title "Example Domain" and accumulating `visit_count`; CEF run stable, `SIGTERM` cleanup clean.
-- Remaining for suggestions: FTS5 index, bookmarks, instant answers/bangs, plugin ordering.
+- Suggestions (same day): storage schema v2 adds `history_fts` (external content + insert/update/delete triggers, rebuilt during migration) and `suggest()` now runs an FTS5 token-prefix query (bm25 with URL-prefix priority) before falling back to LIKE. The app moved suggestions into `app/src/suggestions.rs` with ordered plugins (History → OpenTabs → Search), URL de-duplication across plugins, and a preview card for the first page hit.
+- Verified: `./scripts/verify-m0.sh` passes (2 browser-engine + 3 app suggestions + 6 storage tests); existing v1 databases migrate to v2 and `history_fts MATCH '"example"*'` returns rows; CEF run stable with clean `SIGTERM`.
+- Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 

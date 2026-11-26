@@ -1,6 +1,6 @@
 # ADR 0004: Replaceable full-text search
 
-Status: accepted; not implemented yet — suggestions currently use a LIKE query in `storage`, FTS5 remains the planned first backend.
+Status: accepted; FTS5 implemented for history in `storage` schema v2 (2026-11-26). Bookmarks, page bodies and instant answers still ahead; Tantivy remains the replaceable backend.
 
 ## Context
 
@@ -10,7 +10,7 @@ Search covers URLs, titles, history, bookmarks and saved page text, and must wor
 
 Define a `SearchBackend` interface so the application does not depend directly on FTS5 or Tantivy.
 
-- Begin with FTS5 (`SqliteFtsBackend`) when browser data features are implemented.
+- FTS5 backs history suggestions today (`history_fts`, external content + triggers); the suggestion pipeline queries it first and falls back to LIKE.
 - Tantivy remains a future replaceable backend, not a second mandatory index.
 - Tokenization is abstracted (English words, Chinese segmentation, Japanese segmentation, URLs/domains) and index rebuild is designed in from the first version, so a tokenizer or engine change can regenerate the index.
 

@@ -16,11 +16,16 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 use storage::Storage;
+use suggestions::{
+    HistoryPlugin, OpenTabsPlugin, SearchPlugin, Suggestion, SuggestionKind, SuggestionPlugin,
+    collect, normalize_location,
+};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[cfg(all(feature = "cef", target_os = "macos"))]
 mod appkit;
+mod suggestions;
 
 actions!([
     NewTab,
@@ -575,41 +580,6 @@ impl Shell {
     }
 }
 
-fn push_unique(results: &mut Vec<(String, String)>, url: &str, title: &str) {
-    if url.is_empty() || url == "about:blank" {
-        return;
-    }
-    if results.iter().any(|(existing, _)| existing == url) {
-        return;
-    }
-    results.push((url.to_string(), title.to_string()));
-}
-
-fn normalize_location(input: &str) -> String {
-    let text = input.trim();
-    if text.is_empty() {
-        return "about:blank".into();
-    }
-    if text.contains("://") || text.starts_with("about:") {
-        return text.into();
-    }
-    let looks_like_host = !text.contains(char::is_whitespace) && text.contains('.');
-    if looks_like_host {
-        return format!("https://{text}");
-    }
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                encoded.push(byte as char)
-            }
-            b' ' => encoded.push('+'),
-            _ => encoded.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    format!("https://duckduckgo.com/?q={encoded}")
-}
-
 fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div> {
     div()
         .id(id)
@@ -809,69 +779,34 @@ impl Shell {
             return None;
         }
         let query = self.query.trim().to_string();
-        let needle = query.to_lowercase();
-        let empty = needle.is_empty();
+        let empty = query.is_empty();
 
-        // Min's places plugin leads the suggestion list; empty queries fall back to
-        // top sites. Storage provides that ordering; open tabs fill the remainder.
-        let mut results: Vec<(String, String)> = Vec::new();
-        if let Some(storage) = &self.storage {
-            match storage.suggest(&query, 5) {
-                Ok(entries) => {
-                    for entry in entries {
-                        push_unique(&mut results, &entry.url, &entry.title);
-                    }
-                }
-                Err(error) => tracing::debug!("suggestions: {error}"),
-            }
+        let open_tabs: Vec<Suggestion> = self
+            .tabs
+            .iter()
+            .filter(|tab| !tab.url.is_empty() && tab.url != "about:blank")
+            .map(|tab| Suggestion {
+                title: tab.title.clone(),
+                url: tab.url.clone(),
+                kind: SuggestionKind::OpenTab,
+            })
+            .collect();
+        let history_plugin = HistoryPlugin {
+            storage: self.storage.as_ref(),
+        };
+        let tabs_plugin = OpenTabsPlugin { tabs: &open_tabs };
+        let search_plugin = SearchPlugin;
+        let plugins: [&dyn SuggestionPlugin; 3] = [&history_plugin, &tabs_plugin, &search_plugin];
+        let results = collect(&plugins, &query, if empty { 5 } else { 6 });
+        if results.is_empty() {
+            return None;
         }
-        for tab in &self.tabs {
-            let haystack = format!("{} {}", tab.url, tab.title).to_lowercase();
-            if empty || haystack.contains(&needle) {
-                push_unique(&mut results, &tab.url, &tab.title);
-            }
-        }
-        let limit = if empty { 5 } else { 6 };
-        let history = results.into_iter().take(limit).collect::<Vec<_>>();
 
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (index, (url, title)) in history.iter().enumerate() {
-            rows.push(
+        for (index, suggestion) in results.iter().enumerate() {
+            let row = if suggestion.kind == SuggestionKind::Search {
                 div()
-                    .id(("suggest-history", index))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .h(px(34.))
-                    .px(px(24.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
-                    .on_click(cx.listener({
-                        let url = url.clone();
-                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
-                    }))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(url.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
-                            .child(title.clone()),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        if !empty {
-            rows.push(
-                div()
-                    .id("suggest-search")
+                    .id(("suggest-search", index))
                     .cursor_pointer()
                     .flex()
                     .items_center()
@@ -880,8 +815,8 @@ impl Shell {
                     .px(px(24.))
                     .hover(|style| style.bg(rgb(HOVER_BG)))
                     .on_click(cx.listener({
-                        let query = query.clone();
-                        move |shell, _, _window, cx| shell.commit_location(&query, cx)
+                        let url = suggestion.url.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
                     }))
                     .child(
                         div()
@@ -890,13 +825,48 @@ impl Shell {
                             .text_color(rgb(TEXT_DIM))
                             .child("⌕"),
                     )
-                    .child(div().text_size(px(14.)).child(query.clone()))
-                    .into_any_element(),
-            );
+                    .child(div().text_size(px(14.)).child(suggestion.title.clone()))
+            } else {
+                div()
+                    .id(("suggest-place", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .h(px(34.))
+                    .px(px(24.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let url = suggestion.url.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(suggestion.url.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(suggestion.title.clone()),
+                    )
+            };
+            rows.push(row.into_any_element());
         }
 
-        if !empty && let Some((url, title)) = history.first() {
-            let title = if title.is_empty() { url } else { title };
+        if let Some(first) = results
+            .iter()
+            .find(|suggestion| suggestion.kind != SuggestionKind::Search)
+        {
+            let title = if first.title.is_empty() {
+                first.url.clone()
+            } else {
+                first.title.clone()
+            };
             rows.push(
                 div()
                     .id("suggest-preview")
@@ -907,7 +877,7 @@ impl Shell {
                     .py(px(10.))
                     .hover(|style| style.bg(rgb(HOVER_BG)))
                     .on_click(cx.listener({
-                        let url = url.clone();
+                        let url = first.url.clone();
                         move |shell, _, _window, cx| shell.commit_location(&url, cx)
                     }))
                     .child(
@@ -923,12 +893,12 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(div().text_size(px(14.)).child(title.clone()))
+                            .child(div().text_size(px(14.)).child(title))
                             .child(
                                 div()
                                     .text_size(px(12.))
                                     .text_color(rgb(TEXT_DIM))
-                                    .child(url.clone()),
+                                    .child(first.url.clone()),
                             ),
                     )
                     .into_any_element(),

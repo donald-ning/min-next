@@ -11,7 +11,7 @@ use thiserror::Error;
 use tracing::debug;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -28,6 +28,29 @@ pub struct HistoryEntry {
     pub url: String,
     pub title: String,
 }
+
+const SCHEMA_V2: &str = r#"
+CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(
+    url,
+    title,
+    content = 'history',
+    content_rowid = 'id',
+    tokenize = 'unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS history_fts_ai AFTER INSERT ON history BEGIN
+    INSERT INTO history_fts (rowid, url, title) VALUES (new.id, new.url, new.title);
+END;
+CREATE TRIGGER IF NOT EXISTS history_fts_ad AFTER DELETE ON history BEGIN
+    INSERT INTO history_fts (history_fts, rowid, url, title)
+    VALUES ('delete', old.id, old.url, old.title);
+END;
+CREATE TRIGGER IF NOT EXISTS history_fts_au AFTER UPDATE ON history BEGIN
+    INSERT INTO history_fts (history_fts, rowid, url, title)
+    VALUES ('delete', old.id, old.url, old.title);
+    INSERT INTO history_fts (rowid, url, title) VALUES (new.id, new.url, new.title);
+END;
+INSERT INTO history_fts (history_fts) VALUES ('rebuild');
+"#;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS history (
@@ -87,15 +110,40 @@ impl Storage {
     }
 
     /// URL/title suggestions for the search panel. An empty query returns the
-    /// most recently visited pages (Min's top sites).
+    /// most recently visited pages (Min's top sites). Non-empty queries run an
+    /// FTS5 prefix query first (token prefixes, bm25 ranked) and fall back to a
+    /// LIKE substring scan when FTS finds nothing.
     pub fn suggest(&self, query: &str, limit: usize) -> Result<Vec<HistoryEntry>, StorageError> {
         let query = query.trim();
         if query.is_empty() {
             return self.recent(limit);
         }
         let escaped = escape_like(query);
-        let contains = format!("%{escaped}%");
         let prefix = format!("{escaped}%");
+
+        if let Some(match_query) = fts_match_query(query) {
+            let mut statement = self.conn.prepare(
+                r#"
+                SELECT h.url, h.title
+                FROM history_fts JOIN history h ON h.id = history_fts.rowid
+                WHERE history_fts MATCH ?1
+                ORDER BY (h.url LIKE ?2 ESCAPE '\') DESC, bm25(history_fts), h.visit_count DESC, h.id DESC
+                LIMIT ?3
+                "#,
+            )?;
+            let rows = statement.query_map(params![match_query, prefix, limit as i64], |row| {
+                Ok(HistoryEntry {
+                    url: row.get(0)?,
+                    title: row.get(1)?,
+                })
+            })?;
+            let matches = rows.collect::<Result<Vec<_>, _>>()?;
+            if !matches.is_empty() {
+                return Ok(matches);
+            }
+        }
+
+        let contains = format!("%{escaped}%");
         let mut statement = self.conn.prepare(
             r#"
             SELECT url, title FROM history
@@ -149,14 +197,47 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
             supported: SCHEMA_VERSION,
         });
     }
-    if version < 1 {
+    let mut current = version;
+    if current < 1 {
         let transaction = conn.transaction()?;
         transaction.execute_batch(SCHEMA_V1)?;
-        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.pragma_update(None, "user_version", 1)?;
         transaction.commit()?;
-        debug!("storage: migrated schema to v{SCHEMA_VERSION}");
+        current = 1;
+        debug!("storage: migrated schema to v1");
     }
+    if current < 2 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V2)?;
+        transaction.pragma_update(None, "user_version", 2)?;
+        transaction.commit()?;
+        current = 2;
+        debug!("storage: migrated schema to v2 (FTS5)");
+    }
+    let _ = current;
     Ok(())
+}
+
+/// Builds `"tok"* "tok2"*` from user input. Quoting keeps FTS5 operators
+/// (`-`, `(`, `*`, `:`) from being interpreted; tokens are reduced to
+/// alphanumeric runs so punctuation in URLs does not produce empty tokens.
+fn fts_match_query(input: &str) -> Option<String> {
+    let tokens: Vec<String> = input
+        .split_whitespace()
+        .map(|token| {
+            token
+                .chars()
+                .filter(|ch| ch.is_alphanumeric())
+                .collect::<String>()
+        })
+        .filter(|token| !token.is_empty())
+        .map(|token| format!("\"{}\"*", token.replace('"', "\"\"")))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" "))
+    }
 }
 
 fn escape_like(input: &str) -> String {
@@ -191,6 +272,11 @@ mod tests {
         assert_eq!(storage.visit_count().unwrap(), 1);
         let recent = storage.recent(5).unwrap();
         assert_eq!(recent[0].title, "Example Domain");
+
+        // The update trigger must keep the FTS index in sync with new titles.
+        let by_title = storage.suggest("domain", 5).unwrap();
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].title, "Example Domain");
     }
 
     #[test]
@@ -225,6 +311,57 @@ mod tests {
         let recent = storage.suggest("  ", 1).unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].url, "https://b.example/");
+    }
+
+    #[test]
+    fn fts_matches_token_prefixes() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage
+            .record_visit("https://niagarafallstourism.com/", "Niagara Falls Canada")
+            .unwrap();
+        storage
+            .record_visit("https://example.com/", "Example Domain")
+            .unwrap();
+
+        let matches = storage.suggest("niagarafall", 5).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].url, "https://niagarafallstourism.com/");
+
+        // Punctuation-only input must not produce an FTS syntax error.
+        assert!(storage.suggest("\"(", 5).is_ok());
+    }
+
+    #[test]
+    fn migrates_v1_database_and_rebuilds_fts() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("min-next-storage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{stamp}.db"));
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute(
+                "INSERT INTO history (url, title, visited_at, visit_count) VALUES ('https://niagara.example/', 'Old', 1, 1)",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+
+        let storage = Storage::open(&path).unwrap();
+        let version: i32 = storage
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let matches = storage.suggest("niagara", 5).unwrap();
+        assert_eq!(matches.len(), 1);
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
