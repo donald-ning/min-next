@@ -34,12 +34,13 @@ docs/                         guides, technical design, M0 checklist, ADRs
 cargo run -p min-next-app
 ```
 
-You get a 1120×760 window (minimum 560×360) with:
+You get a 1120×760 window (minimum 560×360) with Min-style chrome in a single 44 px title bar:
 
-- A 34 px tab band: traffic lights inset on macOS, tab pills with titles and close buttons, a "+" button, drag region for the window.
-- A 36 px toolbar with a centered 620 px address/search field (`gpui_kit::component` input).
-- Editing the field and pressing Enter navigates; without a scheme, text containing a dot becomes `https://…`, anything else becomes a DuckDuckGo search.
-- The mock engine answers immediately, so the tab title/url updates without any web content.
+- Tab mode: traffic lights inset on macOS, a back chevron, flat tabs that share the bar evenly (active tab white, inactive light gray, close button on the active tab), and "+" / "≡" on the right.
+- Search mode (Cmd+L, "≡", or a new tab): the address/search field replaces the tabs and a suggestion panel drops below it, listing session URLs, a search row and a preview card.
+- Enter navigates; text with a scheme is used as-is, text containing a dot and no spaces becomes `https://…`, anything else becomes a DuckDuckGo search.
+- Shortcuts: Cmd+T new tab, Cmd+W close tab, Cmd+L location, Cmd+R reload, Cmd+[ back, Esc dismiss search.
+- The mock engine answers immediately, so tab titles update without any web content.
 
 Logging goes to stdout at `info` level; `RUST_LOG=debug` also logs browser events.
 
@@ -54,7 +55,7 @@ python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
 
 The bundled app renders real pages in the area below the chrome (verified: `https://example.com/` loads with title "Example Domain"). macOS requires this bundle layout; running the bare binary fails because CEF cannot find `icudtl.dat`. The bundle copies the CEF framework and creates one Helper app per child-process type (~434 MB).
 
-Limitations today: the address bar is always visible (Min hides it and reveals it on demand), tabs keep only the active CEF view alive (switching tabs reloads the page), keyboard shortcuts are not bound yet, and input/focus/IME/resize/DPI inside the web view are unverified.
+Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page), the search panel only suggests pages open in this session (no history database yet), and input/focus/IME/resize/DPI inside the web view are unverified. Tabs cannot be dragged yet.
 
 ## Dependencies
 
@@ -88,10 +89,10 @@ Runs formatting, workspace checks and tests. Results and open items are in `docs
 - [x] `cargo fmt`, `cargo check`, `cargo test` pass; app launches on macOS (arm64)
 - [x] CEF runtime launches on macOS (upstream `cefsimple`, CEF 156.0.31, 2026-11-26)
 - [x] CEF renders inside a GPUI window on macOS (CEF backend behind `--features cef`, page load verified)
-- [x] Min-style chrome: tab band, address/search field, tab switch/close/new (active tab only)
+- [x] Min-style chrome: single title bar, flat tabs, on-demand address/search field with suggestions (active tab only)
+- [x] Keyboard shortcuts: Cmd+T / Cmd+W / Cmd+L / Cmd+R / Cmd+[ / Esc
 - [ ] Validate input, focus, IME, resize and DPI for the embedded view
 - [ ] Keep one persistent CEF view per tab instead of reloading on switch
-- [ ] Keyboard shortcuts (Cmd+T/W/L, Cmd+1-9) and hidden-on-demand address bar
 - [ ] CI workflow (none exists)
 - [ ] CEF runtime launches on Windows / Linux
 - [ ] Confirm graceful shutdown and helper-process lifecycle (only forced termination tested)

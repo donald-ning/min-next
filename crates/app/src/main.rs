@@ -8,8 +8,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::point;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, Render, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowControlArea, WindowOptions, div, open_window, px, rgb, size,
+    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, KeyBinding, Render, Stateful,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions, actions,
+    div, open_window, px, rgb, size,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,17 +21,24 @@ use tracing_subscriber::EnvFilter;
 #[cfg(all(feature = "cef", target_os = "macos"))]
 mod appkit;
 
-/// Min-style tab band. macOS traffic lights live inside it.
-const TABBAND_HEIGHT: f32 = 34.;
-/// Address/search row below the tab band.
-const TOOLBAR_HEIGHT: f32 = 36.;
-/// Total native chrome height; the web view starts below it.
-const CHROME_HEIGHT: f32 = TABBAND_HEIGHT + TOOLBAR_HEIGHT;
+actions!([
+    NewTab,
+    CloseTab,
+    FocusLocation,
+    DismissSearch,
+    GoBack,
+    ReloadPage
+]);
+
+/// Min renders the address bar inside the title bar and hides it behind tabs.
+const TITLEBAR_HEIGHT: f32 = 44.;
+/// Web content starts right below the single title bar row.
+const CHROME_HEIGHT: f32 = TITLEBAR_HEIGHT;
 
 #[cfg(target_os = "macos")]
-const TABBAND_LEFT_INSET: f32 = 84.;
+const TITLEBAR_LEFT_INSET: f32 = 84.;
 #[cfg(not(target_os = "macos"))]
-const TABBAND_LEFT_INSET: f32 = 12.;
+const TITLEBAR_LEFT_INSET: f32 = 12.;
 
 const HOME_URL: &str = "https://example.com/";
 
@@ -40,13 +48,15 @@ const ENGINE_NAME: &str = if cfg!(all(feature = "cef", target_os = "macos")) {
     "mock"
 };
 
-const BG: u32 = 0x171719;
-const CHROME_BG: u32 = 0x1d1d20;
-const SURFACE: u32 = 0x28282c;
-const SURFACE_ACTIVE: u32 = 0x333338;
-const BORDER: u32 = 0x343438;
-const TEXT: u32 = 0xe7e7e9;
-const TEXT_DIM: u32 = 0x9a9aa2;
+// Min-like light chrome.
+const PAGE_BG: u32 = 0xffffff;
+const CHROME_BG: u32 = 0xf4f4f5;
+const TAB_ACTIVE_BG: u32 = 0xffffff;
+const TAB_INACTIVE_BG: u32 = 0xebebec;
+const HOVER_BG: u32 = 0xf0f0f1;
+const BORDER: u32 = 0xe1e1e3;
+const TEXT: u32 = 0x24292f;
+const TEXT_DIM: u32 = 0x8b8f96;
 
 fn window_options(cx: &mut App) -> WindowOptions {
     WindowOptions {
@@ -66,8 +76,8 @@ fn titlebar_options() -> TitlebarOptions {
     TitlebarOptions {
         title: Some("Min-Next".into()),
         appears_transparent: true,
-        // 34 px band: (34 - 14) / 2 = 10 keeps the buttons centered.
-        traffic_light_position: Some(point(px(14.), px(10.))),
+        // 44 px row: (44 - 14) / 2 = 15 keeps the buttons centered.
+        traffic_light_position: Some(point(px(14.), px(15.))),
     }
 }
 
@@ -145,7 +155,17 @@ fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRect)> {
 enum Command {
     Activate { tab: TabId },
     Navigate { tab: TabId, url: String },
+    Back { tab: TabId },
+    Reload { tab: TabId },
     Close { tab: TabId },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Min's default: tabs fill the title bar.
+    Tabs,
+    /// The address bar replaces the tab strip.
+    Search,
 }
 
 struct TabInfo {
@@ -153,15 +173,21 @@ struct TabInfo {
     title: String,
     url: String,
     is_loading: bool,
+    can_go_back: bool,
 }
 
 impl TabInfo {
     fn new(id: TabId, url: &str) -> Self {
         Self {
             id,
-            title: "New Tab".into(),
+            title: if url.is_empty() {
+                "New Tab".into()
+            } else {
+                url.into()
+            },
             url: url.into(),
             is_loading: false,
+            can_go_back: false,
         }
     }
 }
@@ -170,6 +196,8 @@ struct Shell {
     tabs: Vec<TabInfo>,
     active: usize,
     next_tab_id: TabId,
+    mode: Mode,
+    query: String,
     input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
@@ -182,10 +210,16 @@ impl Shell {
         commands: Rc<RefCell<Vec<Command>>>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
-        let subscription = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                shell.submit(cx);
+        let subscription = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| match event {
+            InputEvent::PressEnter { .. } => {
+                let text = shell.input.read(cx).value().to_string();
+                shell.commit_location(&text, cx);
             }
+            InputEvent::Change => {
+                shell.query = shell.input.read(cx).value().to_string();
+                cx.notify();
+            }
+            _ => {}
         });
         input.update(cx, |state, cx| state.focus(window, cx));
 
@@ -199,6 +233,8 @@ impl Shell {
             tabs: vec![TabInfo::new(1, HOME_URL)],
             active: 0,
             next_tab_id: 2,
+            mode: Mode::Tabs,
+            query: String::new(),
             input,
             commands,
             _input_subscription: subscription,
@@ -209,46 +245,60 @@ impl Shell {
         &self.tabs[self.active]
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().to_string();
-        let url = normalize_location(&text);
+    fn set_input(&self, window: &mut Window, cx: &mut Context<Self>, text: &str) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+
+    fn commit_location(&mut self, text: &str, cx: &mut Context<Self>) {
+        let url = normalize_location(text);
         let tab = self.active_tab().id;
-        let tab_info = &mut self.tabs[self.active];
-        tab_info.url = url.clone();
-        tab_info.is_loading = true;
-        self.commands
-            .borrow_mut()
-            .push(Command::Navigate { tab, url });
+        {
+            let tab_info = &mut self.tabs[self.active];
+            tab_info.url = url.clone();
+            tab_info.is_loading = true;
+        }
+        self.commands.borrow_mut().push(Command::Navigate {
+            tab,
+            url: url.clone(),
+        });
+        self.mode = Mode::Tabs;
+        self.query.clear();
         cx.notify();
     }
 
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.tabs.push(TabInfo::new(id, HOME_URL));
+        self.tabs.push(TabInfo::new(id, ""));
         self.active = self.tabs.len() - 1;
         self.commands
             .borrow_mut()
             .push(Command::Activate { tab: id });
         self.commands.borrow_mut().push(Command::Navigate {
             tab: id,
-            url: HOME_URL.into(),
+            url: "about:blank".into(),
         });
-        self.input
-            .update(cx, |state, cx| state.set_value(HOME_URL, window, cx));
+        self.mode = Mode::Search;
+        self.query.clear();
+        self.set_input(window, cx, "");
+        self.input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index == self.active || index >= self.tabs.len() {
+        if index >= self.tabs.len() {
             return;
         }
-        self.active = index;
-        let tab = self.active_tab().id;
-        self.commands.borrow_mut().push(Command::Activate { tab });
+        if index != self.active {
+            self.active = index;
+            let tab = self.active_tab().id;
+            self.commands.borrow_mut().push(Command::Activate { tab });
+        }
         let url = self.active_tab().url.clone();
-        self.input
-            .update(cx, |state, cx| state.set_value(url, window, cx));
+        self.set_input(window, cx, &url);
+        self.mode = Mode::Tabs;
+        self.query.clear();
         cx.notify();
     }
 
@@ -270,8 +320,37 @@ impl Shell {
             .borrow_mut()
             .push(Command::Activate { tab: active });
         let url = self.active_tab().url.clone();
-        self.input
-            .update(cx, |state, cx| state.set_value(url, window, cx));
+        self.set_input(window, cx, &url);
+        cx.notify();
+    }
+
+    fn focus_location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.active_tab().url.clone();
+        self.mode = Mode::Search;
+        self.query = url.clone();
+        self.set_input(window, cx, &url);
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    fn dismiss_search(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Search {
+            self.mode = Mode::Tabs;
+            self.query.clear();
+            cx.notify();
+        }
+    }
+
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        let tab = self.active_tab().id;
+        self.commands.borrow_mut().push(Command::Back { tab });
+        cx.notify();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let tab = self.active_tab().id;
+        self.tabs[self.active].is_loading = true;
+        self.commands.borrow_mut().push(Command::Reload { tab });
         cx.notify();
     }
 
@@ -285,13 +364,14 @@ impl Shell {
             return;
         };
         if let Some(state) = state {
-            if !state.url.is_empty() {
+            if !state.url.is_empty() && state.url != "about:blank" {
                 tab.url = state.url;
             }
             if !state.title.is_empty() {
                 tab.title = state.title;
             }
             tab.is_loading = state.is_loading;
+            tab.can_go_back = state.can_go_back;
         } else {
             tab.is_loading = false;
         }
@@ -323,156 +403,334 @@ fn normalize_location(input: &str) -> String {
     format!("https://duckduckgo.com/?q={encoded}")
 }
 
-fn tab_button(label: String, active: bool) -> impl IntoElement {
+fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div> {
     div()
-        .id(label.clone())
+        .id(id)
+        .cursor_pointer()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .h(px(26.))
-        .max_w(px(200.))
-        .px(px(10.))
-        .rounded(px(7.))
-        .bg(rgb(if active { SURFACE_ACTIVE } else { SURFACE }))
-        .text_color(rgb(if active { TEXT } else { TEXT_DIM }))
-        .text_size(px(12.))
-        .child(div().overflow_hidden().child(label))
+        .justify_center()
+        .size(px(28.))
+        .rounded(px(6.))
+        .text_color(rgb(TEXT))
+        .text_size(px(16.))
+        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .child(glyph)
 }
 
-impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Shell {
+    fn titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let active = self.active;
-        let tab_strip = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| {
-                let label = if tab.title.is_empty() {
-                    tab.url.clone()
-                } else if tab.is_loading {
-                    format!("{}…", tab.title)
-                } else {
-                    tab.title.clone()
-                };
-                div()
-                    .id(("tab", index))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |shell, _, window, cx| shell.activate(index, window, cx)),
-                    )
-                    .child(tab_button(label, index == active))
-            })
-            .collect::<Vec<_>>();
+        let mode = self.mode;
 
-        let close_buttons = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, _)| {
-                div()
-                    .id(("close", index))
-                    .cursor_pointer()
-                    .text_color(rgb(TEXT_DIM))
-                    .text_size(px(12.))
-                    .on_click(
-                        cx.listener(move |shell, _, window, cx| shell.close_tab(index, window, cx)),
-                    )
-                    .child("×")
-            })
-            .collect::<Vec<_>>();
+        let middle = match mode {
+            Mode::Tabs => {
+                let tabs: Vec<AnyElement> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, tab)| {
+                        let label = if tab.is_loading {
+                            format!("{}…", tab.title)
+                        } else {
+                            tab.title.clone()
+                        };
+                        let is_active = index == active;
+                        let mut cell = div()
+                            .id(("tab", index))
+                            .flex()
+                            .flex_1()
+                            .min_w(px(72.))
+                            .max_w(px(280.))
+                            .h_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(12.))
+                            .border_r_1()
+                            .border_color(rgb(BORDER))
+                            .bg(rgb(if is_active {
+                                TAB_ACTIVE_BG
+                            } else {
+                                TAB_INACTIVE_BG
+                            }))
+                            .text_size(px(13.))
+                            .text_color(rgb(if is_active { TEXT } else { TEXT_DIM }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.activate(index, window, cx)
+                            }))
+                            .child(div().flex_1().overflow_hidden().child(label));
+                        if is_active {
+                            cell = cell.child(
+                                div()
+                                    .id(("tab-close", index))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(18.))
+                                    .rounded(px(4.))
+                                    .text_size(px(13.))
+                                    .text_color(rgb(TEXT_DIM))
+                                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                                    .on_click(cx.listener(move |shell, _, window, cx| {
+                                        shell.close_tab(index, window, cx)
+                                    }))
+                                    .child("×"),
+                            );
+                        }
+                        cell.into_any_element()
+                    })
+                    .collect();
 
-        let tabs_row = tab_strip.into_iter().zip(close_buttons).fold(
-            div().flex().items_center().gap(px(6.)),
-            |row, (tab, close)| {
-                row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .child(tab)
-                        .child(close),
-                )
-            },
-        );
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
-            .child(
                 div()
-                    .flex_none()
-                    .h(px(TABBAND_HEIGHT))
                     .flex()
+                    .flex_1()
+                    .h_full()
                     .items_center()
-                    .gap(px(6.))
-                    .pl(px(TABBAND_LEFT_INSET))
-                    .pr(px(10.))
-                    .bg(rgb(CHROME_BG))
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(tabs_row)
-                    .child({
+                    .child(
                         div()
-                            .id("new-tab")
+                            .id("back")
                             .cursor_pointer()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(22.))
-                            .rounded(px(6.))
-                            .bg(rgb(SURFACE))
-                            .text_color(rgb(TEXT_DIM))
-                            .on_click(cx.listener(|shell, _, window, cx| shell.new_tab(window, cx)))
-                            .child("+")
-                    }),
-            )
+                            .w(px(28.))
+                            .h_full()
+                            .text_color(rgb(if self.active_tab().can_go_back {
+                                TEXT
+                            } else {
+                                TEXT_DIM
+                            }))
+                            .text_size(px(18.))
+                            .on_click(cx.listener(|shell, _, _window, cx| shell.go_back(cx)))
+                            .child("‹"),
+                    )
+                    .children(tabs)
+            }
+            Mode::Search => div()
+                .flex()
+                .flex_1()
+                .h_full()
+                .items_center()
+                .pr(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .h(px(30.))
+                        .items_center()
+                        .rounded(px(7.))
+                        .bg(rgb(PAGE_BG))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .px(px(10.))
+                        .child(Input::new(&self.input).appearance(false).bordered(false)),
+                ),
+        };
+
+        div()
+            .flex_none()
+            .h(px(TITLEBAR_HEIGHT))
+            .flex()
+            .items_center()
+            .pl(px(TITLEBAR_LEFT_INSET))
+            .bg(rgb(CHROME_BG))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .window_control_area(WindowControlArea::Drag)
+            .child(middle)
             .child(
                 div()
-                    .flex_none()
-                    .h(px(TOOLBAR_HEIGHT))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .bg(rgb(CHROME_BG))
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
+                    .gap(px(2.))
+                    .child(
+                        icon_button("new-tab", "+").on_click(
+                            cx.listener(|shell, _, window, cx| shell.new_tab(window, cx)),
+                        ),
+                    )
+                    .child(icon_button("menu", "≡").on_click(
+                        cx.listener(|shell, _, window, cx| shell.focus_location(window, cx)),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn search_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.mode != Mode::Search || self.query.trim().is_empty() {
+            return None;
+        }
+        let query = self.query.trim().to_string();
+        let needle = query.to_lowercase();
+
+        let mut history: Vec<(String, String)> = Vec::new();
+        for tab in &self.tabs {
+            if tab.url.is_empty() {
+                continue;
+            }
+            let haystack = format!("{} {}", tab.url, tab.title).to_lowercase();
+            if haystack.contains(&needle) && !history.iter().any(|(url, _)| url == &tab.url) {
+                history.push((tab.url.clone(), tab.title.clone()));
+            }
+        }
+        let history = history.into_iter().take(3).collect::<Vec<_>>();
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (index, (url, title)) in history.iter().enumerate() {
+            rows.push(
+                div()
+                    .id(("suggest-history", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .h(px(34.))
+                    .px(px(24.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let url = url.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                    }))
                     .child(
                         div()
-                            .w(px(620.))
-                            .h(px(26.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(9.))
-                            .bg(rgb(SURFACE))
-                            .px(px(10.))
-                            .child(Input::new(&self.input).appearance(false).bordered(false)),
-                    ),
-            )
-            .child(
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(url.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(title.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        rows.push(
+            div()
+                .id("suggest-search")
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .h(px(34.))
+                .px(px(24.))
+                .hover(|style| style.bg(rgb(HOVER_BG)))
+                .on_click(cx.listener({
+                    let query = query.clone();
+                    move |shell, _, _window, cx| shell.commit_location(&query, cx)
+                }))
+                .child(
+                    div()
+                        .w(px(16.))
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child("⌕"),
+                )
+                .child(div().text_size(px(14.)).child(query.clone()))
+                .into_any_element(),
+        );
+
+        if let Some((url, title)) = history.first() {
+            let title = if title.is_empty() { url } else { title };
+            rows.push(
                 div()
-                    .flex_1()
+                    .id("suggest-preview")
+                    .cursor_pointer()
                     .flex()
-                    .items_center()
-                    .justify_center()
+                    .gap(px(12.))
+                    .px(px(24.))
+                    .py(px(10.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let url = url.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(56.))
+                            .h(px(40.))
+                            .rounded(px(4.))
+                            .bg(rgb(0xdfe3e8)),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.))
-                            .max_w(px(560.))
-                            .text_color(rgb(TEXT_DIM))
-                            .child(div().text_size(px(18.)).child(format!(
-                                "Min-Next · engine: {ENGINE_NAME}"
-                            )))
-                            .child(div().child(
-                                "Web content is rendered by the engine below this chrome when CEF is enabled.",
-                            )),
-                    ),
+                            .gap(px(4.))
+                            .child(div().text_size(px(14.)).child(title.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(TEXT_DIM))
+                                    .child(url.clone()),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        Some(
+            div()
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .pt(px(6.))
+                .pb(px(10.))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let overlay = self.search_overlay(cx);
+        let titlebar = self.titlebar(cx);
+
+        div()
+            .id("root")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(PAGE_BG))
+            .text_color(rgb(TEXT))
+            .on_action(cx.listener(|shell, _: &NewTab, window, cx| shell.new_tab(window, cx)))
+            .on_action(cx.listener(|shell, _: &CloseTab, window, cx| {
+                let index = shell.active;
+                shell.close_tab(index, window, cx)
+            }))
+            .on_action(
+                cx.listener(|shell, _: &FocusLocation, window, cx| {
+                    shell.focus_location(window, cx)
+                }),
             )
+            .on_action(
+                cx.listener(|shell, _: &DismissSearch, _window, cx| shell.dismiss_search(cx)),
+            )
+            .on_action(cx.listener(|shell, _: &GoBack, _window, cx| shell.go_back(cx)))
+            .on_action(cx.listener(|shell, _: &ReloadPage, _window, cx| shell.reload(cx)))
+            .child(titlebar)
+            .child(div().flex_1().flex().items_center().justify_center().child(
+                div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
+                    if ENGINE_NAME == "mock" {
+                        "mock engine · build with --features cef for web content"
+                    } else {
+                        ""
+                    },
+                ),
+            ))
+            .children(overlay)
     }
 }
 
@@ -515,6 +773,15 @@ fn main() {
     let run_commands = commands.clone();
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        cx.bind_keys([
+            KeyBinding::new("cmd-t", NewTab, None),
+            KeyBinding::new("cmd-w", CloseTab, None),
+            KeyBinding::new("cmd-l", FocusLocation, None),
+            KeyBinding::new("cmd-r", ReloadPage, None),
+            KeyBinding::new("escape", DismissSearch, None),
+            KeyBinding::new("cmd-[", GoBack, None),
+        ]);
+
         let commands = run_commands.clone();
         let (window, entity) = open_window(window_options(cx), cx, move |window, cx| {
             cx.new(|cx| Shell::new(window, cx, commands.clone()))
@@ -553,12 +820,17 @@ fn main() {
                         }
                         Command::Navigate { tab, url } => {
                             urls.insert(tab, url.clone());
-                            let is_active = active_tab == Some(tab);
-                            if is_active && attached {
+                            if active_tab == Some(tab) && attached {
                                 if let Err(error) = task_engine.borrow_mut().navigate(tab, &url) {
                                     warn!("navigation failed: {error}");
                                 }
                             }
+                        }
+                        Command::Back { tab } => {
+                            let _ = task_engine.borrow_mut().go_back(tab);
+                        }
+                        Command::Reload { tab } => {
+                            let _ = task_engine.borrow_mut().reload(tab);
                         }
                         Command::Close { tab } => {
                             let _ = task_engine.borrow_mut().close_browser(tab);

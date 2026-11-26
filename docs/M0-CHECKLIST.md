@@ -74,6 +74,18 @@ The spike was moved into the workspace as an optional backend, and the shell got
 - Chrome updated to a Min-style layout: 34 px tab band (traffic lights inset, tab pills, close buttons, "+"), 36 px toolbar with a centered 620 px address/search `Input` (gpui-component), URL-vs-search normalization on Enter. Mock and CEF backends both drive the same UI through the command queue.
 - Not verified this round: visual inspection of the window, input/focus/IME inside the web view, resize/DPI sync (GPUI resize events not wired), keyboard shortcuts, per-tab persistent views (switching tabs closes and reloads the browser).
 
+#### Min title-bar UI (same day, second pass)
+
+Reworked the chrome after the Min Browser reference screenshots:
+
+- One 44 px title bar holds the traffic lights, a back chevron, tabs, "+" and "≡"; the 36 px toolbar row is gone and the web view starts directly below the title bar.
+- Tabs are flat segments sharing the bar evenly (active white, inactive light gray, 1 px separators, loading titles end with "…", close button on the active tab), matching Min's tab bar.
+- The address/search field replaces the tabs (Cmd+L, "≡" or a new tab) and drops a suggestion panel: session URL matches (bold URL + gray title), a search row, and a preview card. Enter navigates and returns to tab mode; Esc dismisses.
+- Shortcuts bound with GPUI actions: Cmd+T, Cmd+W, Cmd+L, Cmd+R, Cmd+[, Esc. Back/reload go through new `Command::Back` / `Command::Reload` paths.
+- Light Min-like palette; pages render below the title bar via the existing CEF child view (its height now starts at 44 px).
+- Verified: `./scripts/verify-m0.sh` passes; mock run stable; CEF bundle run stable for 20 s with page load and helpers, `SIGTERM` cleans up all processes.
+- Still open: per-tab persistent CEF views (switching reloads), resize/DPI sync, input/focus/IME inside the page, drag-to-reorder tabs, close-tab undo, favicons, tasks/command palette, history-backed suggestions.
+
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 
 - `cargo fmt --all -- --check` — pass
@@ -96,11 +108,12 @@ The spike was moved into the workspace as an optional backend, and the shell got
 - [x] CEF upstream `cefsimple` smoke test (macOS arm64, 2026-11-26; page content not visually inspected)
 - [x] GPUI Kit + CEF same-window integration spike on macOS (child view, page load 200; visual/input unchecked)
 - [x] Move the spike into `browser-engine` behind the `cef` feature (macOS; page load verified)
-- [x] Min-style chrome: tab band, address/search field, tab switch/close/new (active tab only)
+- [x] Min-style chrome: single title bar, flat tabs, on-demand address/search field with suggestions (active tab only)
 - [ ] Visually confirm the embedded CEF view inside the GPUI window
 - [ ] Validate input, focus, IME, scrolling, resize and DPI for the embedded view
 - [ ] Keep one persistent CEF view per tab (switching currently reloads)
-- [ ] Keyboard shortcuts (Cmd+T/W/L, Cmd+1-9) and on-demand address bar
+- [ ] Wire window resize/DPI to the embedded view
+- [ ] Drag-to-reorder tabs and close-tab undo
 - [ ] Repeat build/run on Windows
 - [ ] Repeat build/run on Linux
 
