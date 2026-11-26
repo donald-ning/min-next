@@ -58,8 +58,51 @@ actions!([
     NextTask,
     PrevTask,
     ToggleBookmark,
-    NewPrivateTab
+    NewPrivateTab,
+    OpenPalette
 ]);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaletteCommand {
+    NewTab,
+    NewPrivateTab,
+    NewTask,
+    Bookmark,
+    Reload,
+    CloseTab,
+    ToggleFocus,
+    TaskSheet,
+    NextTask,
+    PrevTask,
+    NextTab,
+    PrevTab,
+    Quit,
+}
+
+const PALETTE: &[(PaletteCommand, &str, &str)] = &[
+    (PaletteCommand::NewTab, "New Tab", "⌘T"),
+    (PaletteCommand::NewPrivateTab, "New Private Tab", "⇧⌘P"),
+    (PaletteCommand::NewTask, "New Task", "⌘N"),
+    (PaletteCommand::CloseTab, "Close Tab", "⌘W"),
+    (PaletteCommand::Bookmark, "Bookmark This Page", "⌘D"),
+    (PaletteCommand::Reload, "Reload", "⌘R"),
+    (PaletteCommand::TaskSheet, "Open Task Sheet", "⇧⌘E"),
+    (PaletteCommand::ToggleFocus, "Toggle Focus Mode", ""),
+    (PaletteCommand::NextTask, "Next Task", "⌘]"),
+    (PaletteCommand::PrevTask, "Previous Task", "⌘["),
+    (PaletteCommand::NextTab, "Next Tab", "⌃⇥"),
+    (PaletteCommand::PrevTab, "Previous Tab", "⌃⇧⇥"),
+    (PaletteCommand::Quit, "Quit Min-Next", "⌘Q"),
+];
+
+fn palette_matches(query: &str) -> Vec<(PaletteCommand, &'static str, &'static str)> {
+    let needle = query.trim().to_lowercase();
+    PALETTE
+        .iter()
+        .copied()
+        .filter(|(_, label, _)| needle.is_empty() || label.to_lowercase().contains(&needle))
+        .collect()
+}
 
 /// Min's navbar is 36 px tall on macOS (36 + control-space-top elsewhere).
 const TITLEBAR_HEIGHT: f32 = 36.;
@@ -320,6 +363,9 @@ struct Shell {
     overlay: bool,
     calculator_copied: bool,
     menu_open: bool,
+    palette_open: bool,
+    palette_query: String,
+    palette_pending: Option<PaletteCommand>,
     focus_mode: bool,
     focus_warning: bool,
     task_query: String,
@@ -333,10 +379,12 @@ struct Shell {
     input: Entity<InputState>,
     task_search: Entity<InputState>,
     rename_input: Entity<InputState>,
+    palette_input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
     _task_subscription: Subscription,
     _rename_subscription: Subscription,
+    _palette_subscription: Subscription,
 }
 
 impl Shell {
@@ -370,6 +418,22 @@ impl Shell {
                 cx.notify();
             }
         });
+        let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command"));
+        let palette_subscription = cx.subscribe(
+            &palette_input,
+            |shell, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    shell.palette_query = shell.palette_input.read(cx).value().to_string();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    let matches = palette_matches(&shell.palette_query);
+                    shell.palette_pending = matches.first().map(|(command, _, _)| *command);
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
         let rename_input = cx.new(|cx| InputState::new(window, cx));
         let rename_subscription =
             cx.subscribe(&rename_input, |shell, _, event: &InputEvent, cx| {
@@ -457,6 +521,9 @@ impl Shell {
             overlay: false,
             calculator_copied: false,
             menu_open: false,
+            palette_open: false,
+            palette_query: String::new(),
+            palette_pending: None,
             focus_mode: false,
             focus_warning: false,
             task_query: String::new(),
@@ -470,10 +537,12 @@ impl Shell {
             input,
             task_search,
             rename_input,
+            palette_input,
             commands,
             _input_subscription: subscription,
             _task_subscription: task_subscription,
             _rename_subscription: rename_subscription,
+            _palette_subscription: palette_subscription,
         }
     }
 
@@ -1104,6 +1173,64 @@ impl Shell {
         cx.notify();
     }
 
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.close_palette(cx);
+            return;
+        }
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.palette_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.palette_input
+            .update(cx, |state, cx| state.focus(window, cx));
+        self.menu_open = false;
+        self.overlay = false;
+        self.mode = Mode::Tabs;
+        self.query.clear();
+        cx.notify();
+    }
+
+    fn close_palette(&mut self, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.palette_open = false;
+            self.palette_query.clear();
+            cx.notify();
+        }
+    }
+
+    fn run_palette(
+        &mut self,
+        command: PaletteCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = false;
+        self.palette_query.clear();
+        match command {
+            PaletteCommand::NewTab => self.new_tab(window, cx),
+            PaletteCommand::NewPrivateTab => self.new_private_tab(window, cx),
+            PaletteCommand::NewTask => self.new_task(window, cx),
+            PaletteCommand::Bookmark => self.toggle_bookmark(cx),
+            PaletteCommand::Reload => self.reload(cx),
+            PaletteCommand::CloseTab => {
+                let index = self.active_index();
+                self.close_tab(index, window, cx);
+            }
+            PaletteCommand::ToggleFocus => {
+                let enabled = !self.focus_mode;
+                self.set_focus_mode(enabled, cx);
+            }
+            PaletteCommand::TaskSheet => self.toggle_overlay(window, cx),
+            PaletteCommand::NextTask => self.next_task(window, cx),
+            PaletteCommand::PrevTask => self.prev_task(window, cx),
+            PaletteCommand::NextTab => self.next_tab(window, cx),
+            PaletteCommand::PrevTab => self.prev_tab(window, cx),
+            PaletteCommand::Quit => cx.quit(),
+        }
+        cx.notify();
+    }
+
     fn set_focus_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.focus_mode = enabled;
         self.menu_open = false;
@@ -1202,6 +1329,10 @@ impl Shell {
         if self.menu_open {
             self.menu_open = false;
             cx.notify();
+            return;
+        }
+        if self.palette_open {
+            self.close_palette(cx);
             return;
         }
         if self.renaming.is_some() {
@@ -2020,6 +2151,96 @@ impl Shell {
 }
 
 impl Shell {
+    fn palette_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.palette_open {
+            return None;
+        }
+        let matches = palette_matches(&self.palette_query);
+        let rows: Vec<AnyElement> = matches
+            .into_iter()
+            .map(|(command, label, shortcut)| {
+                div()
+                    .id(label)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(5.))
+                    .text_size(px(14.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.run_palette(command, window, cx)
+                    }))
+                    .child(label)
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(shortcut),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let body = if rows.is_empty() {
+            vec![
+                div()
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
+                    .px(px(10.))
+                    .text_size(px(13.))
+                    .text_color(rgb(TEXT_DIM))
+                    .child("No matching commands")
+                    .into_any_element(),
+            ]
+        } else {
+            rows
+        };
+
+        Some(
+            div()
+                .id("palette")
+                .absolute()
+                .top(px(64.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(520.))
+                        .rounded(px(10.))
+                        .bg(rgb(PAGE_BG))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .p(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .occlude()
+                        .child(
+                            div()
+                                .h(px(36.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .bg(rgb(0xf4f4f4))
+                                .px(px(10.))
+                                .child(
+                                    Input::new(&self.palette_input)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .with_size(Size::Medium),
+                                ),
+                        )
+                        .children(body),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn menu_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.menu_open {
             return None;
@@ -2064,6 +2285,12 @@ impl Shell {
                 .on_click(cx.listener(|shell, _, _window, cx| {
                     shell.menu_open = false;
                     shell.toggle_bookmark(cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-palette", "Command Palette", "⌘E")
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.menu_open = false;
+                    shell.open_palette(window, cx);
                 }))
                 .into_any_element(),
             menu_row("menu-focus", "Focus Mode", focus_check)
@@ -2274,6 +2501,7 @@ impl Render for Shell {
             )
             .children(overlay)
             .children(self.menu_panel(cx))
+            .children(self.palette_panel(cx))
             .children(self.focus_warning_modal(cx))
     }
 }
@@ -2369,6 +2597,7 @@ fn main() {
             KeyBinding::new("alt-cmd-shift-right", MoveTabRight, None),
             KeyBinding::new("cmd-d", ToggleBookmark, None),
             KeyBinding::new("shift-cmd-p", NewPrivateTab, None),
+            KeyBinding::new("cmd-e", OpenPalette, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),
@@ -2398,6 +2627,12 @@ fn main() {
                 tick = tick.wrapping_add(1);
                 if tick % 60 == 0 {
                     entity.update(cx, |shell, _cx| shell.persist_if_changed());
+                }
+                let pending = entity.update(cx, |shell, _cx| shell.palette_pending.take());
+                if let Some(command) = pending {
+                    let _ = window.update(cx, |_view, window, cx| {
+                        entity.update(cx, |shell, cx| shell.run_palette(command, window, cx));
+                    });
                 }
                 task_engine.borrow_mut().pump();
 
