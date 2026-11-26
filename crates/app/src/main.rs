@@ -10,9 +10,9 @@ use gpui_kit::component::{Icon, Sizable, Size};
 use gpui_kit::point;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, KeyBinding, MouseButton, Render,
-    ScrollEvent, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
-    WindowOptions, actions, div, open_window, px, rgb, rgba, size,
+    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, KeyBinding, Menu, MenuItem,
+    MouseButton, Render, ScrollEvent, Stateful, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowControlArea, WindowOptions, actions, div, open_window, px, rgb, rgba, size,
 };
 use gpui_kit::{ClipboardItem, SharedString};
 use std::cell::RefCell;
@@ -59,8 +59,38 @@ actions!([
     PrevTask,
     ToggleBookmark,
     NewPrivateTab,
-    OpenPalette
+    OpenPalette,
+    OpenSettings,
+    ToggleFocusMode,
+    QuitApp
 ]);
+
+/// Native macOS menu bar (dispatched through the same actions as key bindings).
+fn build_menus(focus_mode: bool) -> Vec<Menu> {
+    vec![
+        Menu::new("Min-Next").items([
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("Quit Min-Next", QuitApp),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New Tab", NewTab),
+            MenuItem::action("New Private Tab", NewPrivateTab),
+            MenuItem::action("New Task", NewTask),
+            MenuItem::separator(),
+            MenuItem::action("Bookmark This Page", ToggleBookmark),
+            MenuItem::action("Reload", ReloadPage),
+            MenuItem::action("Close Tab", CloseTab),
+            MenuItem::separator(),
+            MenuItem::action("Command Palette", OpenPalette),
+            MenuItem::action("Settings…", OpenSettings),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Task Sheet", ToggleTasks),
+            MenuItem::action("Focus Mode", ToggleFocusMode).checked(focus_mode),
+        ]),
+    ]
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PaletteCommand {
@@ -364,6 +394,9 @@ struct Shell {
     calculator_copied: bool,
     menu_open: bool,
     palette_open: bool,
+    settings_open: bool,
+    record_history: bool,
+    history_entries: i64,
     palette_query: String,
     palette_pending: Option<PaletteCommand>,
     focus_mode: bool,
@@ -499,6 +532,16 @@ impl Shell {
             ),
         };
 
+        let record_history = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("record_history").ok().flatten())
+            .map(|value| value != "false")
+            .unwrap_or(true);
+        let history_entries = storage
+            .as_ref()
+            .and_then(|storage| storage.visit_count().ok())
+            .unwrap_or(0);
+
         let initial_tab = tasks[selected].tabs[tasks[selected].active].id;
         let initial_url = tasks[selected].tabs[tasks[selected].active].url.clone();
         commands
@@ -522,6 +565,9 @@ impl Shell {
             calculator_copied: false,
             menu_open: false,
             palette_open: false,
+            settings_open: false,
+            record_history,
+            history_entries,
             palette_query: String::new(),
             palette_pending: None,
             focus_mode: false,
@@ -1199,6 +1245,49 @@ impl Shell {
         }
     }
 
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = true;
+        self.menu_open = false;
+        self.palette_open = false;
+        self.overlay = false;
+        self.mode = Mode::Tabs;
+        self.query.clear();
+        self.history_entries = self
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.visit_count().ok())
+            .unwrap_or(0);
+        cx.notify();
+    }
+
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings_open {
+            self.settings_open = false;
+            cx.notify();
+        }
+    }
+
+    fn toggle_record_history(&mut self, cx: &mut Context<Self>) {
+        self.record_history = !self.record_history;
+        if let Some(storage) = &self.storage {
+            let value = if self.record_history { "true" } else { "false" };
+            if let Err(error) = storage.set_setting("record_history", value) {
+                tracing::debug!("settings save: {error}");
+            }
+        }
+        cx.notify();
+    }
+
+    fn clear_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(storage) = &self.storage
+            && let Err(error) = storage.clear_history()
+        {
+            tracing::debug!("history clear: {error}");
+        }
+        self.history_entries = 0;
+        cx.notify();
+    }
+
     fn run_palette(
         &mut self,
         command: PaletteCommand,
@@ -1233,6 +1322,7 @@ impl Shell {
 
     fn set_focus_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.focus_mode = enabled;
+        cx.set_menus(build_menus(enabled));
         self.menu_open = false;
         if enabled {
             self.overlay = false;
@@ -1321,6 +1411,10 @@ impl Shell {
 
     /// Esc: close the editor, otherwise stop the page load (Min default keymap).
     fn stop_or_dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.settings_open {
+            self.close_settings(cx);
+            return;
+        }
         if self.focus_warning {
             self.focus_warning = false;
             cx.notify();
@@ -1394,6 +1488,7 @@ impl Shell {
         } else {
             tab.is_loading = false;
             if !tab.private
+                && self.record_history
                 && let Some(storage) = &self.storage
                 && let Err(error) = storage.record_visit(&tab.url, &tab.title)
             {
@@ -2241,6 +2336,121 @@ impl Shell {
         )
     }
 
+    fn settings_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.settings_open {
+            return None;
+        }
+        let record = self.record_history;
+        let entries = self.history_entries;
+        Some(
+            div()
+                .id("settings")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(rgba(0x00000026))
+                .flex()
+                .items_center()
+                .justify_center()
+                .occlude()
+                .child(
+                    div()
+                        .w(px(460.))
+                        .rounded(px(12.))
+                        .bg(rgb(PAGE_BG))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .p(px(20.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Settings"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_size(px(14.)).child("Record browsing history"))
+                                .child(
+                                    div()
+                                        .id("toggle-history")
+                                        .cursor_pointer()
+                                        .h(px(26.))
+                                        .px(px(12.))
+                                        .rounded(px(6.))
+                                        .bg(rgb(0xf2f2f2))
+                                        .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(13.))
+                                        .on_click(cx.listener(|shell, _, _window, cx| {
+                                            shell.toggle_record_history(cx)
+                                        }))
+                                        .child(if record { "On" } else { "Off" }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .text_color(rgb(TEXT_DIM))
+                                        .child(format!("History entries: {entries}")),
+                                )
+                                .child(
+                                    div()
+                                        .id("clear-history")
+                                        .cursor_pointer()
+                                        .h(px(26.))
+                                        .px(px(12.))
+                                        .rounded(px(6.))
+                                        .bg(rgb(0xf2f2f2))
+                                        .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(13.))
+                                        .on_click(cx.listener(|shell, _, _window, cx| {
+                                            shell.clear_history(cx)
+                                        }))
+                                        .child("Clear History"),
+                                ),
+                        )
+                        .child(
+                            div().flex().justify_end().child(
+                                div()
+                                    .id("settings-done")
+                                    .cursor_pointer()
+                                    .h(px(28.))
+                                    .px(px(16.))
+                                    .rounded(px(6.))
+                                    .bg(rgb(0xf2f2f2))
+                                    .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(13.))
+                                    .on_click(
+                                        cx.listener(|shell, _, _window, cx| {
+                                            shell.close_settings(cx)
+                                        }),
+                                    )
+                                    .child("Done"),
+                            ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn menu_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.menu_open {
             return None;
@@ -2291,6 +2501,12 @@ impl Shell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.menu_open = false;
                     shell.open_palette(window, cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-settings", "Settings…", "⌘,")
+                .on_click(cx.listener(|shell, _, _window, cx| {
+                    shell.menu_open = false;
+                    shell.open_settings(cx);
                 }))
                 .into_any_element(),
             menu_row("menu-focus", "Focus Mode", focus_check)
@@ -2502,6 +2718,7 @@ impl Render for Shell {
             .children(overlay)
             .children(self.menu_panel(cx))
             .children(self.palette_panel(cx))
+            .children(self.settings_panel(cx))
             .children(self.focus_warning_modal(cx))
     }
 }
@@ -2563,6 +2780,7 @@ fn main() {
     let run_commands = commands.clone();
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        cx.set_menus(build_menus(false));
         // Mirrors js/util/keyMap.js in Min Browser (revision ef39979).
         cx.bind_keys([
             KeyBinding::new("cmd-t", NewTab, None),
@@ -2598,6 +2816,9 @@ fn main() {
             KeyBinding::new("cmd-d", ToggleBookmark, None),
             KeyBinding::new("shift-cmd-p", NewPrivateTab, None),
             KeyBinding::new("cmd-e", OpenPalette, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-q", QuitApp, None),
+            KeyBinding::new("shift-cmd-f", ToggleFocusMode, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),

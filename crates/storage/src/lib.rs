@@ -488,6 +488,31 @@ impl Storage {
             .map_err(Into::into)
     }
 
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, StorageError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes every history row (FTS triggers keep the index in sync).
+    pub fn clear_history(&self) -> Result<usize, StorageError> {
+        Ok(self.conn.execute("DELETE FROM history", [])?)
+    }
+
     pub fn visit_count(&self) -> Result<i64, StorageError> {
         Ok(self
             .conn
@@ -803,6 +828,26 @@ mod tests {
         assert_eq!(loaded.tasks.len(), 1);
         assert_eq!(loaded.tasks[0].tabs.len(), 2);
         assert_eq!(loaded.selected_task_id, Some(1));
+    }
+
+    #[test]
+    fn settings_and_history_clearing() {
+        let storage = Storage::open_in_memory().unwrap();
+        assert_eq!(storage.get_setting("record_history").unwrap(), None);
+        storage.set_setting("record_history", "false").unwrap();
+        assert_eq!(
+            storage.get_setting("record_history").unwrap().as_deref(),
+            Some("false")
+        );
+
+        storage
+            .record_visit("https://example.com/", "Example")
+            .unwrap();
+        assert_eq!(storage.visit_count().unwrap(), 1);
+        let cleared = storage.clear_history().unwrap();
+        assert_eq!(cleared, 1);
+        assert_eq!(storage.visit_count().unwrap(), 0);
+        assert!(storage.suggest("example", 5).unwrap().is_empty());
     }
 
     #[test]

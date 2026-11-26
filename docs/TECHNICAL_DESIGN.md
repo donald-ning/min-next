@@ -2,10 +2,10 @@
 
 > **文档路径：** `docs/TECHNICAL_DESIGN.md`
 > **项目代号：** Min-Next（仓库 `min-next`，应用包 `min-next-app`；早期文档使用过 Min-Rust / `min-rust-app` 名称）
-> **文档版本：** 0.3.4
+> **文档版本：** 0.3.5
 > **状态：** 设计基线 / M0 前置方案。技术方案已确定，关键原生集成待原型验证；本文不代表 CEF 已完成嵌入或三平台构建已经通过。
 > **状态来源：** M0 的验证结果与完成情况以 `docs/M0-CHECKLIST.md` 为准，本文只描述设计与当前实现位置。
-> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；`storage` schema v2：历史库 + FTS5，搜索建议改为插件流水线（§6、§7）；任务模型与任务覆盖层落地，并持久化到 storage schema v4，补齐任务搜索/重命名/折叠/日期，新增菜单与专注模式，书签表与书签建议，计算器与内置 bangs 插件，私有标签、任务级关闭历史与跨任务拖标签，私有标签改用隔离的 CEF request context，关闭历史栈持久化、拖放支持插入位置，新增命令面板（§4.6、§5.1、§6、§7）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
+> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；`storage` schema v2：历史库 + FTS5，搜索建议改为插件流水线（§6、§7）；任务模型与任务覆盖层落地，并持久化到 storage schema v4，补齐任务搜索/重命名/折叠/日期，新增菜单与专注模式，书签表与书签建议，计算器与内置 bangs 插件，私有标签、任务级关闭历史与跨任务拖标签，私有标签改用隔离的 CEF request context，关闭历史栈持久化、拖放支持插入位置，新增命令面板、原生菜单栏与极简设置（§4.6、§5.1、§6、§7）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
 > **目标平台：** macOS、Windows、Linux
 > **核心原则：** Rust 优先、原生 UI、成熟网页引擎、极简交互、模块化架构
 
@@ -255,7 +255,9 @@ gpui-kit = "0.11"
 5. 菜单（右上「⋯」，始终可见）：New Tab / New Task / Reload / Focus Mode（勾选态）/ Quit Min-Next，右对齐浮层，Esc 或再次点击关闭。
 6. 命令面板（Cmd+E 或菜单「Command Palette」）：居中 520 px 浮层，顶部输入框实时过滤命令（新建标签/私有标签/任务、关闭标签、书签、刷新、任务面板、专注模式、上/下任务、上/下标签、退出），点击行或回车执行第一条匹配；Esc 关闭；行内显示快捷键。
 7. 专注模式（菜单中的复选框）：隐藏后退/前进、「+」与任务按钮，保留菜单与标签；尝试新建标签/任务、恢复标签、切换任务或打开任务面板时弹出提示框（对齐 Min `focusMode.js` 的 `warn()`）。标签关闭、导航、地址栏仍可用。
-8. 网页区域：标题栏以下全部交给 `BrowserEngine`（CEF 子视图），GPUI 不在其上绘制内容。
+8. 原生 macOS 菜单栏（`App::set_menus`）：Min-Next（Settings…、Quit）、File（New Tab / New Private Tab / New Task / Bookmark / Reload / Close Tab / Command Palette / Settings…）、View（Task Sheet、Focus Mode 勾选）；专注模式切换后重建菜单以更新勾选态。
+9. 设置（Cmd+, 或菜单）：居中 460 px 卡片，含「Record browsing history」开关（存 `meta.record_history`，关闭后不写历史）与「History entries: N」+ Clear History（清空 `history`，FTS 触发器同步）。
+10. 网页区域：标题栏以下全部交给 `BrowserEngine`（CEF 子视图），GPUI 不在其上绘制内容。
 
 **组件策略**
 
@@ -270,7 +272,7 @@ gpui-kit = "0.11"
 **功能路线（对齐 M1 / M2）**
 
 - M1：多标签（新建 / 切换 / 关闭、拖动排序、关闭撤销）、地址栏 URL/搜索判定与补全、前进 / 后退 / 刷新 / 停止、加载状态、标题同步、错误页。
-- M2：任务组（已实现模型/覆盖层/快捷键/持久化/搜索/重命名/折叠/日期）、菜单与专注模式（隐藏动作按钮 + 阻止建标签/切任务并提示）、命令面板（已实现基础版）、快捷键体系、极简设置（待做）。
+- M2：任务组（已实现模型/覆盖层/快捷键/持久化/搜索/重命名/折叠/日期）、菜单与专注模式（隐藏动作按钮 + 阻止建标签/切任务并提示，含原生菜单栏）、命令面板（基础版）、快捷键体系、极简设置（记录历史开关 + 清空历史）。
 
 **当前实现（2026-11-26，第二轮）**
 
