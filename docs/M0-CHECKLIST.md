@@ -109,7 +109,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: 9 storage tests pass (workspace round-trip now covers collapse/created_at, v1→v4 migration); the live database migrated to `user_version = 4` with the new columns; mock and CEF runs stable, `SIGTERM` cleanup clean. Rename/collapse/search need a manual look.
 - Menu and focus mode (same day): an always-visible "⋯" button opens a right-aligned menu (New Tab, New Task, Reload, Focus Mode, Quit) that closes on Esc; Focus Mode hides back/forward, "+" and the task button while keeping tabs, and blocks new tabs/tasks, tab restore, task switching and the task sheet with a small notice modal (Min's `focusMode.warn()` behaviour). Esc priority is now warning → menu → rename → task sheet → editor → stop.
 - Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 9 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Menu and focus-mode interactions need a manual look.
-- Remaining for focus/menu: fullscreen and settings items, native macOS menu bar, first-run focus-mode explainer dialog.
+- Bookmarks (same day): schema v5 adds a `bookmarks` table (unique URL, title, created_at). Cmd+D toggles a bookmark for the active tab (also in the menu as Bookmark This Page / Remove Bookmark), bookmarked tabs show a leading ★, and a new `BookmarkPlugin` sits between history and open tabs in the suggestion pipeline (LIKE match, newest first).
+- Verified: `./scripts/verify-m0.sh` passes (2 + 4 + 10 tests, including bookmark storage and plugin ordering); the live database migrated to `user_version = 5` with the `bookmarks` table; mock and CEF runs stable, `SIGTERM` cleanup clean. Bookmark UI (★, menu label, suggestions) needs a manual look.
+- Remaining for bookmarks: manager UI, import/export, instant-answer/bang plugins and result grouping.
 - Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1

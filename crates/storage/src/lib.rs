@@ -11,7 +11,7 @@ use thiserror::Error;
 use tracing::debug;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 4;
+pub const SCHEMA_VERSION: i32 = 5;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -25,6 +25,12 @@ pub enum StorageError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkEntry {
     pub url: String,
     pub title: String,
 }
@@ -54,6 +60,16 @@ pub struct Workspace {
     pub tasks: Vec<WorkspaceTask>,
     pub selected_task_id: Option<u64>,
 }
+
+const SCHEMA_V5: &str = r#"
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_created ON bookmarks(created_at DESC);
+"#;
 
 const SCHEMA_V4: &str = r#"
 ALTER TABLE tasks ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
@@ -341,6 +357,90 @@ impl Storage {
         }))
     }
 
+    pub fn add_bookmark(&self, url: &str, title: &str) -> Result<(), StorageError> {
+        let url = url.trim();
+        if url.is_empty() {
+            return Ok(());
+        }
+        self.conn.execute(
+            r#"
+            INSERT INTO bookmarks (url, title, created_at) VALUES (?1, ?2, ?3)
+            ON CONFLICT(url) DO UPDATE SET
+                title = excluded.title,
+                created_at = excluded.created_at
+            "#,
+            params![url, title, now_epoch()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_bookmark(&self, url: &str) -> Result<bool, StorageError> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM bookmarks WHERE url = ?1", params![url.trim()])?;
+        Ok(changed > 0)
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> Result<bool, StorageError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM bookmarks WHERE url = ?1",
+            params![url.trim()],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    /// Bookmark suggestions; an empty query returns the most recent bookmarks.
+    pub fn suggest_bookmarks(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<BookmarkEntry>, StorageError> {
+        let query = query.trim();
+        let mut statement = if query.is_empty() {
+            self.conn.prepare(
+                "SELECT url, title FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
+            )?
+        } else {
+            let escaped = escape_like(query);
+            let contains = format!("%{escaped}%");
+            let prefix = format!("{escaped}%");
+            let mut statement = self.conn.prepare(
+                r#"
+                SELECT url, title FROM bookmarks
+                WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
+                ORDER BY
+                    CASE
+                        WHEN url LIKE ?2 ESCAPE '\' THEN 0
+                        WHEN title LIKE ?2 ESCAPE '\' THEN 1
+                        ELSE 2
+                    END,
+                    created_at DESC,
+                    id DESC
+                LIMIT ?3
+                "#,
+            )?;
+            return statement
+                .query_map(params![contains, prefix, limit as i64], |row| {
+                    Ok(BookmarkEntry {
+                        url: row.get(0)?,
+                        title: row.get(1)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(Into::into);
+        };
+        statement
+            .query_map(params![limit as i64], |row| {
+                Ok(BookmarkEntry {
+                    url: row.get(0)?,
+                    title: row.get(1)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
     pub fn visit_count(&self) -> Result<i64, StorageError> {
         Ok(self
             .conn
@@ -389,6 +489,14 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         current = 4;
         debug!("storage: migrated schema to v4 (task metadata)");
     }
+    if current < 5 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V5)?;
+        transaction.pragma_update(None, "user_version", 5)?;
+        transaction.commit()?;
+        current = 5;
+        debug!("storage: migrated schema to v5 (bookmarks)");
+    }
     let _ = current;
     Ok(())
 }
@@ -413,6 +521,13 @@ fn fts_match_query(input: &str) -> Option<String> {
     } else {
         Some(tokens.join(" "))
     }
+}
+
+fn now_epoch() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
 }
 
 fn escape_like(input: &str) -> String {
@@ -614,6 +729,40 @@ mod tests {
         assert_eq!(loaded.tasks.len(), 1);
         assert_eq!(loaded.tasks[0].tabs.len(), 2);
         assert_eq!(loaded.selected_task_id, Some(1));
+    }
+
+    #[test]
+    fn bookmarks_add_remove_and_suggest() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage
+            .add_bookmark("https://niagarafallstourism.com/", "Niagara Falls Canada")
+            .unwrap();
+        storage
+            .add_bookmark("https://example.com/", "Example Domain")
+            .unwrap();
+        storage
+            .add_bookmark(
+                "https://niagarafallstourism.com/",
+                "Niagara Falls (updated)",
+            )
+            .unwrap();
+
+        assert!(
+            storage
+                .is_bookmarked("https://niagarafallstourism.com/")
+                .unwrap()
+        );
+        assert!(!storage.is_bookmarked("https://missing.example/").unwrap());
+
+        let matches = storage.suggest_bookmarks("niagara", 5).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].title, "Niagara Falls (updated)");
+
+        let recent = storage.suggest_bookmarks("", 1).unwrap();
+        assert_eq!(recent.len(), 1);
+
+        assert!(storage.remove_bookmark("https://example.com/").unwrap());
+        assert!(!storage.remove_bookmark("https://example.com/").unwrap());
     }
 
     #[test]

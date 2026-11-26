@@ -2,10 +2,10 @@
 
 > **文档路径：** `docs/TECHNICAL_DESIGN.md`
 > **项目代号：** Min-Next（仓库 `min-next`，应用包 `min-next-app`；早期文档使用过 Min-Rust / `min-rust-app` 名称）
-> **文档版本：** 0.2.8
+> **文档版本：** 0.2.9
 > **状态：** 设计基线 / M0 前置方案。技术方案已确定，关键原生集成待原型验证；本文不代表 CEF 已完成嵌入或三平台构建已经通过。
 > **状态来源：** M0 的验证结果与完成情况以 `docs/M0-CHECKLIST.md` 为准，本文只描述设计与当前实现位置。
-> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；`storage` schema v2：历史库 + FTS5，搜索建议改为插件流水线（§6、§7）；任务模型与任务覆盖层落地，并持久化到 storage schema v4，补齐任务搜索/重命名/折叠/日期，新增菜单与专注模式（§4.6、§6）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
+> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；`storage` schema v2：历史库 + FTS5，搜索建议改为插件流水线（§6、§7）；任务模型与任务覆盖层落地，并持久化到 storage schema v4，补齐任务搜索/重命名/折叠/日期，新增菜单与专注模式，书签表与书签建议（§4.6、§6、§7）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
 > **目标平台：** macOS、Windows、Linux
 > **核心原则：** Rust 优先、原生 UI、成熟网页引擎、极简交互、模块化架构
 
@@ -274,7 +274,7 @@ gpui-kit = "0.11"
 **当前实现（2026-11-26，第二轮）**
 
 - 已有：单行标题栏；平铺标签（点击激活标签进入编辑、中键关闭、滚轮关闭、拖动排序、悬停显示关闭按钮、加载态「…」）；后退按钮；地址/搜索栏按需浮现（Cmd+L / Cmd+K，全选当前 URL）；建议面板（空查询列出打开的标签，有查询时匹配 URL/标题 + 搜索行 + 预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；Min 键位表（Cmd+1–9、Shift+Cmd+9、Ctrl+Tab / Ctrl+Shift+Tab、Option+Cmd+←/→、Shift+Cmd+[/]、Shift+Cmd+T、Cmd+←/→、Cmd+R/F5、Esc）。
-- 缺口：私有标签、任务级关闭历史、跨任务拖标签、命令面板、全屏/设置等其余菜单项、原生 macOS 菜单栏、深浅色切换、favicon、标签关闭动画、书签/即时答案/bangs 建议（清单见 `docs/MIN-INTERACTION.md`）。
+- 缺口：书签管理器界面、私有标签、任务级关闭历史、跨任务拖标签、命令面板、全屏/设置等其余菜单项、原生 macOS 菜单栏、深浅色切换、favicon、标签关闭动画、即时答案/bangs 建议与结果分组（清单见 `docs/MIN-INTERACTION.md`）。
 - 引擎侧限制：只保留活动标签的 CEF 视图，切换标签会关闭并重建浏览器（页面重新加载）；窗口 resize 未通知引擎。
 
 **视觉 token（当前实现值）**
@@ -461,7 +461,7 @@ CREATE TABLE settings (
 );
 ```
 
-当前实现（2026-11-26）：`crates/storage` 以 `PRAGMA user_version = 3` 管理三版迁移——v1 建 `history` 表（`url` 唯一，重复访问累加 `visit_count`），v2 建 `history_fts`（FTS5 外部内容表 + 增删改触发器 + 迁移时 rebuild），v3 建任务工作区：`tasks(id, name, position, active_tab_id)`、`tabs(id, task_id → tasks, url, title, position)` 与 `meta(key, value)`（记录选中任务）；v4 为 `tasks` 增加 `collapsed` 与 `created_at`。书签/设置表及删除策略仍待后续迁移。
+当前实现（2026-11-26）：`crates/storage` 以 `PRAGMA user_version = 3` 管理三版迁移——v1 建 `history` 表（`url` 唯一，重复访问累加 `visit_count`），v2 建 `history_fts`（FTS5 外部内容表 + 增删改触发器 + 迁移时 rebuild），v3 建任务工作区：`tasks(id, name, position, active_tab_id)`、`tabs(id, task_id → tasks, url, title, position)` 与 `meta(key, value)`（记录选中任务）；v4 为 `tasks` 增加 `collapsed` 与 `created_at`；v5 建 `bookmarks(id, url UNIQUE, title, created_at)` 与创建时间索引。书签/设置表及删除策略仍待后续迁移。
 
 ### 6.3 事务与数据安全
 
@@ -489,7 +489,7 @@ CREATE TABLE settings (
 - 书签搜索
 - 已保存网页正文搜索
 
-当前实现（2026-11-26）：`history_fts` 使用外部内容表（`content='history'`）与触发器保持同步；建议查询把输入拆成字母数字 token 后做 FTS5 前缀查询（`"tok"*`，bm25 排序，URL 前缀优先），无命中或语法不可用时回退 LIKE 子串扫描。书签索引与正文索引尚未建立。
+书签建议使用 LIKE 前缀/包含匹配（`bookmarks` 表，按创建时间倒序）；历史建议使用 FTS5。`history_fts` 使用外部内容表（`content='history'`）与触发器保持同步；建议查询把输入拆成字母数字 token 后做 FTS5 前缀查询（`"tok"*`，bm25 排序，URL 前缀优先），无命中或语法不可用时回退 LIKE 子串扫描。书签索引与正文索引尚未建立。
 
 ### 7.2 搜索接口
 
@@ -586,7 +586,7 @@ min-next/                      # 仓库根目录
 │   │   └── src/
 │   ├── storage/               # SQLite schema、migrations、历史库（FTS5 后续）
 │   │   └── src/
-│   │       └── lib.rs         # schema v4：history + FTS5 + 任务工作区（含折叠/日期）
+│   │       └── lib.rs         # schema v5：history + FTS5 + 任务工作区 + 书签
 │   ├── privacy/               # 规划
 │   ├── downloads/             # 规划
 │   └── platform/              # 规划：平台适配

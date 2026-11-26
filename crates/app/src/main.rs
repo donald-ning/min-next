@@ -3,6 +3,7 @@ use browser_engine::CefEngine;
 #[cfg(not(all(feature = "cef", target_os = "macos")))]
 use browser_engine::MockBrowserEngine;
 use browser_engine::{BrowserEngine, BrowserError, BrowserEvent, ParentView, TabId, ViewRect};
+use gpui_kit::SharedString;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable, Size};
@@ -19,8 +20,8 @@ use std::rc::Rc;
 use std::time::Duration;
 use storage::{Storage, Workspace, WorkspaceTab, WorkspaceTask};
 use suggestions::{
-    HistoryPlugin, OpenTabsPlugin, SearchPlugin, Suggestion, SuggestionKind, SuggestionPlugin,
-    collect, normalize_location,
+    BookmarkPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin, Suggestion, SuggestionKind,
+    SuggestionPlugin, collect, normalize_location,
 };
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -55,7 +56,8 @@ actions!([
     NewTask,
     ToggleTasks,
     NextTask,
-    PrevTask
+    PrevTask,
+    ToggleBookmark
 ]);
 
 /// Min's navbar is 36 px tall on macOS (36 + control-space-top elsewhere).
@@ -982,6 +984,31 @@ impl Shell {
         cx.notify();
     }
 
+    fn toggle_bookmark(&mut self, cx: &mut Context<Self>) {
+        let url = self.active_tab().url.clone();
+        if url.is_empty() || url == "about:blank" {
+            return;
+        }
+        let title = self.active_tab().title.clone();
+        let Some(storage) = self.storage.as_ref() else {
+            return;
+        };
+        match storage.is_bookmarked(&url) {
+            Ok(true) => {
+                if let Err(error) = storage.remove_bookmark(&url) {
+                    tracing::debug!("bookmark remove: {error}");
+                }
+            }
+            Ok(false) => {
+                if let Err(error) = storage.add_bookmark(&url, &title) {
+                    tracing::debug!("bookmark add: {error}");
+                }
+            }
+            Err(error) => tracing::debug!("bookmark check: {error}"),
+        }
+        cx.notify();
+    }
+
     fn toggle_collapse(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(task) = self.tasks.get_mut(index) {
             task.collapsed = !task.collapsed;
@@ -1113,7 +1140,12 @@ impl Shell {
     }
 }
 
-fn menu_row(id: &'static str, label: &'static str, shortcut: &'static str) -> Stateful<Div> {
+fn menu_row(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    shortcut: &'static str,
+) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
         .cursor_pointer()
@@ -1166,6 +1198,16 @@ impl Shell {
                             format!("{}…", tab.title)
                         } else {
                             tab.title.clone()
+                        };
+                        let bookmarked = self
+                            .storage
+                            .as_ref()
+                            .and_then(|storage| storage.is_bookmarked(&tab.url).ok())
+                            .unwrap_or(false);
+                        let label = if bookmarked && !label.is_empty() {
+                            format!("★ {label}")
+                        } else {
+                            label
                         };
                         let is_active = index == active;
                         // Min: clicking the active tab opens the tab editor; the close
@@ -1372,9 +1414,17 @@ impl Shell {
         let history_plugin = HistoryPlugin {
             storage: self.storage.as_ref(),
         };
+        let bookmark_plugin = BookmarkPlugin {
+            storage: self.storage.as_ref(),
+        };
         let tabs_plugin = OpenTabsPlugin { tabs: &open_tabs };
         let search_plugin = SearchPlugin;
-        let plugins: [&dyn SuggestionPlugin; 3] = [&history_plugin, &tabs_plugin, &search_plugin];
+        let plugins: [&dyn SuggestionPlugin; 4] = [
+            &history_plugin,
+            &bookmark_plugin,
+            &tabs_plugin,
+            &search_plugin,
+        ];
         let results = collect(&plugins, &query, if empty { 5 } else { 6 });
         if results.is_empty() {
             return None;
@@ -1748,6 +1798,16 @@ impl Shell {
             return None;
         }
         let focus_check = if self.focus_mode { "✓" } else { "" };
+        let bookmarked = self
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.is_bookmarked(&self.active_tab().url).ok())
+            .unwrap_or(false);
+        let bookmark_label = if bookmarked {
+            "Remove Bookmark"
+        } else {
+            "Bookmark This Page"
+        };
         let rows: Vec<AnyElement> = vec![
             menu_row("menu-new-tab", "New Tab", "⌘T")
                 .on_click(cx.listener(|shell, _, window, cx| {
@@ -1765,6 +1825,12 @@ impl Shell {
                 .on_click(cx.listener(|shell, _, _window, cx| {
                     shell.menu_open = false;
                     shell.reload(cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-bookmark", bookmark_label, "⌘D")
+                .on_click(cx.listener(|shell, _, _window, cx| {
+                    shell.menu_open = false;
+                    shell.toggle_bookmark(cx);
                 }))
                 .into_any_element(),
             menu_row("menu-focus", "Focus Mode", focus_check)
@@ -1936,6 +2002,9 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|shell, _: &NextTask, window, cx| shell.next_task(window, cx)))
             .on_action(cx.listener(|shell, _: &PrevTask, window, cx| shell.prev_task(window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &ToggleBookmark, _window, cx| shell.toggle_bookmark(cx)),
+            )
             .child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
@@ -2060,6 +2129,7 @@ fn main() {
             KeyBinding::new("cmd-8", SelectTab8, None),
             KeyBinding::new("alt-cmd-shift-left", MoveTabLeft, None),
             KeyBinding::new("alt-cmd-shift-right", MoveTabRight, None),
+            KeyBinding::new("cmd-d", ToggleBookmark, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),

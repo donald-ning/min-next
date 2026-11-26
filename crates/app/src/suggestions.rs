@@ -9,6 +9,7 @@ use storage::Storage;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {
     History,
+    Bookmark,
     OpenTab,
     Search,
 }
@@ -45,6 +46,33 @@ impl SuggestionPlugin for HistoryPlugin<'_> {
                 .collect(),
             Err(error) => {
                 tracing::debug!("history suggestions: {error}");
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// Bookmarks (Min's places plugin covers history and bookmarks).
+pub struct BookmarkPlugin<'a> {
+    pub storage: Option<&'a Storage>,
+}
+
+impl SuggestionPlugin for BookmarkPlugin<'_> {
+    fn suggestions(&self, query: &str, limit: usize) -> Vec<Suggestion> {
+        let Some(storage) = self.storage else {
+            return Vec::new();
+        };
+        match storage.suggest_bookmarks(query, limit) {
+            Ok(entries) => entries
+                .into_iter()
+                .map(|entry| Suggestion {
+                    title: entry.title,
+                    url: entry.url,
+                    kind: SuggestionKind::Bookmark,
+                })
+                .collect(),
+            Err(error) => {
+                tracing::debug!("bookmark suggestions: {error}");
                 Vec::new()
             }
         }
@@ -183,6 +211,29 @@ mod tests {
             1,
             "duplicate URLs are collapsed across plugins"
         );
+        assert_eq!(results.last().map(|s| s.kind), Some(SuggestionKind::Search));
+    }
+
+    #[test]
+    fn bookmarks_follow_history_and_dedupe() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage
+            .record_visit("https://niagarafallstourism.com/", "Niagara Falls Canada")
+            .unwrap();
+        storage
+            .add_bookmark("https://niagara.example/", "Niagara Bookmark")
+            .unwrap();
+        let history = HistoryPlugin {
+            storage: Some(&storage),
+        };
+        let bookmarks = BookmarkPlugin {
+            storage: Some(&storage),
+        };
+        let plugins: [&dyn SuggestionPlugin; 3] = [&history, &bookmarks, &SearchPlugin];
+        let results = collect(&plugins, "niagara", 10);
+
+        assert_eq!(results[0].kind, SuggestionKind::History);
+        assert!(results.iter().any(|s| s.kind == SuggestionKind::Bookmark));
         assert_eq!(results.last().map(|s| s.kind), Some(SuggestionKind::Search));
     }
 
