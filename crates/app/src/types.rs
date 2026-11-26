@@ -24,16 +24,9 @@ pub(crate) const ENGINE_NAME: &str = if cfg!(all(feature = "cef", target_os = "m
     "mock"
 };
 
-// Min's light theme: white navbar/web area, black text, subtle black overlays.
-// Active tab = rgba(0,0,0,0.06) over white; hover = 0.03; separator = 0.075.
-pub(crate) const PAGE_BG: u32 = 0xffffff;
-pub(crate) const CHROME_BG: u32 = 0xffffff;
-pub(crate) const TAB_ACTIVE_BG: u32 = 0xf0f0f0;
-pub(crate) const TAB_HOVER_BG: u32 = 0xf8f8f8;
-pub(crate) const HOVER_BG: u32 = 0xf0f0f0;
-pub(crate) const BORDER: u32 = 0xececec;
-pub(crate) const TEXT: u32 = 0x000000;
-pub(crate) const TEXT_DIM: u32 = 0x6f6f74;
+// Min's light/dark palettes live in `theme.rs`; re-exported here so feature
+// modules that already glob-import `types::*` can read them.
+pub(crate) use crate::theme::*;
 
 /// UI -> engine commands. Tabs live in the UI; the engine only hosts the active tab.
 pub(crate) enum Command {
@@ -100,11 +93,11 @@ impl Render for DragGhost {
             .px(px(10.))
             .py(px(4.))
             .rounded(px(6.))
-            .bg(rgb(TAB_ACTIVE_BG))
+            .bg(rgb(tab_active_bg()))
             .border_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(border()))
             .text_size(px(12.))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(text()))
             .child(self.title.clone())
     }
 }

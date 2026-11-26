@@ -63,6 +63,10 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 点击网页区域关闭编辑框（132–134 行）。已复刻：编辑模式下在标题栏以下铺一层透明遮罩，点击即关闭；CEF 页面在编辑模式下不可交互，与 Min 的 placeholder 行为一致。
 - Esc 关闭编辑框（`defaultKeybindings.js` esc 分支）。本仓库已复刻；空白标签启动时直接进入编辑模式，编辑期间页面释放键盘焦点（CEF `SetFocus(false)`），提交/关闭后归还。
 
+## 3.5 主题（`main/themeMain.js`、`js/util/theme.js`）
+
+Min 通过 `darkMode` 设置切换 Electron 的 `nativeTheme`（auto/light/dark），并把变更广播给页面。本仓库**部分**：跟随 macOS 系统外观实时切换 `theme.rs` 调色板与 gpui-component 的输入/滚动条主题，CEF 页面获得系统 `prefers-color-scheme`；没有应用内 light/dark/auto 设置，也未实现 Min 的按站点主题色。
+
 ## 4. 新建标签（`js/browserUI.js` 35–62 行）
 
 - `addTab()` 默认 `enterEditMode: true`，新建后立即进入编辑模式；本仓库已复刻。

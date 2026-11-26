@@ -145,7 +145,7 @@ impl Shell {
                     .gap(px(3.))
                     .px(px(9.))
                     .py(px(8.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(
                         cx.listener(move |shell, _, _window, cx| shell.commit_location(&url, cx)),
                     )
@@ -165,7 +165,7 @@ impl Shell {
                             .child(
                                 div()
                                     .text_size(px(12.))
-                                    .text_color(rgb(TEXT_DIM))
+                                    .text_color(rgb(text_dim()))
                                     .child("Results from DuckDuckGo"),
                             ),
                     )
@@ -174,7 +174,7 @@ impl Shell {
                             .max_h(px(34.))
                             .overflow_hidden()
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child(answer.description),
                     )
                     .into_any_element(),
@@ -191,7 +191,7 @@ impl Shell {
                     .gap(px(12.))
                     .h(px(40.))
                     .px(px(9.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener({
                         let title = suggestion.title.clone();
                         move |shell, _, _window, cx| {
@@ -204,7 +204,7 @@ impl Shell {
                         div()
                             .w(px(16.))
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child("="),
                     )
                     .child(div().text_size(px(15.)).child(suggestion.title.clone()))
@@ -212,7 +212,7 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child(if copied { "Copied!" } else { "Click to copy" }),
                     )
             } else if matches!(
@@ -227,7 +227,7 @@ impl Shell {
                     .gap(px(12.))
                     .h(px(40.))
                     .px(px(9.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener({
                         let url = suggestion.url.clone();
                         move |shell, _, _window, cx| shell.commit_location(&url, cx)
@@ -236,7 +236,7 @@ impl Shell {
                         div()
                             .w(px(16.))
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child("⌕"),
                     )
                     .child(div().text_size(px(15.)).child(suggestion.title.clone()))
@@ -246,7 +246,7 @@ impl Shell {
                     url_cell = url_cell.child(
                         div()
                             .text_size(px(11.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child("★"),
                     );
                 }
@@ -264,7 +264,7 @@ impl Shell {
                     .gap(px(16.))
                     .h(px(40.))
                     .px(px(9.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener({
                         let url = suggestion.url.clone();
                         move |shell, _, _window, cx| shell.commit_location(&url, cx)
@@ -275,7 +275,7 @@ impl Shell {
                             .flex_1()
                             .overflow_hidden()
                             .text_size(px(15.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child(suggestion.title.clone()),
                     )
             };
@@ -301,7 +301,7 @@ impl Shell {
                     .gap(px(12.))
                     .px(px(9.))
                     .py(px(8.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener({
                         let url = first.url.clone();
                         move |shell, _, _window, cx| shell.commit_location(&url, cx)
@@ -312,7 +312,7 @@ impl Shell {
                             .w(px(60.))
                             .h(px(40.))
                             .rounded(px(4.))
-                            .bg(rgb(0xdfe3e8)),
+                            .bg(rgb(selection_bg())),
                     )
                     .child(
                         div()
@@ -323,7 +323,7 @@ impl Shell {
                             .child(
                                 div()
                                     .text_size(px(13.))
-                                    .text_color(rgb(TEXT_DIM))
+                                    .text_color(rgb(text_dim()))
                                     .child(first.url.clone()),
                             ),
                     )
@@ -337,9 +337,9 @@ impl Shell {
                 .top(px(TITLEBAR_HEIGHT))
                 .left_0()
                 .right_0()
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .border_b_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .pt(px(4.))
                 .pb(px(8.))
                 .pl(px(52.))
@@ -382,7 +382,7 @@ impl Shell {
                     .gap(px(12.))
                     .h(px(40.))
                     .px(px(9.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener(move |shell, _, window, cx| match command {
                         BangCommand::SwitchTask => shell.select_task(task_index, window, cx),
                         BangCommand::MoveToTask => shell.move_tab_to_task(task_index, window, cx),
@@ -392,7 +392,7 @@ impl Shell {
                         div()
                             .w(px(16.))
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child("≡"),
                     )
                     .child(
@@ -417,7 +417,7 @@ impl Shell {
                     .gap(px(12.))
                     .h(px(40.))
                     .px(px(9.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.move_active_tab_to_new_task(&name, window, cx)
                     }))
@@ -425,7 +425,7 @@ impl Shell {
                         div()
                             .w(px(16.))
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child("+"),
                     )
                     .child(
@@ -445,9 +445,9 @@ impl Shell {
                 .top(px(TITLEBAR_HEIGHT))
                 .left_0()
                 .right_0()
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .border_b_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .pt(px(4.))
                 .pb(px(8.))
                 .pl(px(52.))
@@ -480,7 +480,7 @@ impl Shell {
                     .gap(px(12.))
                     .h(px(40.))
                     .px(px(9.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run_bang_match(clicked.clone(), window, cx)
                     }))
@@ -488,7 +488,7 @@ impl Shell {
                         div()
                             .w(px(16.))
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child("!"),
                     )
                     .child(
@@ -501,7 +501,7 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child(phrase),
                     )
                     .into_any_element()
@@ -513,9 +513,9 @@ impl Shell {
                 .top(px(TITLEBAR_HEIGHT))
                 .left_0()
                 .right_0()
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .border_b_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .pt(px(4.))
                 .pb(px(8.))
                 .pl(px(52.))
@@ -574,7 +574,7 @@ impl Shell {
                         .pb(px(4.))
                         .px(px(9.))
                         .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child(heading.clone())
                         .into_any_element(),
                 );
@@ -599,7 +599,7 @@ impl Shell {
                 .h(px(40.))
                 .px(px(9.))
                 .pr(px(30.))
-                .hover(|style| style.bg(rgb(HOVER_BG)))
+                .hover(|style| style.bg(rgb(hover_bg())))
                 .on_hover(cx.listener(move |shell, is_hovered: &bool, _window, cx| {
                     let target = if *is_hovered { Some(index) } else { None };
                     if shell.hovered_place != target {
@@ -615,7 +615,7 @@ impl Shell {
                 entry = entry.child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child("★"),
                 );
             }
@@ -632,7 +632,7 @@ impl Shell {
                         .flex_1()
                         .overflow_hidden()
                         .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child(url.clone()),
                 );
             if !tag_label.is_empty() {
@@ -640,7 +640,7 @@ impl Shell {
                     div()
                         .flex_none()
                         .text_size(px(12.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child(tag_label),
                 );
             }
@@ -658,8 +658,8 @@ impl Shell {
                         .size(px(20.))
                         .rounded(px(4.))
                         .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
-                        .hover(|style| style.bg(rgb(0xdedede)))
+                        .text_color(rgb(text_dim()))
+                        .hover(|style| style.bg(rgb(row_hover())))
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             cx.stop_propagation();
                             shell.open_bookmark_editor(&edit_url, window, cx);
@@ -680,8 +680,8 @@ impl Shell {
                         .size(px(20.))
                         .rounded(px(4.))
                         .text_size(px(14.))
-                        .text_color(rgb(TEXT_DIM))
-                        .hover(|style| style.bg(rgb(0xdedede)))
+                        .text_color(rgb(text_dim()))
+                        .hover(|style| style.bg(rgb(row_hover())))
                         .on_click(cx.listener(move |shell, _, _window, cx| {
                             cx.stop_propagation();
                             shell.remove_place_entry(view, &url, cx);
@@ -698,9 +698,9 @@ impl Shell {
                 .top(px(TITLEBAR_HEIGHT))
                 .left_0()
                 .right_0()
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .border_b_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .pt(px(4.))
                 .pb(px(8.))
                 .pl(px(52.))

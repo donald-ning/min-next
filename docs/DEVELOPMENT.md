@@ -50,6 +50,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `editor.rs` | address/search Enter, bangs, `commit_location`, Esc dispatch |
 | `tabs.rs` / `tasks.rs` | tab lifecycle/reorder and task operations |
 | `newtab.rs` | new-tab page: task name and top sites from history |
+| `theme.rs` | light/dark palettes, system appearance sync and gpui-component theme switching |
 | `view_runtime.rs` | per-tab CEF view lifetime: lazy create, `set_visible` switching, pending URLs, resize |
 | `chrome.rs` / `render.rs` | title bar and the root view layout |
 | `search_panel.rs` | suggestion panel, bang autocomplete, `!history`/`!bookmarks` |
@@ -66,7 +67,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` keeps the contract/mock in `lib.rs` and the CEF-to-GPUI key whitelist in `shortcut.rs`; the CEF backend is `cef_backend/{mod,handlers,platform_view}.rs` (`mod` = engine/client/lifecycle, `handlers` = CEF callbacks, `platform_view` = NSView hide/show/frame via objc2).
 
-Tests live in all three crates: 10 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording; shortcut whitelist mapping, repeat/page-key rejection and unique tokens), 42 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close, resize and LRU eviction; new-tab host/color helpers; every forwarded host token parsed by GPUI) and 18 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, top-site ranking, tag merge/filter/ranking, password metadata).
+Tests live in all three crates: 10 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording; shortcut whitelist mapping, repeat/page-key rejection and unique tokens), 43 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close, resize and LRU eviction; new-tab host/color helpers; dark-palette selection; every forwarded host token parsed by GPUI) and 18 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, top-site ranking, tag merge/filter/ranking, password metadata).
 
 ## Updating dependencies
 
@@ -113,6 +114,8 @@ MIN_NEXT_SCRIPT="focus-location;type:niagara;enter;sleep:4000;quit" \
 ```
 
 Each step is logged as `[script] …`; the Type step also reports the address field value and the current mode. This is how the address-editor path is verified without macOS accessibility permissions.
+
+`MIN_NEXT_APPEARANCE=dark` (or `light`) forces the app palette for diagnostics; normally the palette follows the macOS appearance and `theme: dark|light` is logged on each change.
 
 `MIN_NEXT_LOG_STACK=1` logs the window's view stack and both hit-test modes once a CEF view attaches. It works in release builds too, so a packaged `.app` can be checked without the debug-only script:
 

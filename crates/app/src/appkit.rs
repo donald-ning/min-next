@@ -243,11 +243,15 @@ pub fn set_page_backdrop(window: &mut gpui_kit::Window) {
         let Some(ns_color) = AnyClass::get(c"NSColor") else {
             return;
         };
+        let rgb = crate::theme::page_bg();
+        let red = ((rgb >> 16) & 0xff) as f64 / 255.0;
+        let green = ((rgb >> 8) & 0xff) as f64 / 255.0;
+        let blue = (rgb & 0xff) as f64 / 255.0;
         let color: *mut AnyObject = objc2::msg_send![
             ns_color,
-            colorWithSRGBRed: 1.0f64,
-            green: 1.0f64,
-            blue: 1.0f64,
+            colorWithSRGBRed: red,
+            green: green,
+            blue: blue,
             alpha: 1.0f64
         ];
         let _: () = objc2::msg_send![ns_window, setBackgroundColor: color];

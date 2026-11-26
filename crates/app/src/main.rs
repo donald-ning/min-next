@@ -43,6 +43,7 @@ mod suggestions;
 mod tabs;
 mod task_sheet;
 mod tasks;
+mod theme;
 mod types;
 mod view_runtime;
 use crate::menu::build_menus;
@@ -180,6 +181,7 @@ pub(crate) struct Shell {
     _bang_subscription: Subscription,
     _find_subscription: Subscription,
     _tag_subscription: Subscription,
+    _appearance_subscription: Subscription,
 }
 fn main() {
     tracing_subscriber::fmt()

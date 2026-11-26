@@ -18,12 +18,12 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(rgb(TEXT))
+            .text_color(rgb(text()))
             .track_focus(&self.content_focus);
         // CEF fills the page area below GPUI's transparent view; mock builds
         // keep an opaque page background.
         #[cfg(not(all(feature = "cef", target_os = "macos")))]
-        let root = root.bg(rgb(PAGE_BG));
+        let root = root.bg(rgb(page_bg()));
         root.child(titlebar)
             .child(
                 div()
@@ -76,7 +76,7 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .text_size(px(12.))
-                    .text_color(rgb(0xc7c9cc))
+                    .text_color(rgb(disabled_text()))
                     .child("mock engine · build with --features cef for web content")
                     .into_any_element(),
             );

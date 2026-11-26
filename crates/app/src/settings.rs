@@ -79,9 +79,9 @@ impl Shell {
                     div()
                         .w(px(460.))
                         .rounded(px(12.))
-                        .bg(rgb(PAGE_BG))
+                        .bg(rgb(page_bg()))
                         .border_1()
-                        .border_color(rgb(BORDER))
+                        .border_color(rgb(border()))
                         .p(px(20.))
                         .flex()
                         .flex_col()
@@ -105,8 +105,8 @@ impl Shell {
                                         .h(px(26.))
                                         .px(px(12.))
                                         .rounded(px(6.))
-                                        .bg(rgb(0xf2f2f2))
-                                        .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                        .bg(rgb(subtle_bg()))
+                                        .hover(|style| style.bg(rgb(subtle_hover())))
                                         .flex()
                                         .items_center()
                                         .text_size(px(13.))
@@ -124,7 +124,7 @@ impl Shell {
                                 .child(
                                     div()
                                         .text_size(px(14.))
-                                        .text_color(rgb(TEXT_DIM))
+                                        .text_color(rgb(text_dim()))
                                         .child(format!("History entries: {entries}")),
                                 )
                                 .child(
@@ -134,8 +134,8 @@ impl Shell {
                                         .h(px(26.))
                                         .px(px(12.))
                                         .rounded(px(6.))
-                                        .bg(rgb(0xf2f2f2))
-                                        .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                        .bg(rgb(subtle_bg()))
+                                        .hover(|style| style.bg(rgb(subtle_hover())))
                                         .flex()
                                         .items_center()
                                         .text_size(px(13.))
@@ -158,8 +158,8 @@ impl Shell {
                                         .h(px(26.))
                                         .px(px(12.))
                                         .rounded(px(6.))
-                                        .bg(rgb(0xf2f2f2))
-                                        .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                        .bg(rgb(subtle_bg()))
+                                        .hover(|style| style.bg(rgb(subtle_hover())))
                                         .flex()
                                         .items_center()
                                         .text_size(px(13.))
@@ -183,7 +183,7 @@ impl Shell {
                                         .child("Custom bangs"),
                                 )
                                 .child(
-                                    div().text_size(px(12.)).text_color(rgb(TEXT_DIM)).child(
+                                    div().text_size(px(12.)).text_color(rgb(text_dim())).child(
                                         "Type !phrase and a URL; %s becomes the search text.",
                                     ),
                                 )
@@ -208,7 +208,7 @@ impl Shell {
                                                     .flex_1()
                                                     .overflow_hidden()
                                                     .text_size(px(12.))
-                                                    .text_color(rgb(TEXT_DIM))
+                                                    .text_color(rgb(text_dim()))
                                                     .child(bang.redirect.clone()),
                                             )
                                             .child(
@@ -221,8 +221,8 @@ impl Shell {
                                                     .size(px(20.))
                                                     .rounded(px(4.))
                                                     .text_size(px(13.))
-                                                    .text_color(rgb(TEXT_DIM))
-                                                    .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                                    .text_color(rgb(text_dim()))
+                                                    .hover(|style| style.bg(rgb(subtle_hover())))
                                                     .on_click(cx.listener(
                                                         move |shell, _, _window, cx| {
                                                             shell.remove_custom_bang(&phrase, cx)
@@ -245,7 +245,7 @@ impl Shell {
                                                 .flex()
                                                 .items_center()
                                                 .rounded(px(6.))
-                                                .bg(rgb(0xf4f4f4))
+                                                .bg(rgb(subtle_bg()))
                                                 .px(px(8.))
                                                 .child(
                                                     Input::new(&self.bang_input)
@@ -261,8 +261,8 @@ impl Shell {
                                                 .h(px(28.))
                                                 .px(px(12.))
                                                 .rounded(px(6.))
-                                                .bg(rgb(0xf2f2f2))
-                                                .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                                .bg(rgb(subtle_bg()))
+                                                .hover(|style| style.bg(rgb(subtle_hover())))
                                                 .flex()
                                                 .items_center()
                                                 .text_size(px(13.))
@@ -281,8 +281,8 @@ impl Shell {
                                     .h(px(28.))
                                     .px(px(16.))
                                     .rounded(px(6.))
-                                    .bg(rgb(0xf2f2f2))
-                                    .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                    .bg(rgb(subtle_bg()))
+                                    .hover(|style| style.bg(rgb(subtle_hover())))
                                     .flex()
                                     .items_center()
                                     .text_size(px(13.))

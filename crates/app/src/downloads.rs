@@ -130,8 +130,8 @@ impl Shell {
                         .items_center()
                         .rounded(px(4.))
                         .text_size(px(12.))
-                        .text_color(rgb(TEXT_DIM))
-                        .hover(|style| style.bg(rgb(HOVER_BG)))
+                        .text_color(rgb(text_dim()))
+                        .hover(|style| style.bg(rgb(hover_bg())))
                         .on_click(cx.listener(|shell, _, _window, cx| {
                             shell
                                 .downloads
@@ -151,8 +151,8 @@ impl Shell {
                         .justify_center()
                         .rounded(px(4.))
                         .text_size(px(14.))
-                        .text_color(rgb(TEXT_DIM))
-                        .hover(|style| style.bg(rgb(HOVER_BG)))
+                        .text_color(rgb(text_dim()))
+                        .hover(|style| style.bg(rgb(hover_bg())))
                         .on_click(cx.listener(|shell, _, _window, cx| shell.close_downloads(cx)))
                         .child("×"),
                 )
@@ -176,7 +176,7 @@ impl Shell {
                 .px(px(10.))
                 .py(px(6.))
                 .rounded(px(5.))
-                .hover(|style| style.bg(rgb(HOVER_BG)));
+                .hover(|style| style.bg(rgb(hover_bg())));
             if done {
                 let path = entry.file.clone();
                 row = row
@@ -197,7 +197,7 @@ impl Shell {
                 .child(
                     div()
                         .text_size(px(12.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child(status),
                 );
             if done || failed {
@@ -213,8 +213,8 @@ impl Shell {
                         .items_center()
                         .rounded(px(4.))
                         .text_size(px(12.))
-                        .text_color(rgb(TEXT_DIM))
-                        .hover(|style| style.bg(rgb(0xdedede)))
+                        .text_color(rgb(text_dim()))
+                        .hover(|style| style.bg(rgb(row_hover())))
                         .on_click(cx.listener(move |shell, _, _window, cx| {
                             cx.stop_propagation();
                             if !path.is_empty() {
@@ -236,7 +236,7 @@ impl Shell {
                         .h(px(3.))
                         .w_full()
                         .rounded(px(2.))
-                        .bg(rgb(0xe4e4e2))
+                        .bg(rgb(track_bg()))
                         .child(
                             div()
                                 .h_full()
@@ -259,9 +259,9 @@ impl Shell {
                 .px(px(4.))
                 .py(px(4.))
                 .rounded(px(8.))
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .border_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .occlude()
                 .children(rows)
                 .into_any_element(),

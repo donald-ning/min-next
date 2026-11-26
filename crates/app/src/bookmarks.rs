@@ -123,7 +123,7 @@ impl Shell {
                 .w(px(120.))
                 .px(px(6.))
                 .rounded(px(5.))
-                .bg(rgb(0xf4f4f2))
+                .bg(rgb(subtle_bg()))
                 .flex()
                 .items_center()
                 .child(
@@ -151,7 +151,7 @@ impl Shell {
                 .p(px(10.))
                 .rounded(px(7.))
                 .border_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .child(
                     div()
                         .flex()
@@ -175,8 +175,8 @@ impl Shell {
                                 .items_center()
                                 .rounded(px(5.))
                                 .text_size(px(13.))
-                                .bg(rgb(0xf2f2f2))
-                                .hover(|style| style.bg(rgb(0xe8e8e8)))
+                                .bg(rgb(subtle_bg()))
+                                .hover(|style| style.bg(rgb(subtle_hover())))
                                 .on_click(cx.listener(|shell, _, _window, cx| {
                                     shell.save_bookmark_editor(cx)
                                 }))
@@ -192,8 +192,8 @@ impl Shell {
                                 .items_center()
                                 .rounded(px(5.))
                                 .text_size(px(13.))
-                                .text_color(rgb(TEXT_DIM))
-                                .hover(|style| style.bg(rgb(HOVER_BG)))
+                                .text_color(rgb(text_dim()))
+                                .hover(|style| style.bg(rgb(hover_bg())))
                                 .on_click(cx.listener(|shell, _, _window, cx| {
                                     shell.delete_bookmark_editor(cx)
                                 }))
@@ -204,7 +204,7 @@ impl Shell {
                     div()
                         .overflow_hidden()
                         .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child(edit.url.clone()),
                 )
                 .child(
@@ -225,7 +225,7 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(12.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child("Suggested"),
                     )
                     .children(suggested),
@@ -300,9 +300,9 @@ fn removable_tag(tag: String, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .items_center()
         .rounded(px(5.))
-        .bg(rgb(0xf1f1ef))
+        .bg(rgb(subtle_bg()))
         .text_size(px(13.))
-        .hover(|style| style.bg(rgb(0xe6e6e3)))
+        .hover(|style| style.bg(rgb(subtle_hover())))
         .on_click(cx.listener(move |shell, _, _window, cx| {
             if let Some(edit) = shell.bookmark_edit.as_mut() {
                 edit.tags
@@ -326,10 +326,10 @@ fn suggested_tag(tag: String, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .rounded(px(5.))
         .border_1()
-        .border_color(rgb(0xdededb))
+        .border_color(rgb(border()))
         .text_size(px(13.))
-        .text_color(rgb(TEXT_DIM))
-        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .text_color(rgb(text_dim()))
+        .hover(|style| style.bg(rgb(hover_bg())))
         .on_click(cx.listener(move |shell, _, _window, cx| {
             if let Some(edit) = shell.bookmark_edit.as_mut()
                 && !edit
@@ -360,9 +360,9 @@ fn filter_tag(tag: String, text: &str, tags: &[String], cx: &mut Context<Shell>)
         .flex()
         .items_center()
         .rounded(px(5.))
-        .bg(rgb(0xe8efe8))
+        .bg(rgb(subtle_bg()))
         .text_size(px(13.))
-        .hover(|style| style.bg(rgb(0xdde8dd)))
+        .hover(|style| style.bg(rgb(subtle_hover())))
         .on_click(cx.listener(move |shell, _, window, cx| shell.apply_fill(&phrase, window, cx)))
         .child(format!("#{tag}"))
         .into_any_element()
@@ -381,10 +381,10 @@ fn add_filter_tag(tag: String, text: &str, tags: &[String], cx: &mut Context<She
         .items_center()
         .rounded(px(5.))
         .border_1()
-        .border_color(rgb(0xdededb))
+        .border_color(rgb(border()))
         .text_size(px(13.))
-        .text_color(rgb(TEXT_DIM))
-        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .text_color(rgb(text_dim()))
+        .hover(|style| style.bg(rgb(hover_bg())))
         .on_click(cx.listener(move |shell, _, window, cx| shell.apply_fill(&phrase, window, cx)))
         .child(format!("#{tag}"))
         .into_any_element()

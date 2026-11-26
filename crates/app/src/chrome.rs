@@ -59,14 +59,14 @@ impl Shell {
                             .gap(px(6.))
                             .px(px(8.))
                             .bg(rgb(if is_active {
-                                TAB_ACTIVE_BG
+                                tab_active_bg()
                             } else if hovered == Some(index) {
-                                TAB_HOVER_BG
+                                tab_hover_bg()
                             } else {
-                                CHROME_BG
+                                chrome_bg()
                             }))
                             .text_size(px(14.))
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(text()))
                             .cursor_pointer()
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 if index == shell.active_index() {
@@ -121,8 +121,8 @@ impl Shell {
                                     .size(px(18.))
                                     .rounded(px(4.))
                                     .text_size(px(13.))
-                                    .text_color(rgb(TEXT_DIM))
-                                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                                    .text_color(rgb(text_dim()))
+                                    .hover(|style| style.bg(rgb(hover_bg())))
                                     .on_click(cx.listener(move |shell, _, window, cx| {
                                         shell.close_tab(index, window, cx)
                                     }))
@@ -151,9 +151,9 @@ impl Shell {
                                     .w(px(32.))
                                     .h_full()
                                     .text_color(rgb(if self.active_tab().can_go_back {
-                                        TEXT
+                                        text()
                                     } else {
-                                        0xd6d6d6
+                                        disabled_text()
                                     }))
                                     .text_size(px(20.))
                                     .on_click(
@@ -206,9 +206,9 @@ impl Shell {
             .flex()
             .items_center()
             .pl(px(TITLEBAR_LEFT_INSET))
-            .bg(rgb(CHROME_BG))
+            .bg(rgb(chrome_bg()))
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(border()))
             .window_control_area(WindowControlArea::Drag)
             .child(middle)
             .child(div().flex().items_center().gap(px(2.)).child({
@@ -240,8 +240,8 @@ impl Shell {
                             .px(px(7.))
                             .rounded(px(6.))
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT))
-                            .hover(|style| style.bg(rgb(HOVER_BG)))
+                            .text_color(rgb(text()))
+                            .hover(|style| style.bg(rgb(hover_bg())))
                             .on_click(
                                 cx.listener(|shell, _, _window, cx| shell.toggle_downloads(cx)),
                             )
@@ -275,12 +275,12 @@ pub(crate) fn menu_row(
         .px(px(10.))
         .rounded(px(4.))
         .text_size(px(14.))
-        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .hover(|style| style.bg(rgb(hover_bg())))
         .child(label)
         .child(
             div()
                 .text_size(px(12.))
-                .text_color(rgb(TEXT_DIM))
+                .text_color(rgb(text_dim()))
                 .child(shortcut),
         )
 }
@@ -294,8 +294,8 @@ pub(crate) fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div
         .justify_center()
         .size(px(36.))
         .rounded(px(6.))
-        .text_color(rgb(TEXT))
+        .text_color(rgb(text()))
         .text_size(px(16.))
-        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .hover(|style| style.bg(rgb(hover_bg())))
         .child(glyph)
 }

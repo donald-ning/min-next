@@ -56,8 +56,8 @@ impl Shell {
                         .size(px(24.))
                         .rounded(px(5.))
                         .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
-                        .hover(|style| style.bg(rgb(HOVER_BG)))
+                        .text_color(rgb(text_dim()))
+                        .hover(|style| style.bg(rgb(hover_bg())))
                         .on_click(cx.listener(move |shell, _, _window, cx| {
                             shell.toggle_collapse(task_index, cx)
                         }))
@@ -90,7 +90,7 @@ impl Shell {
                 .child(
                     div()
                         .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child(date),
                 )
                 .child(
@@ -102,14 +102,14 @@ impl Shell {
                         .justify_center()
                         .size(px(28.))
                         .rounded(px(6.))
-                        .hover(|style| style.bg(rgb(HOVER_BG)))
+                        .hover(|style| style.bg(rgb(hover_bg())))
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.delete_task(task_index, window, cx)
                         }))
                         .child(
                             Icon::new(IconName::Trash)
                                 .with_size(Size::Small)
-                                .text_color(rgb(TEXT_DIM)),
+                                .text_color(rgb(text_dim())),
                         ),
                 );
 
@@ -137,7 +137,7 @@ impl Shell {
                             .h(px(40.))
                             .px(px(12.))
                             .rounded(px(5.))
-                            .hover(|style| style.bg(rgb(HOVER_BG)))
+                            .hover(|style| style.bg(rgb(hover_bg())))
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 shell.select_task(task_index, window, cx);
                                 shell.activate(tab_index, window, cx);
@@ -165,7 +165,7 @@ impl Shell {
                                     div()
                                         .overflow_hidden()
                                         .text_size(px(14.))
-                                        .text_color(rgb(TEXT_DIM))
+                                        .text_color(rgb(text_dim()))
                                         .child(tab.url.clone()),
                                 ),
                             )
@@ -217,12 +217,12 @@ impl Shell {
                         .items_center()
                         .gap(px(6.))
                         .rounded(px(4.))
-                        .bg(rgb(0xf0f0f0))
+                        .bg(rgb(hover_bg()))
                         .px(px(8.))
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .text_color(rgb(TEXT_DIM))
+                                .text_color(rgb(text_dim()))
                                 .child("⌕"),
                         )
                         .child(
@@ -246,7 +246,7 @@ impl Shell {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .flex()
                 .flex_col()
                 .child(strip)
@@ -268,8 +268,8 @@ impl Shell {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(6.))
-                                .bg(rgb(0xf2f2f2))
-                                .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                .bg(rgb(subtle_bg()))
+                                .hover(|style| style.bg(rgb(subtle_hover())))
                                 .text_size(px(15.))
                                 .on_click(
                                     cx.listener(|shell, _, window, cx| shell.new_task(window, cx)),

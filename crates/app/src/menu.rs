@@ -178,9 +178,9 @@ impl Shell {
                 .px(px(4.))
                 .py(px(4.))
                 .rounded(px(8.))
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .border_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .occlude()
                 .children(rows)
                 .into_any_element(),
@@ -208,9 +208,9 @@ impl Shell {
                     div()
                         .w(px(380.))
                         .rounded(px(12.))
-                        .bg(rgb(PAGE_BG))
+                        .bg(rgb(page_bg()))
                         .border_1()
-                        .border_color(rgb(BORDER))
+                        .border_color(rgb(border()))
                         .p(px(20.))
                         .flex()
                         .flex_col()
@@ -222,7 +222,7 @@ impl Shell {
                                 .child("You're in Focus Mode.")
                         )
                         .child(
-                            div().text_size(px(14.)).text_color(rgb(TEXT_DIM)).child(
+                            div().text_size(px(14.)).text_color(rgb(text_dim())).child(
                                 "In focus mode, you can't create new tabs or switch tasks. Uncheck Focus Mode in the View menu to leave it.",
                             ),
                         )
@@ -236,8 +236,8 @@ impl Shell {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(6.))
-                                .bg(rgb(0xf2f2f2))
-                                .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                .bg(rgb(subtle_bg()))
+                                .hover(|style| style.bg(rgb(subtle_hover())))
                                 .text_size(px(14.))
                                 .on_click(cx.listener(|shell, _, _window, cx| {
                                     shell.focus_warning = false;

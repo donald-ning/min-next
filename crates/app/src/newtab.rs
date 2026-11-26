@@ -5,9 +5,6 @@ use crate::types::*;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, div, px, rgb};
 
-const TILE_BG: u32 = 0xf7f7f7;
-const MUTED: u32 = 0x8f8f94;
-const FAINT: u32 = 0xaeaeb3;
 const AVATAR_COLORS: [u32; 6] = [0x7b9acc, 0x8fb98f, 0xcf9b6b, 0xa38bc4, 0x6fb3b8, 0xc98a8a];
 
 impl Shell {
@@ -41,9 +38,9 @@ impl Shell {
                     .w(px(152.))
                     .p(px(12.))
                     .rounded(px(10.))
-                    .bg(rgb(TILE_BG))
+                    .bg(rgb(tile_bg()))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(
                         cx.listener(move |shell, _, _window, cx| shell.commit_location(&url, cx)),
                     )
@@ -63,7 +60,7 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(text()))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -72,7 +69,7 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(muted()))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -84,7 +81,7 @@ impl Shell {
         let grid: AnyElement = if tiles.is_empty() {
             div()
                 .text_size(px(13.))
-                .text_color(rgb(MUTED))
+                .text_color(rgb(muted()))
                 .child("Pages you visit will appear here.")
                 .into_any_element()
         } else {
@@ -101,7 +98,7 @@ impl Shell {
         div()
             .id("new-tab-page")
             .size_full()
-            .bg(rgb(PAGE_BG))
+            .bg(rgb(page_bg()))
             .flex()
             .flex_col()
             .items_center()
@@ -110,13 +107,13 @@ impl Shell {
             .child(
                 div()
                     .text_size(px(20.))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(text()))
                     .child(task_name),
             )
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(muted()))
                     .child("Top sites"),
             )
             .child(div().mt(px(14.)).child(grid))
@@ -124,7 +121,7 @@ impl Shell {
                 div()
                     .mt(px(24.))
                     .text_size(px(12.))
-                    .text_color(rgb(FAINT))
+                    .text_color(rgb(faint()))
                     .child("Type a URL or search above"),
             )
             .into_any_element()

@@ -233,7 +233,7 @@ impl Shell {
                     .px(px(4.))
                     .py(px(10.))
                     .text_size(px(13.))
-                    .text_color(rgb(TEXT_DIM))
+                    .text_color(rgb(text_dim()))
                     .child("No saved passwords yet. Saving prompts appear on login forms.")
                     .into_any_element(),
             );
@@ -250,7 +250,7 @@ impl Shell {
                     .px(px(10.))
                     .py(px(8.))
                     .rounded(px(5.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .child(
                         div()
                             .flex_1()
@@ -258,7 +258,7 @@ impl Shell {
                             .flex_col()
                             .gap(px(2.))
                             .child(div().text_size(px(14.)).child(origin.clone()))
-                            .child(div().text_size(px(12.)).text_color(rgb(TEXT_DIM)).child(
+                            .child(div().text_size(px(12.)).text_color(rgb(text_dim())).child(
                                 if username.is_empty() {
                                     "(no username)".to_string()
                                 } else {
@@ -276,8 +276,8 @@ impl Shell {
                             .justify_center()
                             .rounded(px(4.))
                             .text_size(px(14.))
-                            .text_color(rgb(TEXT_DIM))
-                            .hover(|style| style.bg(rgb(0xdedede)))
+                            .text_color(rgb(text_dim()))
+                            .hover(|style| style.bg(rgb(row_hover())))
                             .on_click(cx.listener(move |shell, _, _window, cx| {
                                 shell.delete_password(&origin, &username, cx)
                             }))
@@ -305,9 +305,9 @@ impl Shell {
                         .w(px(460.))
                         .max_h(px(480.))
                         .rounded(px(12.))
-                        .bg(rgb(PAGE_BG))
+                        .bg(rgb(page_bg()))
                         .border_1()
-                        .border_color(rgb(BORDER))
+                        .border_color(rgb(border()))
                         .p(px(16.))
                         .flex()
                         .flex_col()
@@ -333,8 +333,8 @@ impl Shell {
                                         .items_center()
                                         .rounded(px(5.))
                                         .text_size(px(13.))
-                                        .bg(rgb(0xf2f2f2))
-                                        .hover(|style| style.bg(rgb(0xe8e8e8)))
+                                        .bg(rgb(subtle_bg()))
+                                        .hover(|style| style.bg(rgb(subtle_hover())))
                                         .on_click(cx.listener(|shell, _, _window, cx| {
                                             shell.close_passwords(cx)
                                         }))
@@ -344,7 +344,7 @@ impl Shell {
                         .child(
                             div()
                                 .text_size(px(12.))
-                                .text_color(rgb(TEXT_DIM))
+                                .text_color(rgb(text_dim()))
                                 .child("Passwords are stored in the macOS Keychain."),
                         )
                         .child(div().flex().flex_col().gap(px(2.)).children(rows)),

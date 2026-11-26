@@ -282,7 +282,7 @@ gpui-kit = "0.11"
 
 **视觉 token（当前实现值）**
 
-页面与标题栏 `#ffffff`、激活标签 `#f0f0f0`（白色上 6% 黑）、悬停 `#f8f8f8`（3% 黑）、底边 `#ececec`（7.5% 黑）、正文 `#000000`、次要文字 `#6f6f74`；标题栏 36 px；标签 14 px（激活最小 168、其他 125）；地址编辑器 16 px；建议面板行高 40 px、15 px 文本、左内边距 52 px。深色主题需跟随系统，并统一收敛到主题层而不是散落在组件里。
+页面与标题栏 `#ffffff`、激活标签 `#f0f0f0`（白色上 6% 黑）、悬停 `#f8f8f8`（3% 黑）、底边 `#ececec`（7.5% 黑）、正文 `#000000`、次要文字 `#6f6f74`；标题栏 36 px；标签 14 px（激活最小 168、其他 125）；地址编辑器 16 px；建议面板行高 40 px、15 px 文本、左内边距 52 px。调色板已统一收敛到 `app/src/theme.rs`：跟随 macOS 外观实时切换（深色页面 `#1e1e20`、标题栏 `#252527`、正文 `#f2f2f2` 等），gpui-component 通过 `Theme::change` 同步，CEF 预绘制背景同色；未提供应用内 light/dark/auto 开关。
 
 应用图标（C 方案「玻璃」）：Big Sur 网格（1024 画布内 824 px 圆角方形、185 px 圆角），深海军蓝到电光蓝的对角渐变底（`#062a63` → `#0a5fc9` → `#123a9e`），左上有一抹青色辉光；前景是一整块毛玻璃面板即标签带，内含两枚透明度递减的嵌套标签与两条内容占位条，均为半透明白加亮边。母版为 `assets/icons/min-next.svg`，PNG/`.icns` 由 `scripts/generate-icons.sh` 生成；打包写入 `CFBundleIconFile`，未打包运行由 `crates/app/src/icon.rs` 设置 Dock 图标。
 
@@ -603,6 +603,7 @@ min-next/                      # 仓库根目录
 │   │       ├── tabs.rs        # 标签生命周期与排序
 │   │       ├── tasks.rs       # 任务创建/切换/重命名/删除
 │   │       ├── newtab.rs      # 新标签页：任务名 + top sites
+│   │       ├── theme.rs       # 浅/深色调色板、系统外观同步
 │   │       ├── view_runtime.rs# 每标签 CEF 视图生命周期（懒创建/显隐/待定 URL/resize/LRU）
 │   │       ├── task_sheet.rs  # 全窗口任务面板
 │   │       ├── chrome.rs      # 标题栏与紧凑按钮

@@ -114,9 +114,9 @@ impl Shell {
                 .items_center()
                 .gap(px(6.))
                 .px(px(8.))
-                .bg(rgb(PAGE_BG))
+                .bg(rgb(page_bg()))
                 .border_b_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgb(border()))
                 .occlude()
                 .child(
                     div().flex().flex_1().items_center().child(
@@ -130,7 +130,7 @@ impl Shell {
                     div()
                         .flex_none()
                         .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
+                        .text_color(rgb(text_dim()))
                         .child(counter),
                 )
                 .child(

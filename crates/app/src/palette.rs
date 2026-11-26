@@ -197,7 +197,7 @@ impl Shell {
                     .px(px(10.))
                     .rounded(px(5.))
                     .text_size(px(14.))
-                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .hover(|style| style.bg(rgb(hover_bg())))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run_palette(command, window, cx)
                     }))
@@ -205,11 +205,11 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(12.))
-                            .text_color(rgb(TEXT_DIM))
+                            .text_color(rgb(text_dim()))
                             .child(shortcut),
                     );
                 if selected {
-                    row = row.bg(rgb(0xf0f0ee));
+                    row = row.bg(rgb(hover_bg()));
                 }
                 row.into_any_element()
             })
@@ -222,7 +222,7 @@ impl Shell {
                     .items_center()
                     .px(px(10.))
                     .text_size(px(13.))
-                    .text_color(rgb(TEXT_DIM))
+                    .text_color(rgb(text_dim()))
                     .child("No matching commands")
                     .into_any_element(),
             ]
@@ -243,9 +243,9 @@ impl Shell {
                     div()
                         .w(px(520.))
                         .rounded(px(10.))
-                        .bg(rgb(PAGE_BG))
+                        .bg(rgb(page_bg()))
                         .border_1()
-                        .border_color(rgb(BORDER))
+                        .border_color(rgb(border()))
                         .p(px(8.))
                         .flex()
                         .flex_col()
@@ -257,7 +257,7 @@ impl Shell {
                                 .flex()
                                 .items_center()
                                 .rounded(px(6.))
-                                .bg(rgb(0xf4f4f4))
+                                .bg(rgb(subtle_bg()))
                                 .px(px(10.))
                                 .child(
                                     Input::new(&self.palette_input)

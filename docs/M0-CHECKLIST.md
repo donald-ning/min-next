@@ -185,6 +185,8 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (10 + 40 + 17 tests).
 - New-tab page (2026-11-26): blank tabs render a GPUI page above the CEF sibling: current task name, up to eight top sites ranked by `visit_count` (ties by recency), letter avatar + title + host, click commits the URL. `storage::top_sites` adds the SQL; `newtab.rs` holds the layout and host/color helpers; the list refreshes on new tab, blank-tab activation and task switches. `page_captures_input` now also captures the page area while the active tab is blank so tile clicks reach GPUI. Scripted run logged `new tab: 8 top sites` with no panic; tile visuals are unverified (no screen capture). Missing: favicons, background image, pinning/reordering.
 - Verified: `./scripts/verify-m0.sh` passes (10 + 42 + 18 tests).
+- Dark mode (2026-11-26): all app colors moved from constants to `theme.rs` accessors (`page_bg`, `chrome_bg`, tab/hover/border/text/text_dim, panel greys, selection/track). The palette follows the macOS appearance (`WindowAppearance::Dark`), a window appearance observer re-applies it, `gpui-component::Theme::change` switches inputs/scrollbars, and the CEF backdrop color follows the palette. `MIN_NEXT_APPEARANCE=dark|light` forces a palette for diagnostics. Verified by logs in both modes (`theme: dark (system light, forced true)` / `theme: light …`, no loop, no panic) and a palette unit test; the rendered colors are visually unverified (no screen capture). Web content follows the system `prefers-color-scheme`; tag chips lost their colour tint in favour of neutral surfaces.
+- Verified: `./scripts/verify-m0.sh` passes (10 + 43 + 18 tests).
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 
@@ -213,6 +215,7 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - [x] Composite CEF below GPUI so overlays paint over the page, with page-area hit-test passthrough (2026-11-26; AppKit routing log-verified, pixels unverified)
 - [x] Focus handoff: GPUI editors and the page swap AppKit first responder, and ⌘ shortcuts dispatch while the page is focused (macOS, 2026-11-26; verified through debug logs, not visual)
 - [x] Forward host shortcuts from the focused page: CEF `KeyboardHandler` whitelist → `HostShortcut` → GPUI keymap (compile/unit-tested; native key delivery not exercised)
+- [x] Follow the macOS light/dark appearance across chrome, panels, new-tab page and gpui-component inputs (2026-11-26; log/unit-verified, colors not visually inspected)
 - [ ] Validate typing, IME, scrolling, resize and DPI for the embedded view
 - [x] Keep one persistent CEF view per tab (hide/show instead of close/recreate; 2026-11-26)
 - [x] Wire window resize to the embedded view (polled placement + autoresizing mask; visual/DPI unchecked)
@@ -237,7 +240,8 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 - Implemented since this line was first written: Min-style single title bar, on-demand address/search editor with plugins, tasks, private tabs, command palette, focus mode, settings, bookmarks, `!history`/`!bookmarks`, bang autocomplete/custom bangs, find bar and native menus.
 - New-tab page: blank tabs show the task name plus up to eight top sites (history `visit_count` order, letter avatars, title + host); clicking a tile commits the URL. It is drawn by GPUI above the CEF sibling, so it also works under the `cef` backend.
 - Code layout: `main.rs` keeps startup/pump; per-feature modules are listed in `DEVELOPMENT.md` ("Source layout") and must stay at or below 750 lines.
-- Not present: favicons, theme switching, tab close animation, hidden-tab throttling, download manager.
+- Light/dark palette follows the macOS appearance (no in-app theme setting yet); CEF pages get the system `prefers-color-scheme`.
+- Not present: favicons, in-app theme override, tab close animation, hidden-tab throttling, download manager.
 
 ### Engine contract (`crates/browser-engine`)
 

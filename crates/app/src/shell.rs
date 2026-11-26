@@ -92,6 +92,10 @@ impl Shell {
             }
         });
 
+        crate::theme::apply(window, cx);
+        let appearance_subscription =
+            window.observe_window_appearance(|window, cx| crate::theme::apply(window, cx));
+
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search in Page"));
         let find_subscription =
             cx.subscribe(
@@ -293,6 +297,7 @@ impl Shell {
             _bang_subscription: bang_subscription,
             _find_subscription: find_subscription,
             _tag_subscription: tag_subscription,
+            _appearance_subscription: appearance_subscription,
         };
         if start_in_editor {
             shell.input.update(cx, |state, cx| state.focus(window, cx));
