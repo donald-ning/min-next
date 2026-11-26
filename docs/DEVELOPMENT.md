@@ -38,7 +38,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `types.rs` | constants, `Command`, `Mode`, `TabInfo`, `Task`, `DraggedTab`, date helpers |
 | `platform.rs` | window options, engine construction, view placement |
 | `icon.rs` | macOS dock icon for unbundled runs (Info.plist covers bundles) |
-| `shell.rs` | `Shell::new`, state accessors, workspace signature/persistence |
+| `shell.rs` | `Shell::new`, global action listeners (`register_actions`), state accessors, workspace signature/persistence |
 | `editor.rs` | address/search Enter, bangs, `commit_location`, Esc dispatch |
 | `tabs.rs` / `tasks.rs` | tab lifecycle/reorder and task operations |
 | `chrome.rs` / `render.rs` | title bar and the root view layout |

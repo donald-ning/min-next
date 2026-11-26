@@ -82,6 +82,7 @@ actions!([
     OpenPalette,
     OpenSettings,
     ToggleFocusMode,
+    ToggleFullscreen,
     QuitApp
 ]);
 pub(crate) struct Shell {
@@ -255,6 +256,8 @@ fn main() {
             KeyBinding::new("cmd-,", OpenSettings, None),
             KeyBinding::new("cmd-q", QuitApp, None),
             KeyBinding::new("shift-cmd-f", ToggleFocusMode, None),
+            // Min's macOS fullscreen accelerator (View → Toggle Full Screen).
+            KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),

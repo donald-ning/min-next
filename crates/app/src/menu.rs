@@ -5,8 +5,8 @@ use crate::chrome::menu_row;
 use crate::types::*;
 use crate::{
     CloseTab, FindInPage, FocusLocation, NewPrivateTab, NewTab, NewTask, OpenPalette, OpenSettings,
-    QuitApp, ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode, ToggleTasks,
-    ZoomIn, ZoomOut, ZoomReset,
+    QuitApp, ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode,
+    ToggleFullscreen, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
 };
 use gpui_kit::FontWeight;
 use gpui_kit::prelude::*;
@@ -44,6 +44,8 @@ pub(crate) fn build_menus(focus_mode: bool) -> Vec<Menu> {
             MenuItem::action("Actual Size", ZoomReset),
             MenuItem::separator(),
             MenuItem::action("Focus Mode", ToggleFocusMode).checked(focus_mode),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Full Screen", ToggleFullscreen),
         ]),
     ]
 }
@@ -51,6 +53,7 @@ pub(crate) fn build_menus(focus_mode: bool) -> Vec<Menu> {
 impl Shell {
     pub(crate) fn blocked_in_focus(&mut self, cx: &mut Context<Self>) -> bool {
         if self.focus_mode {
+            tracing::debug!("focus mode: blocked an action");
             self.focus_warning = true;
             cx.notify();
             true
@@ -71,6 +74,7 @@ impl Shell {
     }
 
     pub(crate) fn set_focus_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        tracing::debug!("focus mode: {enabled}");
         self.focus_mode = enabled;
         cx.set_menus(build_menus(enabled));
         self.menu_open = false;
@@ -78,6 +82,9 @@ impl Shell {
             self.overlay = false;
             self.mode = Mode::Tabs;
             self.query.clear();
+            // Min's entering dialog (`showFocusModeDialog1`): explain the rules
+            // the first time the mode becomes active.
+            self.focus_warning = true;
         }
         cx.notify();
     }
@@ -205,11 +212,11 @@ impl Shell {
                             div()
                                 .text_size(px(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Focus Mode is on"),
+                                .child("You're in Focus Mode.")
                         )
                         .child(
                             div().text_size(px(14.)).text_color(rgb(TEXT_DIM)).child(
-                                "Exit Focus Mode from the menu to open tabs or switch tasks.",
+                                "In focus mode, you can't create new tabs or switch tasks. Uncheck Focus Mode in the View menu to leave it.",
                             ),
                         )
                         .child(
