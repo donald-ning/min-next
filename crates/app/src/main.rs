@@ -63,6 +63,7 @@ actions!([
     ToggleBookmark,
     ShowBookmarks,
     ShowHistory,
+    FindInPage,
     NewPrivateTab,
     OpenPalette,
     OpenSettings,
@@ -92,6 +93,7 @@ fn build_menus(focus_mode: bool) -> Vec<Menu> {
             MenuItem::action("Command Palette", OpenPalette),
             MenuItem::action("Settings…", OpenSettings),
         ]),
+        Menu::new("Edit").items([MenuItem::action("Find", FindInPage)]),
         Menu::new("View").items([
             MenuItem::action("Task Sheet", ToggleTasks),
             MenuItem::action("Focus Mode", ToggleFocusMode).checked(focus_mode),
@@ -107,6 +109,7 @@ enum PaletteCommand {
     Bookmark,
     ShowBookmarks,
     ShowHistory,
+    Find,
     Reload,
     CloseTab,
     ToggleFocus,
@@ -126,6 +129,7 @@ const PALETTE: &[(PaletteCommand, &str, &str)] = &[
     (PaletteCommand::Bookmark, "Bookmark This Page", "⌘D"),
     (PaletteCommand::ShowBookmarks, "Show Bookmarks", "⇧⌘B"),
     (PaletteCommand::ShowHistory, "Show History", "⇧⌘H"),
+    (PaletteCommand::Find, "Find in Page", "⌘F"),
     (PaletteCommand::Reload, "Reload", "⌘R"),
     (PaletteCommand::TaskSheet, "Open Task Sheet", "⇧⌘E"),
     (PaletteCommand::ToggleFocus, "Toggle Focus Mode", ""),
@@ -275,13 +279,38 @@ fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRect)> {
 
 /// UI -> engine commands. Tabs live in the UI; the engine only hosts the active tab.
 enum Command {
-    Activate { tab: TabId },
-    Navigate { tab: TabId, url: String },
-    Back { tab: TabId },
-    Forward { tab: TabId },
-    Reload { tab: TabId },
-    Stop { tab: TabId },
-    Close { tab: TabId },
+    Activate {
+        tab: TabId,
+    },
+    Navigate {
+        tab: TabId,
+        url: String,
+    },
+    Back {
+        tab: TabId,
+    },
+    Forward {
+        tab: TabId,
+    },
+    Reload {
+        tab: TabId,
+    },
+    Stop {
+        tab: TabId,
+    },
+    Find {
+        tab: TabId,
+        query: String,
+        forward: bool,
+        find_next: bool,
+    },
+    StopFind {
+        tab: TabId,
+        keep_selection: bool,
+    },
+    Close {
+        tab: TabId,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -422,6 +451,14 @@ struct Shell {
     query: String,
     hovered_tab: Option<usize>,
     hovered_place: Option<usize>,
+    /// Find-in-page bar (Min's `js/findinpage.js`).
+    find_open: bool,
+    find_query: String,
+    find_matches: i32,
+    find_active: i32,
+    find_tab: Option<TabId>,
+    /// Tracks the find field's focus so the pump can hand it back to the page.
+    find_focused: bool,
     /// Custom bangs (Min's `customBangs` setting) and their usage counts.
     custom_bangs: Vec<CustomBang>,
     bang_counts: BTreeMap<String, u32>,
@@ -439,12 +476,14 @@ struct Shell {
     rename_input: Entity<InputState>,
     palette_input: Entity<InputState>,
     bang_input: Entity<InputState>,
+    find_input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
     _task_subscription: Subscription,
     _rename_subscription: Subscription,
     _palette_subscription: Subscription,
     _bang_subscription: Subscription,
+    _find_subscription: Subscription,
 }
 
 impl Shell {
@@ -511,6 +550,35 @@ impl Shell {
                 cx.notify();
             }
         });
+
+        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search in Page"));
+        let find_subscription =
+            cx.subscribe(
+                &find_input,
+                |shell, _, event: &InputEvent, cx| match event {
+                    InputEvent::Change => {
+                        shell.find_query = shell.find_input.read(cx).value().to_string();
+                        if shell.find_open {
+                            if shell.find_query.is_empty() {
+                                shell.find_matches = 0;
+                                shell.find_active = 0;
+                                shell.push_stop_find(false);
+                            } else {
+                                shell.push_find(true, true);
+                            }
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { shift, .. } => {
+                        if shell.find_open {
+                            shell.push_find(!shift, false);
+                        }
+                    }
+                    InputEvent::Focus => shell.find_focused = true,
+                    InputEvent::Blur => shell.find_focused = false,
+                    _ => {}
+                },
+            );
 
         let (tasks, selected, next_tab_id, next_task_id) = match workspace {
             Some(workspace) if !workspace.tasks.is_empty() => {
@@ -625,6 +693,12 @@ impl Shell {
             query: String::new(),
             hovered_tab: None,
             hovered_place: None,
+            find_open: false,
+            find_query: String::new(),
+            find_matches: 0,
+            find_active: 0,
+            find_tab: None,
+            find_focused: false,
             custom_bangs,
             bang_counts,
             pending_fill: None,
@@ -638,12 +712,14 @@ impl Shell {
             rename_input,
             palette_input,
             bang_input,
+            find_input,
             commands,
             _input_subscription: subscription,
             _task_subscription: task_subscription,
             _rename_subscription: rename_subscription,
             _palette_subscription: palette_subscription,
             _bang_subscription: bang_subscription,
+            _find_subscription: find_subscription,
         }
     }
 
@@ -966,6 +1042,7 @@ impl Shell {
     }
 
     fn commit_location(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.close_find(cx);
         let url = normalize_location(text);
         let index = self.active_index();
         let tab = self.tabs()[index].id;
@@ -998,6 +1075,7 @@ impl Shell {
         if self.blocked_in_focus(cx) {
             return;
         }
+        self.close_find(cx);
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let task = self.task_mut();
@@ -1023,6 +1101,7 @@ impl Shell {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
         if index >= self.tabs().len() {
             return;
         }
@@ -1042,6 +1121,9 @@ impl Shell {
     fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index >= self.tabs().len() {
             return;
+        }
+        if self.find_tab == Some(self.tabs()[index].id) {
+            self.close_find(cx);
         }
         let removed = self.task_mut().tabs.remove(index);
         let tab = removed.id;
@@ -1233,6 +1315,7 @@ impl Shell {
     }
 
     fn focus_location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
         let url = self.active_tab().url.clone();
         self.overlay = false;
         self.mode = Mode::Search;
@@ -1248,6 +1331,7 @@ impl Shell {
     /// Min's `showHistory` / `showBookmarks` shortcuts and menu items put the
     /// phrase into the editor without selecting it (`tabEditor.show(tab, text)`).
     fn open_place_view(&mut self, view: PlaceView, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
         let phrase = match view {
             PlaceView::History => "!history ",
             PlaceView::Bookmarks => "!bookmarks ",
@@ -1261,6 +1345,77 @@ impl Shell {
         cx.notify();
     }
 
+    /// Min's Cmd+F / Edit → Find (`js/findinpage.js`): focus the field, select
+    /// the old query and re-run it on the active tab.
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == Mode::Search {
+            self.mode = Mode::Tabs;
+            self.query.clear();
+        }
+        self.menu_open = false;
+        self.palette_open = false;
+        self.settings_open = false;
+        self.overlay = false;
+        let tab = self.active_tab().id;
+        if self.find_tab != Some(tab) {
+            self.find_tab = Some(tab);
+        }
+        // Min clears the counter until the new search reports back.
+        self.find_matches = 0;
+        self.find_active = 0;
+        self.find_open = true;
+        self.find_input.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        if !self.find_query.is_empty() {
+            self.push_find(true, true);
+        }
+        cx.notify();
+    }
+
+    fn close_find(&mut self, cx: &mut Context<Self>) {
+        if !self.find_open {
+            return;
+        }
+        self.push_stop_find(true);
+        self.find_open = false;
+        self.find_tab = None;
+        self.find_matches = 0;
+        self.find_active = 0;
+        cx.notify();
+    }
+
+    fn push_find(&mut self, forward: bool, fresh: bool) {
+        let Some(tab) = self.find_tab else {
+            return;
+        };
+        self.commands.borrow_mut().push(Command::Find {
+            tab,
+            query: self.find_query.clone(),
+            forward,
+            find_next: !fresh,
+        });
+    }
+
+    fn push_stop_find(&mut self, keep_selection: bool) {
+        let Some(tab) = self.find_tab else {
+            return;
+        };
+        self.commands.borrow_mut().push(Command::StopFind {
+            tab,
+            keep_selection,
+        });
+    }
+
+    fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if !self.find_open {
+            return;
+        }
+        self.push_find(forward, false);
+        cx.notify();
+    }
+
     fn dismiss_search(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Search {
             self.mode = Mode::Tabs;
@@ -1270,12 +1425,14 @@ impl Shell {
     }
 
     fn go_back(&mut self, cx: &mut Context<Self>) {
+        self.close_find(cx);
         let tab = self.active_tab().id;
         self.commands.borrow_mut().push(Command::Back { tab });
         cx.notify();
     }
 
     fn go_forward(&mut self, cx: &mut Context<Self>) {
+        self.close_find(cx);
         let tab = self.active_tab().id;
         self.commands.borrow_mut().push(Command::Forward { tab });
         cx.notify();
@@ -1340,6 +1497,7 @@ impl Shell {
         if self.blocked_in_focus(cx) {
             return;
         }
+        self.close_find(cx);
         let previous = self.active_tab().id;
         let task_id = self.next_task_id;
         self.next_task_id += 1;
@@ -1372,6 +1530,7 @@ impl Shell {
         if index >= self.tasks.len() {
             return;
         }
+        self.close_find(cx);
         if index != self.selected {
             let previous = self.active_tab().id;
             self.selected = index;
@@ -1501,6 +1660,7 @@ impl Shell {
     }
 
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
         if self.palette_open {
             self.close_palette(cx);
             return;
@@ -1527,6 +1687,7 @@ impl Shell {
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.close_find(cx);
         self.settings_open = true;
         self.menu_open = false;
         self.palette_open = false;
@@ -1584,6 +1745,7 @@ impl Shell {
             PaletteCommand::Bookmark => self.toggle_bookmark(cx),
             PaletteCommand::ShowBookmarks => self.open_place_view(PlaceView::Bookmarks, window, cx),
             PaletteCommand::ShowHistory => self.open_place_view(PlaceView::History, window, cx),
+            PaletteCommand::Find => self.open_find(window, cx),
             PaletteCommand::Reload => self.reload(cx),
             PaletteCommand::CloseTab => {
                 let index = self.active_index();
@@ -1678,6 +1840,9 @@ impl Shell {
         if !self.overlay && self.blocked_in_focus(cx) {
             return;
         }
+        if !self.overlay {
+            self.close_find(cx);
+        }
         self.overlay = !self.overlay;
         self.renaming = None;
         self.task_query.clear();
@@ -1712,6 +1877,10 @@ impl Shell {
             self.close_palette(cx);
             return;
         }
+        if self.find_open {
+            self.close_find(cx);
+            return;
+        }
         if self.renaming.is_some() {
             self.renaming = None;
             cx.notify();
@@ -1735,6 +1904,7 @@ impl Shell {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        self.close_find(cx);
         let index = self.active_index();
         let tab = self.tabs()[index].id;
         self.task_mut().tabs[index].is_loading = true;
@@ -1744,6 +1914,17 @@ impl Shell {
 
     fn apply(&mut self, event: BrowserEvent) {
         let (tab_id, state) = match event {
+            BrowserEvent::FindResult {
+                tab_id,
+                count,
+                active,
+            } => {
+                if self.find_open && self.find_tab == Some(tab_id) {
+                    self.find_matches = count;
+                    self.find_active = active;
+                }
+                return;
+            }
             BrowserEvent::NavigationChanged { tab_id, state } => (tab_id, Some(state)),
             BrowserEvent::LoadFinished { tab_id } => (tab_id, None),
             BrowserEvent::LoadFailed { .. } => return,
@@ -2266,6 +2447,80 @@ impl Shell {
                 .pr(px(16.))
                 .occlude()
                 .children(rows)
+                .into_any_element(),
+        )
+    }
+}
+
+impl Shell {
+    /// Min's `#findinpage-bar` (`css/findinpage.css`): full-width 35 px row over
+    /// the page with the query field, match counter, prev/next and close.
+    fn find_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.find_open {
+            return None;
+        }
+        let matches = self.find_matches;
+        // Chromium reports 0 as the active ordinal for a fresh search until the
+        // next/previous step; Min's counter always shows a 1-based match.
+        let active = if matches > 0 {
+            self.find_active.max(1)
+        } else {
+            0
+        };
+        let counter = if matches == 1 {
+            format!("{active} of {matches} match")
+        } else {
+            format!("{active} of {matches} matches")
+        };
+        Some(
+            div()
+                .id("find-bar")
+                .absolute()
+                .top(px(CHROME_HEIGHT))
+                .left_0()
+                .right_0()
+                .h(px(36.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .occlude()
+                .child(
+                    div().flex().flex_1().items_center().child(
+                        Input::new(&self.find_input)
+                            .appearance(false)
+                            .bordered(false)
+                            .with_size(Size::Small),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(counter),
+                )
+                .child(
+                    icon_button("find-prev", "↑")
+                        .size(px(28.))
+                        .text_size(px(16.))
+                        .on_click(cx.listener(|shell, _, _window, cx| shell.find_step(false, cx))),
+                )
+                .child(
+                    icon_button("find-next", "↓")
+                        .size(px(28.))
+                        .text_size(px(16.))
+                        .on_click(cx.listener(|shell, _, _window, cx| shell.find_step(true, cx))),
+                )
+                .child(
+                    icon_button("find-close", "×")
+                        .size(px(28.))
+                        .text_size(px(16.))
+                        .on_click(cx.listener(|shell, _, _window, cx| shell.close_find(cx))),
+                )
                 .into_any_element(),
         )
     }
@@ -3298,6 +3553,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ShowHistory, window, cx| {
                 shell.open_place_view(PlaceView::History, window, cx)
             }))
+            .on_action(cx.listener(|shell, _: &FindInPage, window, cx| shell.open_find(window, cx)))
             .child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
@@ -3309,6 +3565,7 @@ impl Render for Shell {
                 ),
             ))
             .children(self.task_overlay(cx))
+            .children(self.find_bar(cx))
             .children(
                 if self.mode == Mode::Search && !self.overlay && !self.menu_open {
                     Some(
@@ -3428,6 +3685,7 @@ fn main() {
             KeyBinding::new("cmd-d", ToggleBookmark, None),
             KeyBinding::new("shift-cmd-b", ShowBookmarks, None),
             KeyBinding::new("shift-cmd-h", ShowHistory, None),
+            KeyBinding::new("cmd-f", FindInPage, None),
             KeyBinding::new("shift-cmd-p", NewPrivateTab, None),
             KeyBinding::new("cmd-e", OpenPalette, None),
             KeyBinding::new("cmd-,", OpenSettings, None),
@@ -3488,6 +3746,14 @@ fn main() {
                         entity.update(cx, |shell, cx| shell.add_custom_bang(window, cx));
                     });
                 }
+                // Give focus back to the page once the find bar closes (Min's
+                // `findinpage.end()` refocuses the web view).
+                let blur_find =
+                    entity.update(cx, |shell, _cx| shell.find_focused && !shell.find_open);
+                if blur_find {
+                    let _ = window.update(cx, |_view, window, cx| window.blur(cx));
+                    entity.update(cx, |shell, _cx| shell.find_focused = false);
+                }
                 task_engine.borrow_mut().pump();
 
                 let queued: Vec<Command> = {
@@ -3524,6 +3790,25 @@ fn main() {
                         }
                         Command::Reload { tab } => {
                             let _ = task_engine.borrow_mut().reload(tab);
+                        }
+                        Command::Find {
+                            tab,
+                            query,
+                            forward,
+                            find_next,
+                        } => {
+                            if let Err(error) = task_engine
+                                .borrow_mut()
+                                .find(tab, &query, forward, find_next)
+                            {
+                                tracing::debug!("find: {error}");
+                            }
+                        }
+                        Command::StopFind {
+                            tab,
+                            keep_selection,
+                        } => {
+                            let _ = task_engine.borrow_mut().stop_finding(tab, keep_selection);
                         }
                         Command::Close { tab } => {
                             let _ = task_engine.borrow_mut().close_browser(tab);

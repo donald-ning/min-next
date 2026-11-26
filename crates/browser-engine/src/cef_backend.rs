@@ -83,6 +83,38 @@ wrap_client! {
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(CefDisplayHandler::new())
         }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(CefFindHandler::new())
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct CefFindHandler;
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            browser: Option<&mut Browser>,
+            _identifier: i32,
+            count: i32,
+            _selection_rect: Option<&Rect>,
+            active_match_ordinal: i32,
+            final_update: i32,
+        ) {
+            let Some(tab_id) = browser.and_then(tab_for) else {
+                return;
+            };
+            // Chromium reports intermediate updates while the search runs; only
+            // the final one carries the settled count.
+            if final_update != 0 {
+                push_event(BrowserEvent::FindResult {
+                    tab_id,
+                    count,
+                    active: active_match_ordinal,
+                });
+            }
+        }
     }
 }
 
@@ -422,6 +454,34 @@ impl BrowserEngine for CefEngine {
 
     fn stop(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
         Self::with_browser(tab_id, |browser| browser.stop_load())
+    }
+
+    fn find(
+        &mut self,
+        tab_id: TabId,
+        query: &str,
+        forward: bool,
+        find_next: bool,
+    ) -> Result<(), BrowserError> {
+        Self::with_browser(tab_id, |browser| {
+            if let Some(host) = browser.host() {
+                host.find(
+                    Some(&CefString::from(query)),
+                    i32::from(forward),
+                    0,
+                    i32::from(find_next),
+                );
+            }
+        })
+    }
+
+    fn stop_finding(&mut self, tab_id: TabId, keep_selection: bool) -> Result<(), BrowserError> {
+        Self::with_browser(tab_id, |browser| {
+            if let Some(host) = browser.host() {
+                // CEF's flag is the opposite of Electron's "keepSelection".
+                host.stop_finding(i32::from(!keep_selection));
+            }
+        })
     }
 
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {

@@ -67,6 +67,12 @@ pub enum BrowserEvent {
         tab_id: TabId,
         message: String,
     },
+    /// Final count for a find-in-page request (`active` is 1-based).
+    FindResult {
+        tab_id: TabId,
+        count: i32,
+        active: i32,
+    },
 }
 
 #[derive(Debug, Error)]
@@ -109,6 +115,18 @@ pub trait BrowserEngine {
     fn go_forward(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     fn reload(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     fn stop(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+    /// Starts or advances an in-page search. `find_next` continues from the
+    /// current match instead of restarting the session.
+    fn find(
+        &mut self,
+        tab_id: TabId,
+        query: &str,
+        forward: bool,
+        find_next: bool,
+    ) -> Result<(), BrowserError>;
+    /// Ends an in-page search; `keep_selection` leaves the active match
+    /// highlighted.
+    fn stop_finding(&mut self, tab_id: TabId, keep_selection: bool) -> Result<(), BrowserError>;
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
 
     /// Tell the engine the host view changed size. Resizing the platform view is
@@ -219,6 +237,43 @@ impl BrowserEngine for MockBrowserEngine {
         Ok(())
     }
 
+    /// Synthetic find: counts matches in the mock's title + URL so the UI can be
+    /// exercised without web content.
+    fn find(
+        &mut self,
+        tab_id: TabId,
+        query: &str,
+        _forward: bool,
+        _find_next: bool,
+    ) -> Result<(), BrowserError> {
+        let state = self
+            .tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        let needle = query.trim().to_lowercase();
+        let count = if needle.is_empty() {
+            0
+        } else {
+            format!("{} {}", state.title, state.url)
+                .to_lowercase()
+                .matches(&needle)
+                .count() as i32
+        };
+        self.events.push(BrowserEvent::FindResult {
+            tab_id,
+            count,
+            active: i32::from(count > 0),
+        });
+        Ok(())
+    }
+
+    fn stop_finding(&mut self, tab_id: TabId, _keep_selection: bool) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Ok(())
+    }
+
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
         self.tabs
             .remove(&tab_id)
@@ -273,5 +328,43 @@ mod tests {
     fn missing_tab_returns_error() {
         let mut engine = MockBrowserEngine::default();
         assert!(matches!(engine.stop(99), Err(BrowserError::UnknownTab(99))));
+    }
+
+    #[test]
+    fn mock_find_counts_title_and_url() {
+        let mut engine = MockBrowserEngine::default();
+        engine
+            .create_browser(1, ParentView::NONE, ViewRect::default(), false)
+            .unwrap();
+        engine.navigate(1, "https://niagara.example/").unwrap();
+        let _ = engine.take_events();
+
+        engine.find(1, "Niagara", true, false).unwrap();
+        let events = engine.take_events();
+        assert!(matches!(
+            events.last(),
+            Some(BrowserEvent::FindResult {
+                tab_id: 1,
+                count: 2,
+                active: 1
+            })
+        ));
+
+        engine.find(1, "missing", true, false).unwrap();
+        let events = engine.take_events();
+        assert!(matches!(
+            events.last(),
+            Some(BrowserEvent::FindResult {
+                count: 0,
+                active: 0,
+                ..
+            })
+        ));
+
+        engine.stop_finding(1, true).unwrap();
+        assert!(matches!(
+            engine.find(9, "x", true, false),
+            Err(BrowserError::UnknownTab(9))
+        ));
     }
 }

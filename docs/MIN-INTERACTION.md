@@ -26,6 +26,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 | 新建任务、切换任务 | `mod+n`、`mod+]` / `mod+[` | 未做（无任务模型） |
 | 专注模式 | 通过菜单触发（不在默认键位表） | 已复刻（部分） |
 | 显示书签 / 历史列表 | `shift+mod+b` / `shift+mod+h` | 已复刻（填入 `!bookmarks` / `!history` 并聚焦编辑框） |
+| 查找页面内 | `mod+f`（Edit 菜单 accelerator） | 已复刻（⌘F 打开查找栏；回车/Shift+回车切换匹配；Esc 关闭） |
 | 运行快捷方式 / 命令入口 | `mod+e`（Min 打开带 `!` 的编辑框执行自定义 bang） | 已复刻但语义改为命令面板 |
 | 关闭窗口 / 退出 | `shift+mod+w` / `mod+q` | 未做（沿用系统默认） |
 
@@ -79,9 +80,10 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 
 ## 7. 其它已识别但未复刻
 
-- 任务之外的模块：阅读视图（`js/readerView.js`）、查找页面内、缩放、下载、密码管理。
+- 任务之外的模块：阅读视图（`js/readerView.js`）、缩放、下载、密码管理。
 - 阅读视图与 Reader 判定：`js/readerView.js`、`readerDecision.js`。
-- 查找页面内、缩放、下载、密码管理：`js/findinpage.js`、`js/downloadManager.js`、`js/places/*` 等。
+- 缩放、下载、密码管理：`js/downloadManager.js`、`js/places/*` 等。
+- 查找页面内（`js/findinpage.js` + `css/findinpage.css`）：⌘F / Edit → Find 打开 36 px 查找栏（输入框、`n of m matches`、↑/↓、×），回车/Shift+回车前后切换，Esc 关闭；标签/任务切换、导航、刷新、前进后退、关闭分页视图时结束查找，关闭后焦点还给网页。**部分**：`mod+enter` 的 followLink/activateSelection 与 PDF 查看器的查找路径未移植；查找栏是 GPUI 覆盖层（与建议面板相同的视觉未验证项）。Chromium 对新会话返回 active=0，界面按 Min 习惯显示为「1 of N」。
 - 书签的高级能力（`#tag` 标签与筛选、书签编辑、导入）未做；`!history` / `!bookmarks` 列表已复刻（见 §3）。
 - 页面占位层与编辑动画（tabEditor 54–71 行）。
 - 标签滚动区域的自适应收缩（`tabBar.handleSizeChange`）。
@@ -94,5 +96,5 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 1. 建议面板的剩余项：网络即时答案（Wikipedia 卡片）；DuckDuckGo 远程 bang 自动补全与 `!task`/`!movetotask` 等任务命令 bang 未移植。计算器、内置/自定义 bangs、频次排序、历史、书签、`!history`/`!bookmarks` 均已落地；分组按 Min 的平铺形态不单独实现。
 2. 任务的后续项：私有会话隔离（独立 CEF request context/profile）、关闭历史栈持久化、拖拽插入位置。
 3. 菜单与专注模式的后续项：全屏、下载/隐私设置等应用菜单项，专注模式进入时的首次说明对话框。
-4. 阅读视图、查找、缩放、下载等页面级能力；书签的 `#tag` 过滤、编辑与导入。
+4. 阅读视图、缩放、下载等页面级能力；书签的 `#tag` 过滤、编辑与导入。
 5. 动画细节：标签关闭滑出、编辑框从标签位置展开。

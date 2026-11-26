@@ -133,6 +133,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Bang autocomplete, command bangs and custom bangs (same day): typing `!` or a partial phrase lists built-in search bangs (rows titled "Search GitHub" …), command bangs (`!settings`, `!back`, `!forward`, `!newtask`, `!addbookmark`, `!clearhistory`, `!history`, `!bookmarks`) and user-defined bangs, sorted by stored usage counts (counts decay ×0.8 above 100, as in `bangsPlugin.js`) and capped at 8 rows. Clicking/Enter runs a command; search and custom bangs fill `<phrase> ` so typing continues after the space; Enter with an argument opens the bang URL directly (previously `!gh rust` + Enter searched DuckDuckGo for the literal text). Custom bangs live in `meta.custom_bangs` (Min's settings shape without the leading `!`; `%s` required, invalid entries ignored), are added/removed in the settings sheet, and usage counts live in `meta.bang_counts`; both are JSON encoded with `serde_json`. A recognized `!phrase` suppresses the "search the web" row.
 - Verified: `./scripts/verify-m0.sh` passes (2 + 12 + 13 tests, including autocomplete ordering/limits, custom-bang validation and encoding, and Enter resolution); mock and CEF bundle runs (CEF 156.0.31) are stable with clean `SIGTERM`. The autocomplete panel and the settings editor need a manual look.
 - Limits: no DuckDuckGo remote autocomplete or network instant answers; only the eight command bangs above (task, screenshot, bookmark import/export and content-blocking bangs are not ported); custom bangs use the phrase as their snippet and have no editor beyond add/remove (the sheet lists at most 8); `!clearhistory` does not ask for confirmation, matching the settings Clear History button.
+- Find in page (same day): the engine contract gained `find(tab, query, forward, find_next)` / `stop_finding(tab, keep_selection)` and `BrowserEvent::FindResult { count, active }`. The CEF client now installs a FindHandler and forwards only `final_update` results; the mock counts case-insensitive matches over its title + URL (3 engine tests). Cmd+F, Edit → Find and the command palette open a Min-style bar (`css/findinpage.css`: 36 px row, "Search in Page" field, "n of m matches", ↑/↓, ×); Enter/Shift+Enter step through matches. Esc priority is now warning → menu → palette → find → rename → task sheet → editor → stop, and the bar closes on tab/task switches, new tabs/tasks, navigation, reload/back/forward, palette/settings and place views; the pump hands focus back to the page afterwards. Chromium reports active ordinal 0 for a fresh search, so the counter displays at least "1 of N".
+- Verified: `./scripts/verify-m0.sh` passes (3 + 12 + 13 tests). A temporary CEF probe loaded a `data:` page, found "Niagara" (count 2) and, after a next step, active 1, with final updates observed; a clean bundle run afterwards loaded `https://example.com/` ("Example Domain") and `SIGTERM` cleanup was clean. The bar itself is a GPUI overlay and needs a manual look.
+- Limits: Cmd+Enter "follow link"/activate-selection and Min's PDF-viewer find path are not ported; the bar overlays the page with the same visual caveat as the search panel (CEF painting above GPUI content is still unverified).
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 
@@ -178,7 +181,8 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 - Toolbar: 36 px; centered 620 px address/search field backed by `gpui_kit::component::input::InputState`; Enter normalizes to a URL or a DuckDuckGo search.
 - Tabs live in the UI (`Vec<TabInfo>`); the engine hosts only the active tab. Switching tabs closes the old CEF view and recreates the new one.
 - `src/appkit.rs` (macOS): patches GPUI's `GPUIApplication` with CEF's protocols and creates NSApp through it.
-- Not present: keyboard shortcuts, hidden/on-demand address bar, tab drag-reorder, favicons, tasks, command palette, focus mode, theme switching.
+- Implemented since this line was first written: Min-style single title bar, on-demand address/search editor with plugins, tasks, private tabs, command palette, focus mode, settings, bookmarks, `!history`/`!bookmarks`, bang autocomplete/custom bangs, find bar and native menus.
+- Not present: favicons, theme switching, tab close animation, persistent CEF views per tab, download manager, zoom.
 
 ### Engine contract (`crates/browser-engine`)
 
@@ -187,15 +191,16 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 | `TabId`, `NavigationState`, `BrowserEvent`             | Events are delivered through `take_events()` after `pump()`              |
 | `BrowserError`                                         | `UnknownTab`, `NotInitialized`, `NotImplemented`, `Startup`              |
 | `ParentView`, `ViewRect`                               | Host view handle (macOS `NSView*`) and DIP rect                          |
-| `BrowserEngine` trait                                  | lifecycle, `pump`, `create_browser(parent, bounds)`, navigation, `resize`, `take_events` |
-| `MockBrowserEngine`                                    | In-memory; default backend                                               |
-| `CefEngine` (`--features cef`, macOS)                  | CEF backend: child view, events, navigation, close, shutdown             |
+| `BrowserEngine` trait                                  | lifecycle, `pump`, `create_browser(parent, bounds)`, navigation, `find` / `stop_finding`, `resize`, `take_events` |
+| `MockBrowserEngine`                                    | In-memory; default backend; synthetic `FindResult` counts over title + URL |
+| `CefEngine` (`--features cef`, macOS)                  | CEF backend: child view, events, navigation, find handler, close, shutdown |
 
 Mock behaviour to keep in mind when wiring real code against it:
 
 - `create_browser` ignores `parent`/`bounds` and inserts a tab at `about:blank` / "New Tab"; calling it twice for the same id is a no-op.
 - `navigate` sets `url`, `title`, emits `NavigationChanged` (loading), then `LoadFinished` and a settled `NavigationChanged`.
 - `go_back`, `go_forward`, `reload` return `NotImplemented`.
+- `find` counts case-insensitive matches in the mock's title + URL and emits `FindResult` immediately; `stop_finding` only validates the tab.
 - Any call for an unknown tab returns `UnknownTab`.
 
 Not in the contract yet (see `TECHNICAL_DESIGN.md` §5.1 and §4.6):
