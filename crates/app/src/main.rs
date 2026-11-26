@@ -23,6 +23,7 @@ mod devscript;
 mod downloads;
 mod editor;
 mod find;
+mod host_keys;
 #[cfg(target_os = "macos")]
 mod icon;
 mod instant;
@@ -583,6 +584,12 @@ fn main() {
                     for event in &events {
                         tracing::debug!("browser event: {event:?}");
                         match event {
+                            BrowserEvent::HostShortcut { keystroke } => {
+                                let token = keystroke.clone();
+                                let _ = window.update(cx, |_view, window, cx| {
+                                    host_keys::dispatch(window, cx, &token);
+                                });
+                            }
                             BrowserEvent::CustomUrl {
                                 tab_id,
                                 frame_url,

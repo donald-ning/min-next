@@ -51,12 +51,13 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `password.rs` | login capture/autofill script, Keychain helpers and the viewer panel |
 | `remote.rs` | shared ureq GET, DuckDuckGo autocomplete fetch/parse and its debounced request |
 | `task_sheet.rs` | full-window task sheet |
+| `host_keys.rs` | dispatches CEF-forwarded host shortcuts through the GPUI keymap |
 | `find.rs` / `palette.rs` / `settings.rs` / `menu.rs` | find bar, palette, settings sheet, menus/focus mode |
 | `suggestions/` | `mod` (types/collect), `plugins`, `bangs`, `calculator`, `places`, `tests` |
 
-`crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` keeps the contract/mock in `lib.rs`; the CEF backend is `cef_backend/{mod,handlers,platform_view}.rs` (`mod` = engine/client/lifecycle, `handlers` = CEF callbacks, `platform_view` = NSView hide/show/frame via objc2).
+`crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` keeps the contract/mock in `lib.rs` and the CEF-to-GPUI key whitelist in `shortcut.rs`; the CEF backend is `cef_backend/{mod,handlers,platform_view}.rs` (`mod` = engine/client/lifecycle, `handlers` = CEF callbacks, `platform_view` = NSView hide/show/frame via objc2).
 
-Tests live in all three crates: 7 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording), 38 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close and resize) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
+Tests live in all three crates: 10 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording; shortcut whitelist mapping, repeat/page-key rejection and unique tokens), 39 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close and resize; every forwarded host token parsed by GPUI) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
 
 ## Updating dependencies
 
@@ -106,7 +107,7 @@ Each step is logged as `[script] …`; the Type step also reports the address fi
 
 ## App icon
 
-`assets/icons/min-next.svg` is the 1024 px master: a Big Sur grid (824 px squircle, 185 px radius) filled with Min's azure gradient (`#3fc4ff` → `#13a4ff` → `#0a71f2`), carrying Min's white ring rebuilt as precise vector geometry plus a forward chevron for "next". The PNG set (16–1024) and `min-next.icns` are generated from it and committed, so `cargo build` never needs a rasterizer:
+`assets/icons/min-next.svg` is the 1024 px master: scheme C "glass" on the Big Sur grid (824 px squircle, 185 px radius) — a deep navy-to-electric-blue diagonal gradient (`#062a63` → `#0a5fc9` → `#123a9e`) with a cyan glow from the upper left, holding one frosted glass panel (the tab band as a single sheet): two nested tabs receding in opacity and two content bars, all in translucent white with bright rims. The PNG set (16–1024) and `min-next.icns` are generated from it and committed, so `cargo build` never needs a rasterizer:
 
 ```sh
 ./scripts/generate-icons.sh   # rsvg-convert (brew install librsvg) + iconutil
@@ -167,7 +168,7 @@ Runtime behaviour:
 - Startup order is fixed: load libcef (it registers the `Cr*` protocols) → patch `GPUIApplication` with the CEF protocols and `isHandlingSendEvent` methods → create NSApp through it → `cef::initialize`. Changing the order reintroduces the NSApp crash/panic recorded in `M0-CHECKLIST.md`.
 - Focus: the CEF browser is a plain subview, so GPUI cannot reconcile first responder for it. `appkit::focus_host_view` makes GPUI's `NSView` first responder whenever a GPUI editor/overlay opens, and `CefBrowserHost::SetFocus(true)` hands it back to `RenderWidgetHostViewCocoa` when the page owns input. The shell keeps a root-tracked `content_focus` handle focused while the page is active so key bindings dispatch. `RUST_LOG=min_next_app=debug` logs the responder class after each switch.
 
-Known gaps: typing and IME inside the web view, resize/DPI visuals and mouse-wheel edge cases are unverified; every visited tab keeps a live CEF browser (hidden views are not throttled, so memory grows with open tabs); non-⌘ shortcuts that are not in the native menu (e.g. Ctrl+Tab, Option+arrows, Esc) go to the page while it has first responder.
+Known gaps: typing and IME inside the web view, resize/DPI visuals and mouse-wheel edge cases are unverified; every visited tab keeps a live CEF browser (hidden views are not throttled, so memory grows with open tabs); host Cmd/Ctrl shortcuts are forwarded from CEF through `BrowserEvent::HostShortcut`; that path is compile/unit-tested only because synthetic key injection is blocked in this environment. Esc and non-menu mouse/wheel gestures still go straight to the page.
 
 ## CEF validation
 

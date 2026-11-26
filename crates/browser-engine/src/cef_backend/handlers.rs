@@ -6,6 +6,38 @@ use crate::{BrowserEvent, DownloadEvent};
 use cef::*;
 use std::path::PathBuf;
 
+wrap_keyboard_handler! {
+    pub(super) struct CefKeyboardHandler;
+    impl KeyboardHandler {
+        /// Runs before Chromium sees the key. macOS reports presses as
+        /// `KEYDOWN` (only Windows also sends `RAWKEYDOWN`), and consumed
+        /// shortcuts are limited to the host keymap list.
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: *mut u8,
+            _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let Some(event) = event else {
+                return 0;
+            };
+            if event.type_ != KeyEventType::KEYDOWN {
+                return 0;
+            }
+            let Some(token) =
+                crate::shortcut::keystroke(event.windows_key_code, event.modifiers)
+            else {
+                return 0;
+            };
+            push_event(BrowserEvent::HostShortcut {
+                keystroke: token.to_string(),
+            });
+            1
+        }
+    }
+}
+
 wrap_find_handler! {
     pub(super) struct CefFindHandler;
     impl FindHandler {

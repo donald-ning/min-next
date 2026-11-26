@@ -23,15 +23,17 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 | 后退 / 前进 | `mod+left` / `mod+right` | 已复刻 |
 | 刷新 | `mod+r`、`f5` | 已复刻 |
 | 停止 / 关闭编辑框 | `esc` | 已复刻（编辑框打开时先关闭，否则停止加载） |
-| 新建任务、切换任务 | `mod+n`、`mod+]` / `mod+[` | 未做（无任务模型） |
+| 新建任务、切换任务 | `mod+n`、`mod+]` / `mod+[` | 已复刻（任务模型、覆盖层、持久化与命令 bang 见 §6） |
 | 专注模式 | 通过菜单触发（不在默认键位表） | 已复刻（部分） |
 | 显示书签 / 历史列表 | `shift+mod+b` / `shift+mod+h` | 已复刻（填入 `!bookmarks` / `!history` 并聚焦编辑框） |
 | 查找页面内 | `mod+f`（Edit 菜单 accelerator） | 已复刻（⌘F 打开查找栏；回车/Shift+回车切换匹配；Esc 关闭） |
 | 页面缩放 | View 菜单：`CmdOrCtrl+Plus` / `CmdOrCtrl+-` / `CmdOrCtrl+0` | 已复刻（⌘= / ⇧⌘= / ⌘- / ⌘0；0.2 步进、0.5–3.0、Actual Size） |
 | 运行快捷方式 / 命令入口 | `mod+e`（Min 打开带 `!` 的编辑框执行自定义 bang） | 已复刻但语义改为命令面板（↑/↓ 选中、回车执行、点击执行） |
-| 关闭窗口 / 退出 | `shift+mod+w` / `mod+q` | 未做（沿用系统默认） |
+| 关闭窗口 / 退出 | `shift+mod+w` / `mod+q` | `mod+q` 已复刻；`shift+mod+w` 未做（沿用系统关闭） |
 
 实现位置：`crates/app/src/main.rs` 的 `actions!` / `cx.bind_keys`。
+
+页面持有 AppKit first responder 时，CEF `KeyboardHandler::on_pre_key_event` 用 `browser-engine/src/shortcut.rs` 的白名单消费 Cmd/Ctrl 组合（新建/关闭标签、切换标签与任务、地址栏、查找、缩放、书签/历史、命令面板等），以 `BrowserEvent::HostShortcut` 回到 `app/src/host_keys.rs` 走 GPUI keymap；白名单之外的按键（剪贴板、撤销、Esc、页面自定义快捷键）不拦截，留给 Chromium。**部分**：白名单映射、自动重复抑制与 GPUI token 解析均有单测，但真实按键投递无法在本环境自动化验证（合成按键被系统拦截）。
 
 ## 2. 标签栏（`js/navbar/tabBar.js`，视觉度量见 `css/tabBar.css`）
 

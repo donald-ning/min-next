@@ -173,7 +173,10 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (3 + 12 + 13 tests, including the new size guard); mock and CEF bundle runs are stable with clean `SIGTERM`. Behavior was not re-verified beyond the existing tests and smoke runs.
 - Persistent views (2026-11-26): `BrowserEngine::set_visible(tab, visible)` hides/shows CEF's Alloy NSView (`BrowserHost::window_handle` + `setHidden:` via objc2); `resize` now sets the NSView frame, and every browser is created with `NSViewWidthSizable | NSViewHeightSizable`. The new `app/src/view_runtime.rs` owns view lifetimes: first activation creates, later switches only toggle visibility, a `Navigate` before creation is remembered as a pending URL and applied once, and the pump polls `view_placement` every 8 ticks (~64 ms) to resize live views. Tab switching, task switching and cross-task moves no longer send `Close` + `Navigate`; deleting a task closes every view it owned. `cef_backend.rs` became `cef_backend/{mod,handlers,platform_view}.rs` (460/287/70 lines) to stay under 750.
 - Verified: `./scripts/verify-m0.sh` passes (7 + 38 + 17 tests, including the new mock visibility/navigation counters and five `ViewRuntime` cases). Scripted CEF runs: (a) open tab 1, set `window.__mn=42` and title `mark42`, open tab 2 (`example.org`), Ctrl+Tab back — logs show `tab 1 visible=false` / `tab 1 visible=true` with only two `view attached` lines, and the title became `seen42`, proving the page was not reloaded; (b) start a second task with ⌘N and return with ⌘[ — marker survived (`task7`) and tab 1 showed/hid without reattaching. A scripted mock run stayed stable. Resize wiring is log-verified only; the visual result and hidden-tab CPU are unverified.
-- Limits: hidden views keep running (no CEF hide notification on macOS/Alloy), so background timers/animations are not throttled; memory grows by one renderer per visited tab; no LRU cap yet; shortcuts missing from the native menu still do not reach GPUI while the page owns first responder.
+- Limits: hidden views keep running (no CEF hide notification on macOS/Alloy), so background timers/animations are not throttled; memory grows by one renderer per visited tab; no LRU cap yet.
+- Host shortcut forwarding (2026-11-26): `CefClientImpl` installs a `KeyboardHandler`; `on_pre_key_event` (KEYDOWN only) asks `browser_engine::shortcut::keystroke(vk, flags)` for a GPUI token. The whitelist covers the app keymap (tabs/tasks, location, find, zoom, bookmarks/history, palette, settings, private tab, reader, downloads, focus mode, fullscreen, reload/F5, quit), ignores auto-repeat, and deliberately leaves clipboard/undo/Esc with Chromium. Matched keys are consumed and queued as `BrowserEvent::HostShortcut`; the pump parses the token with `Keystroke::parse_with_os` and calls `window.dispatch_keystroke` through `app/src/host_keys.rs`, so the page-focused path now runs the same actions as the GPUI keymap.
+- Verified: `./scripts/verify-m0.sh` passes (10 + 39 + 17 tests: new mapping/modifier/repeat/page-key tests and a test that every forwarded token parses in GPUI). Native delivery itself could not be exercised — synthetic keystrokes (osascript/CGEvent) are blocked in this environment — so interception is compile/unit-verified only.
+- Limits: only keyboard; mouse/wheel still go straight to the page; Esc intentionally stays with the page; the whitelist is a static mirror of the GPUI keymap and must be updated with it.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 
@@ -200,6 +203,7 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - [x] Min-style chrome: single title bar, flat tabs, on-demand address/search field with suggestions (active tab only)
 - [ ] Visually confirm the embedded CEF view inside the GPUI window
 - [x] Focus handoff: GPUI editors and the page swap AppKit first responder, and ⌘ shortcuts dispatch while the page is focused (macOS, 2026-11-26; verified through debug logs, not visual)
+- [x] Forward host shortcuts from the focused page: CEF `KeyboardHandler` whitelist → `HostShortcut` → GPUI keymap (compile/unit-tested; native key delivery not exercised)
 - [ ] Validate typing, IME, scrolling, resize and DPI for the embedded view
 - [x] Keep one persistent CEF view per tab (hide/show instead of close/recreate; 2026-11-26)
 - [x] Wire window resize to the embedded view (polled placement + autoresizing mask; visual/DPI unchecked)
@@ -220,7 +224,7 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 - Toolbar: 36 px; centered 620 px address/search field backed by `gpui_kit::component::input::InputState`; Enter normalizes to a URL or a DuckDuckGo search.
 - Tabs live in the UI (`Vec<TabInfo>`); the engine keeps one CEF view per visited tab. Switching hides the previous NSView and shows the next (`ViewRuntime`) without navigating, so page state and history survive.
 - `src/appkit.rs` (macOS): patches GPUI's `GPUIApplication` with CEF's protocols, creates NSApp through it, and moves AppKit first responder between GPUI's view and the CEF browser view.
-- Keyboard focus: GPUI text fields take first responder from the CEF view when they open; the root keeps a `content_focus` handle so ⌘ bindings dispatch while the page owns input.
+- Keyboard focus: GPUI text fields take first responder from the CEF view when they open; the root keeps a `content_focus` handle so ⌘ bindings dispatch while the page owns input. With the page focused, CEF's `KeyboardHandler` consumes whitelisted Cmd/Ctrl keys (`shortcut.rs`) and forwards them as `HostShortcut` events for the GPUI keymap.
 - Implemented since this line was first written: Min-style single title bar, on-demand address/search editor with plugins, tasks, private tabs, command palette, focus mode, settings, bookmarks, `!history`/`!bookmarks`, bang autocomplete/custom bangs, find bar and native menus.
 - Code layout: `main.rs` keeps startup/pump; per-feature modules are listed in `DEVELOPMENT.md` ("Source layout") and must stay at or below 750 lines.
 - Not present: favicons, theme switching, tab close animation, hidden-tab throttling, download manager.
@@ -246,11 +250,12 @@ Mock behaviour to keep in mind when wiring real code against it:
 - `set_focus` only validates the tab in the mock; CEF forwards it to `CefBrowserHost::SetFocus`.
 - `set_visible` records the flag (`is_visible(tab)` for tests); `navigate` increments `navigation_count(tab)`, which lets tests prove a tab did not reload.
 - `resize` only validates the tab in the mock; CEF sets the NSView frame.
+- The mock never emits `HostShortcut` (there are no native key events); CEF emits it for whitelisted keys only.
 - Any call for an unknown tab returns `UnknownTab`.
 
 Not in the contract yet (see `TECHNICAL_DESIGN.md` §5.1 and §4.6):
 
-- Explicit key / mouse / wheel forwarding (native subview path relies on AppKit; unverified).
+- Explicit mouse / wheel forwarding (native subview path relies on AppKit; unverified).
 - Hidden-view throttling and a live-view LRU cap.
 - DPI-change notification.
 - Profile and multi-window lifecycle.

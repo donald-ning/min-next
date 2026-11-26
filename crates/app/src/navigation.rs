@@ -78,6 +78,7 @@ impl Shell {
                 return;
             }
             BrowserEvent::CustomUrl { .. } => return,
+            BrowserEvent::HostShortcut { .. } => return,
         };
         let mut found = None;
         for task in &mut self.tasks {

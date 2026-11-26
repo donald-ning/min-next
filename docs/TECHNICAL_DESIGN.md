@@ -284,7 +284,7 @@ gpui-kit = "0.11"
 
 页面与标题栏 `#ffffff`、激活标签 `#f0f0f0`（白色上 6% 黑）、悬停 `#f8f8f8`（3% 黑）、底边 `#ececec`（7.5% 黑）、正文 `#000000`、次要文字 `#6f6f74`；标题栏 36 px；标签 14 px（激活最小 168、其他 125）；地址编辑器 16 px；建议面板行高 40 px、15 px 文本、左内边距 52 px。深色主题需跟随系统，并统一收敛到主题层而不是散落在组件里。
 
-应用图标：Big Sur 网格（1024 画布内 824 px 圆角方形、185 px 圆角），底色沿用 Min 的天蓝渐变 `#3fc4ff` → `#13a4ff` → `#0a71f2`；前景是 Min 手绘圆环的矢量重建（白色 92 px 圆环）加一枚向前箭头（Next 语义）。母版为 `assets/icons/min-next.svg`，PNG/`.icns` 由 `scripts/generate-icons.sh` 生成；打包写入 `CFBundleIconFile`，未打包运行由 `crates/app/src/icon.rs` 设置 Dock 图标。
+应用图标（C 方案「玻璃」）：Big Sur 网格（1024 画布内 824 px 圆角方形、185 px 圆角），深海军蓝到电光蓝的对角渐变底（`#062a63` → `#0a5fc9` → `#123a9e`），左上有一抹青色辉光；前景是一整块毛玻璃面板即标签带，内含两枚透明度递减的嵌套标签与两条内容占位条，均为半透明白加亮边。母版为 `assets/icons/min-next.svg`，PNG/`.icns` 由 `scripts/generate-icons.sh` 生成；打包写入 `CFBundleIconFile`，未打包运行由 `crates/app/src/icon.rs` 设置 Dock 图标。
 
 ---
 
@@ -318,6 +318,8 @@ pub enum BrowserEvent {
     NavigationChanged { tab_id: TabId, state: NavigationState },
     LoadFinished { tab_id: TabId },
     LoadFailed { tab_id: TabId, message: String },
+    /// 页面持有键盘焦点时按下的宿主快捷键（GPUI 风格 token，例如 "cmd-t"）。
+    HostShortcut { keystroke: String },
 }
 
 pub enum BrowserError {
@@ -368,14 +370,15 @@ pub trait BrowserEngine {
 - `initialize` / `shutdown` / `is_ready` / `pump` 生命周期；`pump` 由宿主在 UI 线程调用（CEF：`do_message_loop_work()`）。
 - `create_browser(tab_id, parent, bounds, private)`：把浏览器挂到宿主视图；`private` 要求后端使用隔离的临时 profile（CEF：内存 request context）。
 - `set_visible(tab_id, visible)`：隐藏/显示常驻视图而不销毁（CEF：`BrowserHost::window_handle` 取 NSView，`setHidden:`；显示前 `addSubview:` 置顶）；`resize(tab_id, bounds)` 直接设置 NSView frame，创建时另加 `NSViewWidthSizable | NSViewHeightSizable`。
-- `take_events` 同步取事件队列（`NavigationChanged` / `LoadFinished` / `LoadFailed` / `FindResult`），不在 CEF 回调里直接触碰 UI。
+- `take_events` 同步取事件队列（`NavigationChanged` / `LoadFinished` / `LoadFailed` / `FindResult` / `HostShortcut`），不在 CEF 回调里直接触碰 UI。
 - `find` / `stop_finding`（CEF `FindHandler`，只转发 final update）、`set_zoom_level`（线性 factor 由 UI 保存，引擎接收 Chromium 的对数 level）与 `set_focus`（GPUI 输入框与页面之间交接键盘焦点）。
+- 页面聚焦时的宿主快捷键：CEF `KeyboardHandler::on_pre_key_event` 按 `shortcut.rs` 白名单消费 Cmd/Ctrl 组合（自动重复忽略，剪贴板/撤销/Esc 放行），以 `HostShortcut` 事件回到 `host_keys.rs`，用 `Keystroke::parse_with_os` + `dispatch_keystroke` 走 GPUI keymap。端到端按键投递未验证（无法合成系统按键）。
 - `MockBrowserEngine`（默认后端）与 `CefEngine`（`--features cef`，macOS）两套实现；CEF 后端包含 URL/标题/加载状态回调、前进后退刷新停止、关闭、退出清理。
 - CEF 初始化约束：先加载 libcef（其内部注册 `Cr*` 协议）→ 给 GPUI 的 `GPUIApplication` 运行时补 CEF 协议与方法 → 通过它创建 NSApp → `cef::initialize`（`external_message_pump`）。helper 子进程在 `main` 最前面走 `helper_process()` 并立即退出，不初始化 NSApp/GPUI。
 
 尚未实现 / 未验证：
 
-- 键盘、鼠标、滚轮事件的显式转发（原生子视图路径下由 AppKit 直接投递，尚未验证焦点与 IME；未进原生菜单的快捷键在页面持有 first responder 时到不了 GPUI）。
+- 鼠标、滚轮事件的显式转发（键盘宿主快捷键已转发；鼠标/滚轮仍由 AppKit 直接投递，尚未验证焦点与 IME）。
 - 隐藏视图节流与常驻视图上限（当前所有访问过的标签都保留 CEF 实例，后台定时器继续运行）。
 - DPI 变化通知（resize 已接线，缩放倍率未单独处理）。
 - profile 生命周期与多窗口。
@@ -611,6 +614,7 @@ min-next/                      # 仓库根目录
 │   ├── browser-engine/        # BrowserEngine trait、Mock、CEF adapter / event bridge
 │   │   └── src/
 │   │       ├── lib.rs         # 接口、事件、错误、Mock
+│   │       ├── shortcut.rs    # CEF 键事件 → GPUI 宿主快捷键白名单
 │   │       └── cef_backend/   # CEF 实现（feature cef，macOS）
 │   │           ├── mod.rs     # 引擎、client、生命周期
 │   │           ├── handlers.rs# find/request/download/load/display 回调

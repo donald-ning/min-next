@@ -6,6 +6,8 @@
 
 use thiserror::Error;
 
+pub mod shortcut;
+
 pub type TabId = u64;
 
 /// Opaque handle to the platform view that hosts a browser.
@@ -80,6 +82,11 @@ pub enum BrowserEvent {
         tab_id: Option<TabId>,
         frame_url: String,
         url: String,
+    },
+    /// A host shortcut pressed while the page had keyboard focus. `keystroke`
+    /// is a GPUI-style token (`cmd-t`); the backend already consumed the key.
+    HostShortcut {
+        keystroke: String,
     },
 }
 

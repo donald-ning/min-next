@@ -19,8 +19,8 @@ use crate::{
 use cef::args::Args;
 use cef::*;
 use handlers::{
-    CefDisplayHandler, CefDownloadHandler, CefFindHandler, CefLifeSpanHandler, CefLoadHandler,
-    CefRequestHandler,
+    CefDisplayHandler, CefDownloadHandler, CefFindHandler, CefKeyboardHandler, CefLifeSpanHandler,
+    CefLoadHandler, CefRequestHandler,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -105,6 +105,10 @@ wrap_client! {
 
         fn find_handler(&self) -> Option<FindHandler> {
             Some(CefFindHandler::new())
+        }
+
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            Some(CefKeyboardHandler::new())
         }
     }
 }
@@ -348,10 +352,9 @@ impl BrowserEngine for CefEngine {
     }
 
     fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<(), BrowserError> {
-        Self::with_browser(tab_id, |browser| {
-            if let Some(frame) = browser.main_frame() {
-                frame.load_url(Some(&CefString::from(url)));
-            }
+        Self::with_browser(tab_id, |browser| match browser.main_frame() {
+            Some(frame) => frame.load_url(Some(&CefString::from(url))),
+            None => tracing::warn!("cef: tab {tab_id} has no main frame yet"),
         })
     }
 

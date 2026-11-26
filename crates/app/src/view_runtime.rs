@@ -47,10 +47,12 @@ impl ViewRuntime {
     /// has no browser yet remembers the URL for `ensure`.
     pub(crate) fn navigate(&mut self, engine: &mut dyn BrowserEngine, tab: TabId, url: &str) {
         if self.live.contains(&tab) {
+            tracing::debug!("tab {tab}: navigate {url}");
             if let Err(error) = engine.navigate(tab, url) {
                 tracing::debug!("navigate {tab}: {error}");
             }
         } else {
+            tracing::debug!("tab {tab}: queue {url}");
             self.pending.insert(tab, url.to_string());
         }
     }
