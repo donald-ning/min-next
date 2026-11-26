@@ -39,7 +39,8 @@ You get a 1120×760 window (minimum 560×360) with Min-style chrome in a single 
 - Tab mode: traffic lights inset on macOS, a back chevron, flat tabs that share the bar evenly (active tab white, inactive light gray, close button on the active tab), and "+" / "≡" on the right.
 - Search mode (Cmd+L, "≡", or a new tab): the address/search field replaces the tabs and a suggestion panel drops below it, listing session URLs, a search row and a preview card.
 - Enter navigates; text with a scheme is used as-is, text containing a dot and no spaces becomes `https://…`, anything else becomes a DuckDuckGo search.
-- Shortcuts: Cmd+T new tab, Cmd+W close tab, Cmd+L location, Cmd+R reload, Cmd+[ back, Esc dismiss search.
+- Shortcuts mirror Min's key map (`js/util/keyMap.js`): Cmd+T/W, Shift+Cmd+T restore, Cmd+L or Cmd+K location (selects all), Cmd+1–8, Cmd+9 last tab, Shift+Cmd+9 first tab, Ctrl+Tab / Ctrl+Shift+Tab, Option+Cmd+←/→, Cmd+←/→ back/forward, Cmd+R or F5, Esc close-editor-or-stop.
+- Min tab semantics: clicking the active tab opens the editor, middle-click closes a tab, and the close button appears on hover.
 - The mock engine answers immediately, so tab titles update without any web content.
 
 Logging goes to stdout at `info` level; `RUST_LOG=debug` also logs browser events.
@@ -55,7 +56,7 @@ python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
 
 The bundled app renders real pages in the area below the chrome (verified: `https://example.com/` loads with title "Example Domain"). macOS requires this bundle layout; running the bare binary fails because CEF cannot find `icudtl.dat`. The bundle copies the CEF framework and creates one Helper app per child-process type (~434 MB).
 
-Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page), the search panel only suggests pages open in this session (no history database yet), and input/focus/IME/resize/DPI inside the web view are unverified. Tabs cannot be dragged yet.
+Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page); suggestions only cover pages open in this session; tabs cannot be dragged or closed by wheel swipe; tasks, focus mode and page-click-to-dismiss are not implemented; input/focus/IME/resize/DPI inside the web view are unverified. `docs/MIN-INTERACTION.md` tracks each behaviour against Min's source.
 
 ## Dependencies
 
@@ -75,6 +76,7 @@ Runs formatting, workspace checks and tests. Results and open items are in `docs
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)                        | Toolchain, build commands, CEF setup and bundle, integration constraints    |
 | [docs/TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md)              | Architecture, module boundaries, UI spec, data and search design (中文)      |
+| [docs/MIN-INTERACTION.md](docs/MIN-INTERACTION.md)                | Min Browser interaction analysis with source references and coverage       |
 | [docs/M0-CHECKLIST.md](docs/M0-CHECKLIST.md)                      | M0 acceptance checklist, verification log, known gaps                       |
 | [docs/ADR/0001-gpui.md](docs/ADR/0001-gpui.md)                    | ADR 0001: GPUI Kit as the native UI layer                                   |
 | [docs/ADR/0002-cef.md](docs/ADR/0002-cef.md)                      | ADR 0002: CEF as the browser engine                                         |

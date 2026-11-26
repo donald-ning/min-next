@@ -8,9 +8,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::point;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, KeyBinding, Render, Stateful,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions, actions,
-    div, open_window, px, rgb, size,
+    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, KeyBinding, MouseButton, Render,
+    Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
+    WindowOptions, actions, div, open_window, px, rgb, size,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -25,9 +25,23 @@ actions!([
     NewTab,
     CloseTab,
     FocusLocation,
-    DismissSearch,
+    StopOrDismiss,
     GoBack,
-    ReloadPage
+    GoForward,
+    ReloadPage,
+    NextTab,
+    PrevTab,
+    RestoreTab,
+    SelectFirstTab,
+    SelectLastTab,
+    SelectTab1,
+    SelectTab2,
+    SelectTab3,
+    SelectTab4,
+    SelectTab5,
+    SelectTab6,
+    SelectTab7,
+    SelectTab8
 ]);
 
 /// Min renders the address bar inside the title bar and hides it behind tabs.
@@ -156,7 +170,9 @@ enum Command {
     Activate { tab: TabId },
     Navigate { tab: TabId, url: String },
     Back { tab: TabId },
+    Forward { tab: TabId },
     Reload { tab: TabId },
+    Stop { tab: TabId },
     Close { tab: TabId },
 }
 
@@ -198,6 +214,8 @@ struct Shell {
     next_tab_id: TabId,
     mode: Mode,
     query: String,
+    hovered_tab: Option<usize>,
+    closed: Vec<(String, String)>,
     input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
@@ -235,6 +253,8 @@ impl Shell {
             next_tab_id: 2,
             mode: Mode::Tabs,
             query: String::new(),
+            hovered_tab: None,
+            closed: Vec::new(),
             input,
             commands,
             _input_subscription: subscription,
@@ -306,7 +326,12 @@ impl Shell {
         if index >= self.tabs.len() {
             return;
         }
-        let tab = self.tabs.remove(index).id;
+        let removed = self.tabs.remove(index);
+        let tab = removed.id;
+        if !removed.url.is_empty() {
+            self.closed
+                .push((removed.url.clone(), removed.title.clone()));
+        }
         self.commands.borrow_mut().push(Command::Close { tab });
         if self.tabs.is_empty() {
             self.new_tab(window, cx);
@@ -329,7 +354,10 @@ impl Shell {
         self.mode = Mode::Search;
         self.query = url.clone();
         self.set_input(window, cx, &url);
-        self.input.update(cx, |state, cx| state.focus(window, cx));
+        self.input.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
         cx.notify();
     }
 
@@ -344,6 +372,73 @@ impl Shell {
     fn go_back(&mut self, cx: &mut Context<Self>) {
         let tab = self.active_tab().id;
         self.commands.borrow_mut().push(Command::Back { tab });
+        cx.notify();
+    }
+
+    fn go_forward(&mut self, cx: &mut Context<Self>) {
+        let tab = self.active_tab().id;
+        self.commands.borrow_mut().push(Command::Forward { tab });
+        cx.notify();
+    }
+
+    fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() > 1 {
+            let next = (self.active + 1) % self.tabs.len();
+            self.activate(next, window, cx);
+        }
+    }
+
+    fn prev_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() > 1 {
+            let prev = (self.active + self.tabs.len() - 1) % self.tabs.len();
+            self.activate(prev, window, cx);
+        }
+    }
+
+    fn select_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate(0, window, cx);
+    }
+
+    fn select_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.tabs.len().saturating_sub(1);
+        self.activate(last, window, cx);
+    }
+
+    /// Min's restoreTab: pop the closed-tab history and reopen it inactive-free.
+    fn restore_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((url, title)) = self.closed.pop() else {
+            return;
+        };
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let mut tab = TabInfo::new(id, &url);
+        if !title.is_empty() {
+            tab.title = title;
+        }
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.commands
+            .borrow_mut()
+            .push(Command::Activate { tab: id });
+        self.commands.borrow_mut().push(Command::Navigate {
+            tab: id,
+            url: url.clone(),
+        });
+        self.mode = Mode::Tabs;
+        self.query.clear();
+        self.set_input(window, cx, &url);
+        cx.notify();
+    }
+
+    /// Esc: close the editor, otherwise stop the page load (Min default keymap).
+    fn stop_or_dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Search {
+            self.dismiss_search(cx);
+            return;
+        }
+        let tab = self.active_tab().id;
+        self.tabs[self.active].is_loading = false;
+        self.commands.borrow_mut().push(Command::Stop { tab });
         cx.notify();
     }
 
@@ -422,6 +517,7 @@ impl Shell {
     fn titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let active = self.active;
         let mode = self.mode;
+        let hovered = self.hovered_tab;
 
         let middle = match mode {
             Mode::Tabs => {
@@ -436,6 +532,8 @@ impl Shell {
                             tab.title.clone()
                         };
                         let is_active = index == active;
+                        // Min: clicking the active tab opens the tab editor; the close
+                        // button appears on hover and middle-click closes any tab.
                         let mut cell = div()
                             .id(("tab", index))
                             .flex()
@@ -457,10 +555,27 @@ impl Shell {
                             .text_color(rgb(if is_active { TEXT } else { TEXT_DIM }))
                             .cursor_pointer()
                             .on_click(cx.listener(move |shell, _, window, cx| {
-                                shell.activate(index, window, cx)
+                                if index == shell.active {
+                                    shell.focus_location(window, cx);
+                                } else {
+                                    shell.activate(index, window, cx);
+                                }
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(move |shell, _, window, cx| {
+                                    shell.close_tab(index, window, cx)
+                                }),
+                            )
+                            .on_hover(cx.listener(move |shell, hovered: &bool, _window, cx| {
+                                let target = if *hovered { Some(index) } else { None };
+                                if shell.hovered_tab != target {
+                                    shell.hovered_tab = target;
+                                    cx.notify();
+                                }
                             }))
                             .child(div().flex_1().overflow_hidden().child(label));
-                        if is_active {
+                        if hovered == Some(index) {
                             cell = cell.child(
                                 div()
                                     .id(("tab-close", index))
@@ -558,23 +673,29 @@ impl Shell {
     }
 
     fn search_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.mode != Mode::Search || self.query.trim().is_empty() {
+        if self.mode != Mode::Search {
             return None;
         }
         let query = self.query.trim().to_string();
         let needle = query.to_lowercase();
+        let empty = needle.is_empty();
 
+        // Min shows results for an empty query too (top sites / open tabs). There is
+        // no history database yet, so an empty query lists the open tabs.
         let mut history: Vec<(String, String)> = Vec::new();
         for tab in &self.tabs {
-            if tab.url.is_empty() {
+            if tab.url.is_empty() || tab.url == "about:blank" {
                 continue;
             }
             let haystack = format!("{} {}", tab.url, tab.title).to_lowercase();
-            if haystack.contains(&needle) && !history.iter().any(|(url, _)| url == &tab.url) {
+            if (empty || haystack.contains(&needle))
+                && !history.iter().any(|(url, _)| url == &tab.url)
+            {
                 history.push((tab.url.clone(), tab.title.clone()));
             }
         }
-        let history = history.into_iter().take(3).collect::<Vec<_>>();
+        let limit = if empty { 5 } else { 3 };
+        let history = history.into_iter().take(limit).collect::<Vec<_>>();
 
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, (url, title)) in history.iter().enumerate() {
@@ -610,32 +731,34 @@ impl Shell {
             );
         }
 
-        rows.push(
-            div()
-                .id("suggest-search")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .h(px(34.))
-                .px(px(24.))
-                .hover(|style| style.bg(rgb(HOVER_BG)))
-                .on_click(cx.listener({
-                    let query = query.clone();
-                    move |shell, _, _window, cx| shell.commit_location(&query, cx)
-                }))
-                .child(
-                    div()
-                        .w(px(16.))
-                        .text_size(px(13.))
-                        .text_color(rgb(TEXT_DIM))
-                        .child("⌕"),
-                )
-                .child(div().text_size(px(14.)).child(query.clone()))
-                .into_any_element(),
-        );
+        if !empty {
+            rows.push(
+                div()
+                    .id("suggest-search")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(34.))
+                    .px(px(24.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let query = query.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&query, cx)
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("⌕"),
+                    )
+                    .child(div().text_size(px(14.)).child(query.clone()))
+                    .into_any_element(),
+            );
+        }
 
-        if let Some((url, title)) = history.first() {
+        if !empty && let Some((url, title)) = history.first() {
             let title = if title.is_empty() { url } else { title };
             rows.push(
                 div()
@@ -716,10 +839,46 @@ impl Render for Shell {
                 }),
             )
             .on_action(
-                cx.listener(|shell, _: &DismissSearch, _window, cx| shell.dismiss_search(cx)),
+                cx.listener(|shell, _: &StopOrDismiss, _window, cx| shell.stop_or_dismiss(cx)),
             )
             .on_action(cx.listener(|shell, _: &GoBack, _window, cx| shell.go_back(cx)))
+            .on_action(cx.listener(|shell, _: &GoForward, _window, cx| shell.go_forward(cx)))
             .on_action(cx.listener(|shell, _: &ReloadPage, _window, cx| shell.reload(cx)))
+            .on_action(cx.listener(|shell, _: &NextTab, window, cx| shell.next_tab(window, cx)))
+            .on_action(cx.listener(|shell, _: &PrevTab, window, cx| shell.prev_tab(window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &RestoreTab, window, cx| shell.restore_tab(window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectFirstTab, window, cx| shell.select_first(window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectLastTab, window, cx| shell.select_last(window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab1, window, cx| shell.activate(0, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab2, window, cx| shell.activate(1, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab3, window, cx| shell.activate(2, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab4, window, cx| shell.activate(3, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab5, window, cx| shell.activate(4, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab6, window, cx| shell.activate(5, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab7, window, cx| shell.activate(6, window, cx)),
+            )
+            .on_action(
+                cx.listener(|shell, _: &SelectTab8, window, cx| shell.activate(7, window, cx)),
+            )
             .child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
@@ -773,13 +932,36 @@ fn main() {
     let run_commands = commands.clone();
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        // Mirrors js/util/keyMap.js in Min Browser (revision ef39979).
         cx.bind_keys([
             KeyBinding::new("cmd-t", NewTab, None),
             KeyBinding::new("cmd-w", CloseTab, None),
             KeyBinding::new("cmd-l", FocusLocation, None),
+            KeyBinding::new("cmd-k", FocusLocation, None),
             KeyBinding::new("cmd-r", ReloadPage, None),
-            KeyBinding::new("escape", DismissSearch, None),
-            KeyBinding::new("cmd-[", GoBack, None),
+            KeyBinding::new("f5", ReloadPage, None),
+            KeyBinding::new("escape", StopOrDismiss, None),
+            KeyBinding::new("cmd-left", GoBack, None),
+            KeyBinding::new("cmd-right", GoForward, None),
+            KeyBinding::new("ctrl-tab", NextTab, None),
+            KeyBinding::new("alt-cmd-right", NextTab, None),
+            KeyBinding::new("shift-cmd-]", NextTab, None),
+            KeyBinding::new("shift-cmd-pagedown", NextTab, None),
+            KeyBinding::new("ctrl-shift-tab", PrevTab, None),
+            KeyBinding::new("alt-cmd-left", PrevTab, None),
+            KeyBinding::new("shift-cmd-[", PrevTab, None),
+            KeyBinding::new("shift-cmd-pageup", PrevTab, None),
+            KeyBinding::new("shift-cmd-t", RestoreTab, None),
+            KeyBinding::new("shift-cmd-9", SelectFirstTab, None),
+            KeyBinding::new("cmd-9", SelectLastTab, None),
+            KeyBinding::new("cmd-1", SelectTab1, None),
+            KeyBinding::new("cmd-2", SelectTab2, None),
+            KeyBinding::new("cmd-3", SelectTab3, None),
+            KeyBinding::new("cmd-4", SelectTab4, None),
+            KeyBinding::new("cmd-5", SelectTab5, None),
+            KeyBinding::new("cmd-6", SelectTab6, None),
+            KeyBinding::new("cmd-7", SelectTab7, None),
+            KeyBinding::new("cmd-8", SelectTab8, None),
         ]);
 
         let commands = run_commands.clone();
@@ -828,6 +1010,12 @@ fn main() {
                         }
                         Command::Back { tab } => {
                             let _ = task_engine.borrow_mut().go_back(tab);
+                        }
+                        Command::Forward { tab } => {
+                            let _ = task_engine.borrow_mut().go_forward(tab);
+                        }
+                        Command::Stop { tab } => {
+                            let _ = task_engine.borrow_mut().stop(tab);
                         }
                         Command::Reload { tab } => {
                             let _ = task_engine.borrow_mut().reload(tab);

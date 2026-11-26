@@ -259,6 +259,10 @@ gpui-kit = "0.11"
 - 原生 macOS 能力：透明标题栏 + `traffic_light_position`、`WindowControlArea::Drag`、系统菜单与快捷键、`NSVisualEffect` 材质（侧栏 / 浮层）、系统分享与通知。
 - 自绘范围仅限浏览器特有控件：标签胶囊、搜索结果行、任务组切换器。
 
+**交互基线**
+
+交互以 Min Browser 的实际源码为准，逐条对照见 `docs/MIN-INTERACTION.md`（基于 `minbrowser/min` revision `ef39979`）。快捷键表直接照搬 `js/util/keyMap.js`；标签点击/中键关闭/悬停显示关闭按钮来自 `js/navbar/tabBar.js`；编辑框全选、空查询出建议、回车/esc 行为来自 `js/navbar/tabEditor.js`；新建标签进入编辑模式来自 `js/browserUI.js`。与 Min 的已知偏差（无任务、无专注模式、无历史/书签建议、无拖动排序与滚轮关闭、无页面点击关闭编辑框）在同一文档中标注为未做。
+
 **功能路线（对齐 M1 / M2）**
 
 - M1：多标签（新建 / 切换 / 关闭、拖动排序、关闭撤销）、地址栏 URL/搜索判定与补全、前进 / 后退 / 刷新 / 停止、加载状态、标题同步、错误页。
@@ -266,8 +270,8 @@ gpui-kit = "0.11"
 
 **当前实现（2026-11-26，第二轮）**
 
-- 已有：单行标题栏；平铺标签（新建 / 切换 / 关闭、加载态「…」、激活标签关闭按钮）；后退按钮；地址/搜索栏按需浮现（替换标签区）；建议面板（会话内 URL/标题匹配、搜索行、预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；快捷键 Cmd+T / Cmd+W / Cmd+L / Cmd+R / Cmd+[ / Esc。
-- 缺口：标签拖动排序、关闭撤销、favicon、任务组、命令面板、专注模式、深浅色切换、持久化历史（建议仅来自当前会话的标签）。
+- 已有：单行标题栏；平铺标签（点击激活标签进入编辑、中键关闭、悬停显示关闭按钮、加载态「…」）；后退按钮；地址/搜索栏按需浮现（Cmd+L / Cmd+K，全选当前 URL）；建议面板（空查询列出打开的标签，有查询时匹配 URL/标题 + 搜索行 + 预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；Min 键位表（Cmd+1–9、Shift+Cmd+9、Ctrl+Tab / Ctrl+Shift+Tab、Option+Cmd+←/→、Shift+Cmd+[/]、Shift+Cmd+T、Cmd+←/→、Cmd+R/F5、Esc）。
+- 缺口：标签拖动排序、滚轮关闭、favicon、任务组、命令面板、专注模式、深浅色切换、持久化历史与书签建议、页面点击关闭编辑框（清单见 `docs/MIN-INTERACTION.md`）。
 - 引擎侧限制：只保留活动标签的 CEF 视图，切换标签会关闭并重建浏览器（页面重新加载）；窗口 resize 未通知引擎。
 
 **视觉 token（当前实现值）**

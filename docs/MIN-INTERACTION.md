@@ -1,0 +1,77 @@
+# Min Browser 交互逻辑分析
+
+> 分析对象：[minbrowser/min](https://github.com/minbrowser/min)，`main` 分支 revision `ef39979`（2026-11-26 拉取）。
+> 目的：为 Min-Next 的交互复刻提供可核对的行为基线。源码引用的行号以该 revision 为准。
+> 状态标记：**已复刻** = 本仓库已实现；**部分** = 实现了核心行为、有已知偏差；**未做** = 仅记录。
+
+## 1. 快捷键（`js/util/keyMap.js`）
+
+Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
+
+| 行为 | 默认键位 | 本仓库 |
+| --- | --- | --- |
+| 新建标签 | `mod+t` | 已复刻（新标签进入编辑模式） |
+| 关闭标签 | `mod+w` | 已复刻 |
+| 恢复关闭的标签 | `shift+mod+t` | 已复刻（按关闭顺序回栈） |
+| 打开地址/搜索编辑框 | `mod+l`、`mod+k` | 已复刻 |
+| 切换到第 1–8 个标签 | `mod+1` … `mod+8` | 已复刻 |
+| 跳到最后一个标签 | `mod+9` | 已复刻 |
+| 跳到第一个标签 | `shift+mod+9` | 已复刻 |
+| 下一个标签 | `ctrl+tab`、`option+mod+right`、`shift+mod+]`、`shift+mod+pagedown` | 已复刻 |
+| 上一个标签 | `ctrl+shift+tab`、`option+mod+left`、`shift+mod+[`、`shift+mod+pageup` | 已复刻 |
+| 后退 / 前进 | `mod+left` / `mod+right` | 已复刻 |
+| 刷新 | `mod+r`、`f5` | 已复刻 |
+| 停止 / 关闭编辑框 | `esc` | 已复刻（编辑框打开时先关闭，否则停止加载） |
+| 新建任务、切换任务 | `mod+n`、`mod+]` / `mod+[` | 未做（无任务模型） |
+| 专注模式 | 通过菜单触发（不在默认键位表） | 未做 |
+| 关闭窗口 / 退出 | `shift+mod+w` / `mod+q` | 未做（沿用系统默认） |
+
+实现位置：`crates/app/src/main.rs` 的 `actions!` / `cx.bind_keys`。
+
+## 2. 标签栏（`js/navbar/tabBar.js`）
+
+- 点击非当前标签 → 切换；**点击当前标签 → 打开该标签的编辑框**（源码 98–105 行）。本仓库已复刻。
+- 中键点击标签 → 关闭（`auxclick`，107–112 行）。本仓库已复刻（`on_mouse_down(Middle)`）。
+- 关闭按钮默认隐藏，悬停时才显示（`css/tabBar.css` 的 `.tab-item:hover .tab-close-button`）。本仓库已复刻（hover 状态驱动）。
+- 标签上滚轮上滑（`deltaY > 65`、无修饰键）→ 带动画关闭，900 ms 内去重（113–133 行）。**未做**。
+- 拖动排序基于 dragula（246 行起）。**未做**。
+- 标签内容：左侧图标/关闭按钮、标题、URL 元素；非激活标签隐藏不安全图标。**部分**（只有标题）。
+- 关闭标签进入任务级“关闭历史”栈，供 `restoreTab` 回退（`defaultKeybindings.js` 89–105 行）。本仓库已复刻为应用级栈。
+
+## 3. 编辑框 / 地址栏（`js/navbar/tabEditor.js` + `js/searchbar/*`）
+
+- 打开时用当前 URL 填充（`min://newtab` 视为空），并**全选**文本（14–39 行）。本仓库已复刻（`select_all`）。
+- 打开期间标签淡出（`.is-edit-mode .tab-item { opacity: 0 }`），页面显示占位层（`requestPlaceholder('editMode')`）。本仓库**部分**：编辑框直接替换标签区（等效视觉），没有页面占位层。
+- 输入即出建议；**空查询也展示结果**（`showResults('')`，45–51 行）。本仓库**部分**：空查询列出当前打开的标签（没有历史数据库与 top sites）。
+- 建议来自插件流水线：places（历史/书签）、search suggestions、instant answers、bangs、calculator 等（`js/searchbar/*Plugin.js`）。**未做**：本仓库只有“会话内标签 + 单条搜索行 + 预览卡”。
+- 回车打开选中项：优先使用自动补全项的原始文本（114–119 行）。本仓库**部分**：无行内自动补全，直接打开输入内容。
+- 点击网页区域关闭编辑框（132–134 行）。**未做**（CEF 子视图会吞掉点击）。
+- Esc 关闭编辑框（`defaultKeybindings.js` esc 分支）。本仓库已复刻。
+
+## 4. 新建标签（`js/browserUI.js` 35–62 行）
+
+- `addTab()` 默认 `enterEditMode: true`，新建后立即进入编辑模式；本仓库已复刻。
+- 若当前标签为空且新标签带 URL/私密，会先销毁当前空标签（37–43 行）。**未做**。
+- 新标签页在 Min 中是任务总览（`min://newtab`），本仓库没有该页面。
+
+## 5. 专注模式（`js/focusMode.js` + `css/tabBar.css`）
+
+- 纯 UI 状态（`is-focus-mode`）：隐藏除菜单按钮外的导航按钮（`.navbar-action-button:not(#menu-button)`），由菜单/IPC 触发；非快捷键。
+- 专注模式下禁止新建标签、恢复标签、切换任务等（多处 `focusMode.warn()`）。
+- **未做**：本仓库没有菜单与专注模式状态机。
+
+## 6. 其它已识别但未复刻
+
+- 任务（Tasks）：`js/tabState/task.js`、`js/taskOverlay/*`，任务切换、折叠、任务级标签历史、`mod+n`。
+- 阅读视图与 Reader 判定：`js/readerView.js`、`readerDecision.js`。
+- 查找页面内、缩放、下载、书签、历史查看器、密码管理：`js/findinpage.js`、`js/downloadManager.js`、`js/places/*` 等。
+- 页面占位层与编辑动画（tabEditor 54–71 行）。
+- 标签滚动区域的自适应收缩（`tabBar.handleSizeChange`）。
+
+## 7. 后续优先级建议
+
+1. 拖动排序 + 滚轮关闭（标签栏手势完整性）。
+2. 页面点击关闭编辑框（需要 CEF 侧把点击事件转回宿主，或宿主在编辑模式加透明遮罩层）。
+3. 历史/书签搜索与插件化建议面板（依赖 `storage` 落地）。
+4. 任务模型与 `mod+n` / 任务切换键。
+5. 专注模式与菜单驱动的开关。

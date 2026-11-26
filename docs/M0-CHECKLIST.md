@@ -86,6 +86,16 @@ Reworked the chrome after the Min Browser reference screenshots:
 - Verified: `./scripts/verify-m0.sh` passes; mock run stable; CEF bundle run stable for 20 s with page load and helpers, `SIGTERM` cleans up all processes.
 - Still open: per-tab persistent CEF views (switching reloads), resize/DPI sync, input/focus/IME inside the page, drag-to-reorder tabs, close-tab undo, favicons, tasks/command palette, history-backed suggestions.
 
+#### Min interaction logic (same day, third pass)
+
+Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/tabBar.js`, `js/navbar/tabEditor.js`, `js/browserUI.js`, `js/focusMode.js`) and recorded the mapping in `docs/MIN-INTERACTION.md`.
+
+- Shortcuts now follow Min's key map: Cmd+1–8 / Cmd+9 (last) / Shift+Cmd+9 (first); Ctrl+Tab, Ctrl+Shift+Tab, Option+Cmd+←/→, Shift+Cmd+[/] for tab cycling; Shift+Cmd+T restores closed tabs from a stack; Cmd+←/→ back/forward; Cmd+R/F5 reload; Esc closes the editor or stops the load.
+- Tab semantics: clicking the active tab opens the editor with select-all; middle-click closes a tab; the close button appears on hover (Min's CSS rule); `+` creates a tab in edit mode.
+- Editor: empty query lists the open tabs (Min shows top sites; no history database yet); non-empty query shows matching session URLs, a search row and a preview card.
+- Verified: `./scripts/verify-m0.sh` passes; mock and CEF bundle runs stable; SIGTERM cleanup clean.
+- Not done (tracked in the analysis doc): tab drag reorder, wheel-swipe close, page-click-to-dismiss (CEF view swallows clicks), tasks, focus mode, history/bookmark suggestion plugins.
+
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 
 - `cargo fmt --all -- --check` — pass
@@ -113,7 +123,9 @@ Reworked the chrome after the Min Browser reference screenshots:
 - [ ] Validate input, focus, IME, scrolling, resize and DPI for the embedded view
 - [ ] Keep one persistent CEF view per tab (switching currently reloads)
 - [ ] Wire window resize/DPI to the embedded view
-- [ ] Drag-to-reorder tabs and close-tab undo
+- [ ] Drag-to-reorder tabs and wheel-swipe close
+- [x] Restore closed tab (Shift+Cmd+T) and Min-compatible tab shortcuts
+- [x] Min tab semantics: active-tab click edits, middle-click closes, hover close button
 - [ ] Repeat build/run on Windows
 - [ ] Repeat build/run on Linux
 
