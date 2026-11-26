@@ -107,7 +107,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: 9 storage tests pass (workspace round-trip, replace-on-save, empty load, plus v1→v3 migration); a hand-inserted second task was restored on the next launch (`tab 10: view attached; navigating to https://niagara.example/`); mock and CEF runs stable with clean `SIGTERM`.
 - Task sheet completion (same day): schema v4 adds `tasks.collapsed` and `tasks.created_at`; the sheet gained a centered 450 px task search (filters tasks and tabs), per-task collapse chevron, inline rename (Enter commits, Esc cancels via the new Esc priority), `YYYY-MM-DD` creation date (civil-from-days formatting, no new dependency), and the existing delete/New Task actions. Workspace signatures now include collapse and names, so all of it persists.
 - Verified: 9 storage tests pass (workspace round-trip now covers collapse/created_at, v1→v4 migration); the live database migrated to `user_version = 4` with the new columns; mock and CEF runs stable, `SIGTERM` cleanup clean. Rename/collapse/search need a manual look.
-- Remaining for tasks: private tabs, task-level closed-tab history, drag tabs between tasks, collapse animation.
+- Menu and focus mode (same day): an always-visible "⋯" button opens a right-aligned menu (New Tab, New Task, Reload, Focus Mode, Quit) that closes on Esc; Focus Mode hides back/forward, "+" and the task button while keeping tabs, and blocks new tabs/tasks, tab restore, task switching and the task sheet with a small notice modal (Min's `focusMode.warn()` behaviour). Esc priority is now warning → menu → rename → task sheet → editor → stop.
+- Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 9 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Menu and focus-mode interactions need a manual look.
+- Remaining for focus/menu: fullscreen and settings items, native macOS menu bar, first-run focus-mode explainer dialog.
 - Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1

@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Entity, FontWeight, KeyBinding, MouseButton, Render,
     ScrollEvent, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
-    WindowOptions, actions, div, open_window, px, rgb, size,
+    WindowOptions, actions, div, open_window, px, rgb, rgba, size,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -309,6 +309,9 @@ struct Shell {
     next_task_id: TaskId,
     next_tab_id: TabId,
     overlay: bool,
+    menu_open: bool,
+    focus_mode: bool,
+    focus_warning: bool,
     task_query: String,
     renaming: Option<usize>,
     mode: Mode,
@@ -436,6 +439,9 @@ impl Shell {
             next_task_id,
             next_tab_id,
             overlay: false,
+            menu_open: false,
+            focus_mode: false,
+            focus_warning: false,
             task_query: String::new(),
             renaming: None,
             mode: Mode::Tabs,
@@ -560,6 +566,9 @@ impl Shell {
     }
 
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let task = self.task_mut();
@@ -770,6 +779,9 @@ impl Shell {
 
     /// Min's restoreTab: pop the closed-tab history and reopen it inactive-free.
     fn restore_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
         let Some((url, title)) = self.closed.pop() else {
             return;
         };
@@ -796,6 +808,9 @@ impl Shell {
     }
 
     fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
         let previous = self.active_tab().id;
         let task_id = self.next_task_id;
         self.next_task_id += 1;
@@ -857,6 +872,9 @@ impl Shell {
     }
 
     fn next_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
         if self.tasks.len() > 1 {
             let next = (self.selected + 1) % self.tasks.len();
             self.select_task(next, window, cx);
@@ -864,6 +882,9 @@ impl Shell {
     }
 
     fn prev_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
         if self.tasks.len() > 1 {
             let prev = (self.selected + self.tasks.len() - 1) % self.tasks.len();
             self.select_task(prev, window, cx);
@@ -871,6 +892,9 @@ impl Shell {
     }
 
     fn delete_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
         if index >= self.tasks.len() {
             return;
         }
@@ -924,6 +948,40 @@ impl Shell {
         cx.notify();
     }
 
+    /// Min's `focusMode.warn()`: focus mode blocks actions that create tabs or
+    /// switch tasks. Returns true when the action was blocked.
+    fn blocked_in_focus(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.focus_mode {
+            self.focus_warning = true;
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn toggle_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = !self.menu_open;
+        if self.menu_open {
+            self.mode = Mode::Tabs;
+            self.query.clear();
+            self.overlay = false;
+            self.focus_warning = false;
+        }
+        cx.notify();
+    }
+
+    fn set_focus_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.focus_mode = enabled;
+        self.menu_open = false;
+        if enabled {
+            self.overlay = false;
+            self.mode = Mode::Tabs;
+            self.query.clear();
+        }
+        cx.notify();
+    }
+
     fn toggle_collapse(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(task) = self.tasks.get_mut(index) {
             task.collapsed = !task.collapsed;
@@ -959,6 +1017,9 @@ impl Shell {
     }
 
     fn toggle_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.overlay && self.blocked_in_focus(cx) {
+            return;
+        }
         self.overlay = !self.overlay;
         self.renaming = None;
         self.task_query.clear();
@@ -975,6 +1036,16 @@ impl Shell {
 
     /// Esc: close the editor, otherwise stop the page load (Min default keymap).
     fn stop_or_dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.focus_warning {
+            self.focus_warning = false;
+            cx.notify();
+            return;
+        }
+        if self.menu_open {
+            self.menu_open = false;
+            cx.notify();
+            return;
+        }
         if self.renaming.is_some() {
             self.renaming = None;
             cx.notify();
@@ -1040,6 +1111,27 @@ impl Shell {
             }
         }
     }
+}
+
+fn menu_row(id: &'static str, label: &'static str, shortcut: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(32.))
+        .px(px(10.))
+        .rounded(px(4.))
+        .text_size(px(14.))
+        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .child(label)
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(TEXT_DIM))
+                .child(shortcut),
+        )
 }
 
 fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div> {
@@ -1167,40 +1259,46 @@ impl Shell {
                     .h_full()
                     .items_center()
                     .child({
-                        let mut nav = div().flex().items_center().h_full().child(
-                            div()
-                                .id("back")
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(32.))
-                                .h_full()
-                                .text_color(rgb(if self.active_tab().can_go_back {
-                                    TEXT
-                                } else {
-                                    0xd6d6d6
-                                }))
-                                .text_size(px(20.))
-                                .on_click(cx.listener(|shell, _, _window, cx| shell.go_back(cx)))
-                                .child("‹"),
-                        );
-                        if self.active_tab().can_go_forward {
+                        let mut nav = div().flex().items_center().h_full();
+                        if !self.focus_mode {
                             nav = nav.child(
                                 div()
-                                    .id("forward")
+                                    .id("back")
                                     .cursor_pointer()
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .w(px(32.))
                                     .h_full()
+                                    .text_color(rgb(if self.active_tab().can_go_back {
+                                        TEXT
+                                    } else {
+                                        0xd6d6d6
+                                    }))
                                     .text_size(px(20.))
                                     .on_click(
-                                        cx.listener(|shell, _, _window, cx| shell.go_forward(cx)),
+                                        cx.listener(|shell, _, _window, cx| shell.go_back(cx)),
                                     )
-                                    .child("›"),
+                                    .child("‹"),
                             );
+                            if self.active_tab().can_go_forward {
+                                nav =
+                                    nav.child(
+                                        div()
+                                            .id("forward")
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(32.))
+                                            .h_full()
+                                            .text_size(px(20.))
+                                            .on_click(cx.listener(|shell, _, _window, cx| {
+                                                shell.go_forward(cx)
+                                            }))
+                                            .child("›"),
+                                    );
+                            }
                         }
                         nav
                     })
@@ -1233,20 +1331,24 @@ impl Shell {
             .border_color(rgb(BORDER))
             .window_control_area(WindowControlArea::Drag)
             .child(middle)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(
-                        icon_button("new-tab", "+").on_click(
+            .child(div().flex().items_center().gap(px(2.)).child({
+                let mut actions = div().flex().items_center().gap(px(2.));
+                if !self.focus_mode {
+                    actions =
+                        actions.child(icon_button("new-tab", "+").text_size(px(22.)).on_click(
                             cx.listener(|shell, _, window, cx| shell.new_tab(window, cx)),
-                        ),
-                    )
-                    .child(icon_button("menu", "≡").on_click(
-                        cx.listener(|shell, _, window, cx| shell.focus_location(window, cx)),
-                    )),
-            )
+                        ));
+                    actions = actions.child(icon_button("tasks", "≡").text_size(px(18.)).on_click(
+                        cx.listener(|shell, _, window, cx| shell.toggle_overlay(window, cx)),
+                    ));
+                }
+                actions = actions.child(
+                    icon_button("menu", "⋯")
+                        .text_size(px(18.))
+                        .on_click(cx.listener(|shell, _, _window, cx| shell.toggle_menu(cx))),
+                );
+                actions
+            }))
             .into_any_element()
     }
 
@@ -1640,6 +1742,128 @@ impl Shell {
     }
 }
 
+impl Shell {
+    fn menu_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.menu_open {
+            return None;
+        }
+        let focus_check = if self.focus_mode { "✓" } else { "" };
+        let rows: Vec<AnyElement> = vec![
+            menu_row("menu-new-tab", "New Tab", "⌘T")
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.menu_open = false;
+                    shell.new_tab(window, cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-new-task", "New Task", "⌘N")
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.menu_open = false;
+                    shell.new_task(window, cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-reload", "Reload", "⌘R")
+                .on_click(cx.listener(|shell, _, _window, cx| {
+                    shell.menu_open = false;
+                    shell.reload(cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-focus", "Focus Mode", focus_check)
+                .on_click(cx.listener(|shell, _, _window, cx| {
+                    let enabled = !shell.focus_mode;
+                    shell.set_focus_mode(enabled, cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-quit", "Quit Min-Next", "⌘Q")
+                .on_click(cx.listener(|shell, _, _window, cx| {
+                    shell.menu_open = false;
+                    cx.quit();
+                }))
+                .into_any_element(),
+        ];
+
+        Some(
+            div()
+                .id("menu-panel")
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .right(px(4.))
+                .w(px(236.))
+                .px(px(4.))
+                .py(px(4.))
+                .rounded(px(8.))
+                .bg(rgb(PAGE_BG))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .occlude()
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    fn focus_warning_modal(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.focus_warning {
+            return None;
+        }
+        Some(
+            div()
+                .id("focus-warning")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(rgba(0x00000026))
+                .flex()
+                .items_center()
+                .justify_center()
+                .occlude()
+                .child(
+                    div()
+                        .w(px(380.))
+                        .rounded(px(12.))
+                        .bg(rgb(PAGE_BG))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .p(px(20.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Focus Mode is on"),
+                        )
+                        .child(
+                            div().text_size(px(14.)).text_color(rgb(TEXT_DIM)).child(
+                                "Exit Focus Mode from the menu to open tabs or switch tasks.",
+                            ),
+                        )
+                        .child(
+                            div()
+                                .id("focus-ok")
+                                .cursor_pointer()
+                                .mt(px(4.))
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .bg(rgb(0xf2f2f2))
+                                .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                .text_size(px(14.))
+                                .on_click(cx.listener(|shell, _, _window, cx| {
+                                    shell.focus_warning = false;
+                                    cx.notify();
+                                }))
+                                .child("OK"),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.search_overlay(cx);
@@ -1723,21 +1947,27 @@ impl Render for Shell {
                 ),
             ))
             .children(self.task_overlay(cx))
-            .children(if self.mode == Mode::Search && !self.overlay {
-                Some(
-                    div()
-                        .id("edit-mode-catcher")
-                        .absolute()
-                        .top(px(CHROME_HEIGHT))
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .on_click(cx.listener(|shell, _, _window, cx| shell.dismiss_search(cx))),
-                )
-            } else {
-                None
-            })
+            .children(
+                if self.mode == Mode::Search && !self.overlay && !self.menu_open {
+                    Some(
+                        div()
+                            .id("edit-mode-catcher")
+                            .absolute()
+                            .top(px(CHROME_HEIGHT))
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .on_click(
+                                cx.listener(|shell, _, _window, cx| shell.dismiss_search(cx)),
+                            ),
+                    )
+                } else {
+                    None
+                },
+            )
             .children(overlay)
+            .children(self.menu_panel(cx))
+            .children(self.focus_warning_modal(cx))
     }
 }
 
