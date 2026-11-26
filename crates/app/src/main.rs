@@ -3,8 +3,9 @@ use browser_engine::CefEngine;
 #[cfg(not(all(feature = "cef", target_os = "macos")))]
 use browser_engine::MockBrowserEngine;
 use browser_engine::{BrowserEngine, BrowserError, BrowserEvent, ParentView, TabId, ViewRect};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable, Size};
+use gpui_kit::component::{Icon, Sizable, Size};
 #[cfg(target_os = "macos")]
 use gpui_kit::point;
 use gpui_kit::prelude::*;
@@ -50,7 +51,11 @@ actions!([
     SelectTab7,
     SelectTab8,
     MoveTabLeft,
-    MoveTabRight
+    MoveTabRight,
+    NewTask,
+    ToggleTasks,
+    NextTask,
+    PrevTask
 ]);
 
 /// Min's navbar is 36 px tall on macOS (36 + control-space-top elsewhere).
@@ -247,10 +252,33 @@ impl TabInfo {
     }
 }
 
-struct Shell {
+type TaskId = u64;
+
+/// Min's Task: a named group of tabs with its own selection (`js/tabState/task.js`).
+struct Task {
+    id: TaskId,
+    name: String,
     tabs: Vec<TabInfo>,
     active: usize,
+}
+
+impl Task {
+    fn new(id: TaskId, name: String, tab: TabInfo) -> Self {
+        Self {
+            id,
+            name,
+            tabs: vec![tab],
+            active: 0,
+        }
+    }
+}
+
+struct Shell {
+    tasks: Vec<Task>,
+    selected: usize,
+    next_task_id: TaskId,
     next_tab_id: TabId,
+    overlay: bool,
     mode: Mode,
     query: String,
     hovered_tab: Option<usize>,
@@ -290,9 +318,11 @@ impl Shell {
         });
 
         Self {
-            tabs: vec![TabInfo::new(1, HOME_URL)],
-            active: 0,
+            tasks: vec![Task::new(1, "Task 1".into(), TabInfo::new(1, HOME_URL))],
+            selected: 0,
+            next_task_id: 2,
             next_tab_id: 2,
+            overlay: false,
             mode: Mode::Tabs,
             query: String::new(),
             hovered_tab: None,
@@ -305,8 +335,24 @@ impl Shell {
         }
     }
 
+    fn task(&self) -> &Task {
+        &self.tasks[self.selected]
+    }
+
+    fn task_mut(&mut self) -> &mut Task {
+        &mut self.tasks[self.selected]
+    }
+
+    fn tabs(&self) -> &[TabInfo] {
+        &self.task().tabs
+    }
+
+    fn active_index(&self) -> usize {
+        self.task().active
+    }
+
     fn active_tab(&self) -> &TabInfo {
-        &self.tabs[self.active]
+        &self.task().tabs[self.task().active]
     }
 
     fn set_input(&self, window: &mut Window, cx: &mut Context<Self>, text: &str) {
@@ -316,9 +362,11 @@ impl Shell {
 
     fn commit_location(&mut self, text: &str, cx: &mut Context<Self>) {
         let url = normalize_location(text);
-        let tab = self.active_tab().id;
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
         {
-            let tab_info = &mut self.tabs[self.active];
+            let task = self.task_mut();
+            let tab_info = &mut task.tabs[index];
             tab_info.url = url.clone();
             tab_info.is_loading = true;
         }
@@ -334,8 +382,9 @@ impl Shell {
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.tabs.push(TabInfo::new(id, ""));
-        self.active = self.tabs.len() - 1;
+        let task = self.task_mut();
+        task.tabs.push(TabInfo::new(id, ""));
+        task.active = task.tabs.len() - 1;
         self.commands
             .borrow_mut()
             .push(Command::Activate { tab: id });
@@ -351,12 +400,13 @@ impl Shell {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.tabs.len() {
+        if index >= self.tabs().len() {
             return;
         }
-        if index != self.active {
-            self.active = index;
-            let tab = self.active_tab().id;
+        if index != self.active_index() {
+            let task = self.task_mut();
+            task.active = index;
+            let tab = task.tabs[index].id;
             self.commands.borrow_mut().push(Command::Activate { tab });
         }
         let url = self.active_tab().url.clone();
@@ -367,22 +417,44 @@ impl Shell {
     }
 
     fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.tabs.len() {
+        if index >= self.tabs().len() {
             return;
         }
-        let removed = self.tabs.remove(index);
+        let removed = self.task_mut().tabs.remove(index);
         let tab = removed.id;
         if !removed.url.is_empty() {
             self.closed
                 .push((removed.url.clone(), removed.title.clone()));
         }
         self.commands.borrow_mut().push(Command::Close { tab });
-        if self.tabs.is_empty() {
-            self.new_tab(window, cx);
+        if self.tabs().is_empty() {
+            if self.tasks.len() > 1 {
+                self.tasks.remove(self.selected);
+                self.selected = self.selected.min(self.tasks.len() - 1);
+                let active = self.active_tab().id;
+                self.commands
+                    .borrow_mut()
+                    .push(Command::Activate { tab: active });
+                let url = self.active_tab().url.clone();
+                let target = if url.is_empty() {
+                    "about:blank".to_string()
+                } else {
+                    url.clone()
+                };
+                self.commands.borrow_mut().push(Command::Navigate {
+                    tab: active,
+                    url: target,
+                });
+                self.set_input(window, cx, &url);
+                cx.notify();
+            } else {
+                self.new_tab(window, cx);
+            }
             return;
         }
-        if index <= self.active {
-            self.active = self.active.saturating_sub(1);
+        let task = self.task_mut();
+        if index <= task.active {
+            task.active = task.active.saturating_sub(1);
         }
         let active = self.active_tab().id;
         self.commands
@@ -395,13 +467,14 @@ impl Shell {
 
     /// Reorder tabs (Min dragula drop handler): keeps the active tab selected.
     fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+        let task = self.task_mut();
+        if from >= task.tabs.len() || to >= task.tabs.len() || from == to {
             return;
         }
-        let active_id = self.active_tab().id;
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        self.active = self
+        let active_id = task.tabs[task.active].id;
+        let tab = task.tabs.remove(from);
+        task.tabs.insert(to, tab);
+        task.active = task
             .tabs
             .iter()
             .position(|tab| tab.id == active_id)
@@ -410,14 +483,16 @@ impl Shell {
     }
 
     fn move_tab_left(&mut self, cx: &mut Context<Self>) {
-        if self.active > 0 {
-            self.move_tab(self.active, self.active - 1, cx);
+        let active = self.active_index();
+        if active > 0 {
+            self.move_tab(active, active - 1, cx);
         }
     }
 
     fn move_tab_right(&mut self, cx: &mut Context<Self>) {
-        if self.active + 1 < self.tabs.len() {
-            self.move_tab(self.active, self.active + 1, cx);
+        let active = self.active_index();
+        if active + 1 < self.tabs().len() {
+            self.move_tab(active, active + 1, cx);
         }
     }
 
@@ -457,6 +532,7 @@ impl Shell {
 
     fn focus_location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.active_tab().url.clone();
+        self.overlay = false;
         self.mode = Mode::Search;
         self.query = url.clone();
         self.set_input(window, cx, &url);
@@ -488,15 +564,17 @@ impl Shell {
     }
 
     fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.len() > 1 {
-            let next = (self.active + 1) % self.tabs.len();
+        let count = self.tabs().len();
+        if count > 1 {
+            let next = (self.active_index() + 1) % count;
             self.activate(next, window, cx);
         }
     }
 
     fn prev_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.len() > 1 {
-            let prev = (self.active + self.tabs.len() - 1) % self.tabs.len();
+        let count = self.tabs().len();
+        if count > 1 {
+            let prev = (self.active_index() + count - 1) % count;
             self.activate(prev, window, cx);
         }
     }
@@ -506,7 +584,7 @@ impl Shell {
     }
 
     fn select_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.tabs.len().saturating_sub(1);
+        let last = self.tabs().len().saturating_sub(1);
         self.activate(last, window, cx);
     }
 
@@ -521,8 +599,9 @@ impl Shell {
         if !title.is_empty() {
             tab.title = title;
         }
-        self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
+        let task = self.task_mut();
+        task.tabs.push(tab);
+        task.active = task.tabs.len() - 1;
         self.commands
             .borrow_mut()
             .push(Command::Activate { tab: id });
@@ -536,21 +615,166 @@ impl Shell {
         cx.notify();
     }
 
+    fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.active_tab().id;
+        let task_id = self.next_task_id;
+        self.next_task_id += 1;
+        let tab_id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let name = format!("Task {}", self.tasks.len() + 1);
+        self.tasks
+            .push(Task::new(task_id, name, TabInfo::new(tab_id, "")));
+        self.selected = self.tasks.len() - 1;
+        self.commands
+            .borrow_mut()
+            .push(Command::Close { tab: previous });
+        self.commands
+            .borrow_mut()
+            .push(Command::Activate { tab: tab_id });
+        self.commands.borrow_mut().push(Command::Navigate {
+            tab: tab_id,
+            url: "about:blank".into(),
+        });
+        self.overlay = false;
+        self.mode = Mode::Search;
+        self.query.clear();
+        self.set_input(window, cx, "");
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Switches tasks like Min's `switchToTask`, keeping one live CEF view.
+    fn select_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.tasks.len() {
+            return;
+        }
+        if index != self.selected {
+            let previous = self.active_tab().id;
+            self.selected = index;
+            let active = self.active_tab().id;
+            self.commands
+                .borrow_mut()
+                .push(Command::Close { tab: previous });
+            self.commands
+                .borrow_mut()
+                .push(Command::Activate { tab: active });
+            let url = self.active_tab().url.clone();
+            let target = if url.is_empty() {
+                "about:blank".to_string()
+            } else {
+                url.clone()
+            };
+            self.commands.borrow_mut().push(Command::Navigate {
+                tab: active,
+                url: target,
+            });
+            self.set_input(window, cx, &url);
+        }
+        self.mode = Mode::Tabs;
+        self.overlay = false;
+        self.query.clear();
+        cx.notify();
+    }
+
+    fn next_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tasks.len() > 1 {
+            let next = (self.selected + 1) % self.tasks.len();
+            self.select_task(next, window, cx);
+        }
+    }
+
+    fn prev_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tasks.len() > 1 {
+            let prev = (self.selected + self.tasks.len() - 1) % self.tasks.len();
+            self.select_task(prev, window, cx);
+        }
+    }
+
+    fn delete_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.tasks.len() {
+            return;
+        }
+        let was_selected = index == self.selected;
+        let removed = self.tasks.remove(index);
+        if was_selected {
+            self.commands.borrow_mut().push(Command::Close {
+                tab: removed.tabs[removed.active].id,
+            });
+        }
+        if self.tasks.is_empty() {
+            let tab_id = self.next_tab_id;
+            self.next_tab_id += 1;
+            let task_id = self.next_task_id;
+            self.next_task_id += 1;
+            self.tasks.push(Task::new(
+                task_id,
+                "Task 1".into(),
+                TabInfo::new(tab_id, ""),
+            ));
+            self.selected = 0;
+            self.commands
+                .borrow_mut()
+                .push(Command::Activate { tab: tab_id });
+            self.commands.borrow_mut().push(Command::Navigate {
+                tab: tab_id,
+                url: "about:blank".into(),
+            });
+            self.set_input(window, cx, "");
+            self.mode = Mode::Search;
+        } else if was_selected {
+            self.selected = index.min(self.tasks.len() - 1);
+            let active = self.active_tab().id;
+            self.commands
+                .borrow_mut()
+                .push(Command::Activate { tab: active });
+            let url = self.active_tab().url.clone();
+            let target = if url.is_empty() {
+                "about:blank".to_string()
+            } else {
+                url.clone()
+            };
+            self.commands.borrow_mut().push(Command::Navigate {
+                tab: active,
+                url: target,
+            });
+            self.set_input(window, cx, &url);
+        } else if index < self.selected {
+            self.selected -= 1;
+        }
+        cx.notify();
+    }
+
+    fn toggle_overlay(&mut self, cx: &mut Context<Self>) {
+        self.overlay = !self.overlay;
+        if self.overlay {
+            self.mode = Mode::Tabs;
+            self.query.clear();
+        }
+        cx.notify();
+    }
+
     /// Esc: close the editor, otherwise stop the page load (Min default keymap).
     fn stop_or_dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.overlay {
+            self.overlay = false;
+            cx.notify();
+            return;
+        }
         if self.mode == Mode::Search {
             self.dismiss_search(cx);
             return;
         }
-        let tab = self.active_tab().id;
-        self.tabs[self.active].is_loading = false;
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
+        self.task_mut().tabs[index].is_loading = false;
         self.commands.borrow_mut().push(Command::Stop { tab });
         cx.notify();
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let tab = self.active_tab().id;
-        self.tabs[self.active].is_loading = true;
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
+        self.task_mut().tabs[index].is_loading = true;
         self.commands.borrow_mut().push(Command::Reload { tab });
         cx.notify();
     }
@@ -561,7 +785,14 @@ impl Shell {
             BrowserEvent::LoadFinished { tab_id } => (tab_id, None),
             BrowserEvent::LoadFailed { .. } => return,
         };
-        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+        let mut found = None;
+        for task in &mut self.tasks {
+            if let Some(tab) = task.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                found = Some(tab);
+                break;
+            }
+        }
+        let Some(tab) = found else {
             return;
         };
         if let Some(state) = state {
@@ -602,14 +833,14 @@ fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div> {
 
 impl Shell {
     fn titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let active = self.active;
+        let active = self.active_index();
         let mode = self.mode;
         let hovered = self.hovered_tab;
 
         let middle = match mode {
             Mode::Tabs => {
                 let tabs: Vec<AnyElement> = self
-                    .tabs
+                    .tabs()
                     .iter()
                     .enumerate()
                     .map(|(index, tab)| {
@@ -641,7 +872,7 @@ impl Shell {
                             .text_color(rgb(TEXT))
                             .cursor_pointer()
                             .on_click(cx.listener(move |shell, _, window, cx| {
-                                if index == shell.active {
+                                if index == shell.active_index() {
                                     shell.focus_location(window, cx);
                                 } else {
                                     shell.activate(index, window, cx);
@@ -801,7 +1032,7 @@ impl Shell {
         let empty = query.is_empty();
 
         let open_tabs: Vec<Suggestion> = self
-            .tabs
+            .tabs()
             .iter()
             .filter(|tab| !tab.url.is_empty() && tab.url != "about:blank")
             .map(|tab| Suggestion {
@@ -944,6 +1175,160 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// Min's task overlay (`js/taskOverlay/*`, `css/taskOverlay.css`): full-window
+    /// white sheet listing tasks and their tabs, with a delete per task and a
+    /// "New Task" sheet button.
+    fn task_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.overlay {
+            return None;
+        }
+
+        let mut sections: Vec<AnyElement> = Vec::new();
+        for (task_index, task) in self.tasks.iter().enumerate() {
+            let header = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(44.))
+                .px(px(12.))
+                .child(
+                    div()
+                        .text_size(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(task.name.clone()),
+                )
+                .child(
+                    div()
+                        .id(("task-delete", task_index))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.))
+                        .rounded(px(6.))
+                        .hover(|style| style.bg(rgb(HOVER_BG)))
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.delete_task(task_index, window, cx)
+                        }))
+                        .child(
+                            Icon::new(IconName::Trash)
+                                .with_size(Size::Small)
+                                .text_color(rgb(TEXT_DIM)),
+                        ),
+                );
+
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for (tab_index, tab) in task.tabs.iter().enumerate() {
+                let title = if tab.title.is_empty() {
+                    tab.url.clone()
+                } else {
+                    tab.title.clone()
+                };
+                rows.push(
+                    div()
+                        .id(("task-tab", task_index * 50 + tab_index))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .h(px(40.))
+                        .px(px(12.))
+                        .rounded(px(5.))
+                        .hover(|style| style.bg(rgb(HOVER_BG)))
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.select_task(task_index, window, cx);
+                            shell.activate(tab_index, window, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .overflow_hidden()
+                                .text_size(px(15.))
+                                .child(title),
+                        )
+                        .child(
+                            div().flex_1().flex().justify_end().child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_size(px(14.))
+                                    .text_color(rgb(TEXT_DIM))
+                                    .child(tab.url.clone()),
+                            ),
+                        )
+                        .into_any_element(),
+                );
+            }
+
+            sections.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pt(px(10.))
+                    .child(header)
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+
+        Some(
+            div()
+                .id("task-overlay")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(rgb(PAGE_BG))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex_none()
+                        .h(px(36.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .pr(px(8.))
+                        .child(icon_button("tasks-close", "≡").text_size(px(18.)).on_click(
+                            cx.listener(|shell, _, _window, cx| {
+                                shell.overlay = false;
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .px(px(75.))
+                        .flex()
+                        .flex_col()
+                        .children(sections)
+                        .child(
+                            div()
+                                .id("new-task")
+                                .cursor_pointer()
+                                .mt(px(16.))
+                                .h(px(44.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .bg(rgb(0xf2f2f2))
+                                .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                .text_size(px(15.))
+                                .on_click(
+                                    cx.listener(|shell, _, window, cx| shell.new_task(window, cx)),
+                                )
+                                .child("New Task"),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.search_overlay(cx);
@@ -959,7 +1344,7 @@ impl Render for Shell {
             .text_color(rgb(TEXT))
             .on_action(cx.listener(|shell, _: &NewTab, window, cx| shell.new_tab(window, cx)))
             .on_action(cx.listener(|shell, _: &CloseTab, window, cx| {
-                let index = shell.active;
+                let index = shell.active_index();
                 shell.close_tab(index, window, cx)
             }))
             .on_action(
@@ -1010,6 +1395,10 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|shell, _: &MoveTabLeft, _window, cx| shell.move_tab_left(cx)))
             .on_action(cx.listener(|shell, _: &MoveTabRight, _window, cx| shell.move_tab_right(cx)))
+            .on_action(cx.listener(|shell, _: &NewTask, window, cx| shell.new_task(window, cx)))
+            .on_action(cx.listener(|shell, _: &ToggleTasks, _window, cx| shell.toggle_overlay(cx)))
+            .on_action(cx.listener(|shell, _: &NextTask, window, cx| shell.next_task(window, cx)))
+            .on_action(cx.listener(|shell, _: &PrevTask, window, cx| shell.prev_task(window, cx)))
             .child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
@@ -1020,7 +1409,8 @@ impl Render for Shell {
                     },
                 ),
             ))
-            .children(if self.mode == Mode::Search {
+            .children(self.task_overlay(cx))
+            .children(if self.mode == Mode::Search && !self.overlay {
                 Some(
                     div()
                         .id("edit-mode-catcher")
@@ -1117,6 +1507,10 @@ fn main() {
             KeyBinding::new("cmd-8", SelectTab8, None),
             KeyBinding::new("alt-cmd-shift-left", MoveTabLeft, None),
             KeyBinding::new("alt-cmd-shift-right", MoveTabRight, None),
+            KeyBinding::new("cmd-n", NewTask, None),
+            KeyBinding::new("shift-cmd-e", ToggleTasks, None),
+            KeyBinding::new("cmd-]", NextTask, None),
+            KeyBinding::new("cmd-[", PrevTask, None),
         ]);
 
         let commands = run_commands.clone();

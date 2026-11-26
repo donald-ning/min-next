@@ -101,6 +101,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (2 browser-engine + 3 app suggestions + 6 storage tests); existing v1 databases migrate to v2 and `history_fts MATCH '"example"*'` returns rows; CEF run stable with clean `SIGTERM`.
 - CSS alignment (same day): re-derived the chrome from Min's stylesheets instead of the screenshots — navbar 36 px with a 75 px traffic-light inset, tabs `flex:1` with 125/168 px minimums and no dividers, active tab 6% black over white, hover 3%, 32 px back/forward (forward only when available, disabled chevrons dimmed), borderless 16 px editor, 36 px right buttons, 40 px suggestion rows with 15 px text and a 52 px panel inset.
 - Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 6 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Visual fidelity still needs a human look at the window.
+- Tasks (same day): the shell now models Min's task groups (`Task { id, name, tabs, active }`) instead of a flat tab list. The task sheet (Shift+Cmd+E or the "≡" button) covers the window with per-task tab rows (title left, URL right), a trash button per task and a New Task bar; Cmd+N creates a task and enters edit mode, Cmd+] / Cmd+[ switch tasks, clicking a row selects that task and tab, Esc closes the sheet. The engine still hosts only the selected task's active tab (switching closes and reattaches the CEF view).
+- Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 6 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Task interactions are not covered by automated tests.
+- Remaining for tasks: task search box, rename/collapse, dates/favicons, persistence (schema v3), private tabs, task-level closed-tab history, drag tabs between tasks.
 - Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1

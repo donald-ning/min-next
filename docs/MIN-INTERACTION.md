@@ -63,21 +63,31 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 专注模式下禁止新建标签、恢复标签、切换任务等（多处 `focusMode.warn()`）。
 - **未做**：本仓库没有菜单与专注模式状态机。
 
-## 6. 其它已识别但未复刻
+## 6. 任务（Tasks）
 
-- 任务（Tasks）：`js/tabState/task.js`、`js/taskOverlay/*`，任务切换、折叠、任务级标签历史、`mod+n`。
+源码：`js/tabState/task.js`、`js/taskOverlay/taskOverlay.js`、`taskOverlayBuilder.js`、`css/taskOverlay.css`。
+
+- 数据模型：任务拥有自己的标签列表与选中标签；切换任务 = 切换可见标签组（3. 标签模型）。
+- 覆盖层：全窗口白底（`#task-overlay`，top/left 0，100% 大小，z-index 3），自带 36px 模拟导航栏与居中的任务搜索框（450px、`rgba(0,0,0,.075)` 背景、4px 圆角）；任务容器 90% 宽居中（左右各 5vw 透明边框），任务标题可编辑、带折叠箭头与垃圾桶；底部“New Task”。
+- 键位：`mod+n` 新建任务、`shift+mod+e` 开关覆盖层、`mod+]` / `mod+[` 切换任务、`shift+option+mod+1–9` 直接选任务（`js/util/keyMap.js`）。
+- 新建任务后进入编辑模式（`addTab` 的 `enterEditMode`）；专注模式下禁止新建/恢复/切换任务。
+- 本仓库：**部分**。已实现任务数据模型、覆盖层（任务名 + 垃圾桶 + 标签行 + New Task，≡/Shift+Cmd+E 开关，Esc 关闭）、`mod+n` 新建（自动进入编辑）、`mod+]`/`mod+[` 切换、删除任务；未实现任务搜索框、任务名编辑、折叠、日期/最后访问信息、持久化、私有标签、任务级标签历史栈、把标签拖入其他任务。
+
+## 7. 其它已识别但未复刻
+
+- 任务之外的模块：阅读视图（`js/readerView.js`）、查找页面内、缩放、下载、书签、历史查看器、密码管理。
 - 阅读视图与 Reader 判定：`js/readerView.js`、`readerDecision.js`。
 - 查找页面内、缩放、下载、书签、历史查看器、密码管理：`js/findinpage.js`、`js/downloadManager.js`、`js/places/*` 等。
 - 页面占位层与编辑动画（tabEditor 54–71 行）。
 - 标签滚动区域的自适应收缩（`tabBar.handleSizeChange`）。
 - 关闭标签的滑出动画（`translateY(-100%)` + 150 ms 延迟）。
 
-## 7. 后续优先级建议
+## 8. 后续优先级建议
 
 已完成的标签手势（拖动排序、滚轮关闭、编辑模式遮罩）不再列为待办。剩余按依赖顺序：
 
 1. 建议面板继续补全：书签插件、即时答案/bangs、插件优先级与展示分组（`js/searchbar/*Plugin.js`）——FTS5 历史与插件结构已落地。
-2. 任务模型与 `mod+n` / `option+shift+mod+1–9` 任务切换键（`js/tabState/task.js`、`js/taskOverlay/*`）。
+2. 任务的后续项：任务搜索、名称编辑/折叠、日期信息、持久化、私有标签、任务级关闭历史栈。
 3. 专注模式与菜单驱动的开关（`js/focusMode.js`；菜单本身尚未实现）。
 4. 阅读视图、查找、缩放、下载等页面级能力。
 5. 动画细节：标签关闭滑出、编辑框从标签位置展开。
