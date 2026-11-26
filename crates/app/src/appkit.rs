@@ -316,6 +316,48 @@ fn hit_class(view: *mut AnyObject, point: CGPoint) -> String {
     }
 }
 
+/// gpui-component's Root plugin paints the theme background over the whole
+/// window, covering the CEF view underneath. Root instance styles are refined
+/// last, so clear it; chrome, panels and the new-tab page paint their own.
+pub fn make_page_transparent(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    use gpui_kit::Styled as _;
+    gpui_kit::base::Root::update(window, cx, |root, _window, _cx| {
+        root.style().background = Some(gpui_kit::transparent_black().into());
+    });
+}
+
+/// Keeps macOS App Nap from suspending the message pump when the window is
+/// unfocused; a background browser still has to load pages and run timers.
+pub fn disable_app_nap() {
+    unsafe {
+        let Some(process_info_class) = AnyClass::get(c"NSProcessInfo") else {
+            return;
+        };
+        let Some(string_class) = AnyClass::get(c"NSString") else {
+            return;
+        };
+        let process_info: *mut AnyObject = objc2::msg_send![process_info_class, processInfo];
+        if process_info.is_null() {
+            return;
+        }
+        let reason: *mut AnyObject = objc2::msg_send![string_class, alloc];
+        let bytes = c"Min Next browser".as_ptr().cast::<std::ffi::c_void>();
+        let reason: *mut AnyObject = objc2::msg_send![
+            reason,
+            initWithBytes: bytes,
+            length: 16usize,
+            encoding: 4usize
+        ];
+        // NSActivityUserInitiatedAllowingIdleSystemSleep.
+        let token: *mut AnyObject = objc2::msg_send![process_info, beginActivityWithOptions: 0x00EF_FFFFu64, reason: reason];
+        if !token.is_null() {
+            let _: *mut AnyObject = objc2::msg_send![token, retain];
+            info!("app nap disabled for the browser");
+        }
+        let _: () = objc2::msg_send![reason, release];
+    }
+}
+
 /// Class name of the window's first responder, for focus diagnostics.
 pub fn first_responder_name() -> String {
     unsafe {

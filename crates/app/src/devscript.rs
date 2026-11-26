@@ -30,6 +30,10 @@ pub(crate) struct Script {
 
 impl Script {
     pub(crate) fn from_env() -> Option<Self> {
+        // Release builds need an explicit opt-in; debug builds always allow it.
+        if !cfg!(debug_assertions) && std::env::var_os("MIN_NEXT_ALLOW_SCRIPT").is_none() {
+            return None;
+        }
         let source = std::env::var("MIN_NEXT_SCRIPT").ok()?;
         parse(&source).map(|steps| Self {
             steps: steps.into_iter(),

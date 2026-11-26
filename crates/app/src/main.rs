@@ -18,7 +18,6 @@ use tracing_subscriber::EnvFilter;
 mod appkit;
 mod bookmarks;
 mod chrome;
-#[cfg(debug_assertions)]
 mod devscript;
 mod downloads;
 mod editor;
@@ -213,6 +212,7 @@ fn main() {
             warn!("NSApp protocol patch incomplete; CEF may reject synthetic events");
         }
         appkit::create_application_instance();
+        appkit::disable_app_nap();
     }
 
     if let Err(error) = engine.initialize() {
@@ -312,9 +312,10 @@ fn main() {
         })
         .expect("failed to open GPUI window");
         #[cfg(all(feature = "cef", target_os = "macos"))]
-        let _ = window.update(cx, |_view, window, _cx| {
+        let _ = window.update(cx, |_view, window, cx| {
             appkit::set_page_backdrop(window);
             appkit::install_page_hit_test(window);
+            appkit::make_page_transparent(window, cx);
         });
         cx.activate(true);
 
@@ -324,7 +325,6 @@ fn main() {
             let mut views = view_runtime::ViewRuntime::default();
 
             let mut tick: u32 = 0;
-            #[cfg(debug_assertions)]
             let mut script = devscript::Script::from_env();
             loop {
                 cx.background_executor()
@@ -386,7 +386,6 @@ fn main() {
                         });
                     });
                 }
-                #[cfg(debug_assertions)]
                 if let Some(step) = script.as_mut().and_then(|script| script.poll(tick)) {
                     match step {
                         devscript::Step::Keys(keys) => {

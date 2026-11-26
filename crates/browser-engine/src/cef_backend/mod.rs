@@ -36,6 +36,8 @@ static CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 static PUMP_EPOCH: OnceLock<Instant> = OnceLock::new();
 /// Absolute pump deadline in ms since `PUMP_EPOCH`; -1 means nothing queued.
 static PUMP_DUE_MS: AtomicI64 = AtomicI64::new(-1);
+/// Last unconditional pump, used when CEF does not report a schedule.
+static LAST_FALLBACK_MS: AtomicI64 = AtomicI64::new(-1000);
 
 fn now_ms() -> i64 {
     PUMP_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as i64
@@ -143,6 +145,9 @@ wrap_client! {
 
 pub struct CefEngine {
     cache_dir: PathBuf,
+    /// CEF retains the app, but keeping our wrapper alive avoids any
+    /// release-only lifetime surprises with the process handler.
+    _app: Option<App>,
     download_dir: PathBuf,
     started: bool,
     /// Shared in-memory request context for every private tab of this run.
@@ -155,6 +160,7 @@ impl CefEngine {
         Self {
             cache_dir,
             download_dir,
+            _app: None,
             started: false,
             private_context: None,
             _loader: None,
@@ -263,6 +269,7 @@ impl BrowserEngine for CefEngine {
         }
 
         tracing::info!("cef: initialize returned");
+        self._app = Some(app);
         self.started = true;
         schedule_pump(0);
         let _ = cmd_line;
@@ -298,14 +305,25 @@ impl BrowserEngine for CefEngine {
         // the 8 ms host tick stays out of CEF entirely.
         loop {
             let due = PUMP_DUE_MS.load(Ordering::SeqCst);
+            tracing::trace!("cef: pump check due={due} now={}", now_ms());
             if due < 0 || now_ms() < due {
+                // Some release builds never receive OnScheduleMessagePumpWork;
+                // keep CEF advancing at ~60 Hz so pages still load and paint.
+                let now = now_ms();
+                if now - LAST_FALLBACK_MS.load(Ordering::Relaxed) >= 16 {
+                    LAST_FALLBACK_MS.store(now, Ordering::Relaxed);
+                    tracing::trace!("cef: fallback pump at {now}");
+                    do_message_loop_work();
+                }
                 return;
             }
             if PUMP_DUE_MS
                 .compare_exchange(due, -1, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
-                tracing::trace!("cef: do_message_loop_work at {}", now_ms());
+                let now = now_ms();
+                tracing::trace!("cef: do_message_loop_work at {now}");
+                LAST_FALLBACK_MS.store(now, Ordering::Relaxed);
                 do_message_loop_work();
                 return;
             }

@@ -98,7 +98,7 @@ Launched bare from `target/debug`, the binary logs `system notifications disable
 
 ## Scripted verification
 
-Debug builds accept `MIN_NEXT_SCRIPT`, a `;`-separated step list executed ~240 ms apart through the real window (release builds ignore it):
+Debug builds accept `MIN_NEXT_SCRIPT`, a `;`-separated step list executed ~240 ms apart through the real window. Release builds ignore it unless `MIN_NEXT_ALLOW_SCRIPT=1` is also set (packaged-app diagnostics):
 
 | Step | Meaning |
 | --- | --- |
@@ -201,7 +201,9 @@ Runtime behaviour:
 - Focus: the CEF browser is a plain sibling view, so GPUI cannot reconcile first responder for it. `appkit::focus_host_view` makes GPUI's `NSView` first responder whenever a GPUI editor/overlay opens, and `CefBrowserHost::SetFocus(true)` hands it back to `RenderWidgetHostViewCocoa` when the page owns input. The shell keeps a root-tracked `content_focus` handle focused while the page is active so key bindings dispatch. `RUST_LOG=min_next_app=debug` logs the responder class after each switch.
 - Compositing: CEF is added to the window content view as a sibling **below** GPUI's view, and browsers are sent to the back after creation. CEF builds request `WindowBackgroundAppearance::Transparent`, the root leaves the page area unpainted, and the window backing is white so the page shows through. `appkit::install_page_hit_test` replaces GPUIView's `hitTest:` (chaining GPUI's own native-view implementation, which already owns the selector) and returns `nil` over the page while `render` says no editor/overlay is open (`page_captures_input` → `set_page_capture`). Log proof after attach: content stack `[CefBrowserHostView, GPUIView]`; relaxed page `<nil>` / content `WebContentsViewCocoa`; captured page/chrome `GPUIView`. Pixels and overlay visuals are not verified (screen capture is unavailable).
 - Consequence: while the find bar or downloads panel is open, the whole page area is captured by GPUI, so page links are not clickable until the overlay closes.
-- Message pump: CEF runs with `external_message_pump`; `CefBrowserProcessHandler::on_schedule_message_pump_work` stores a deadline and `CefEngine::pump` only enters `do_message_loop_work` when it is due. The GPUI loop still ticks every 8 ms for commands/UI, but an idle page now pumps ~8 times/s instead of 125 (measured over 10 s on an empty tab).
+- Message pump: CEF runs with `external_message_pump`; `CefBrowserProcessHandler::on_schedule_message_pump_work` stores a deadline and `CefEngine::pump` enters `do_message_loop_work` when it is due. Release builds were observed to never receive that callback, so a 16 ms fallback pump keeps navigation and painting alive there; debug builds mostly follow the CEF schedule (~8 pumps/s idle).
+- App Nap: `appkit::disable_app_nap()` keeps macOS from suspending the pump when the window is unfocused; without it a background window stopped receiving CEF events.
+- Root surface: gpui-component's Root plugin paints the theme background across the window, which covered the CEF sibling. `appkit::make_page_transparent` clears the Root's background after the window is created (instance styles win over plugin styles); chrome, panels and the new-tab page paint their own.
 - Live views: `ViewRuntime` keeps at most `MAX_LIVE_VIEWS` (10) browsers. Older inactive views are closed and reload their last URL when selected; the active tab is never evicted.
 
 Known gaps: typing and IME inside the web view, resize/DPI visuals and mouse-wheel edge cases are unverified; every visited tab keeps a live CEF browser (hidden views are not throttled, so memory grows with open tabs); host Cmd/Ctrl shortcuts are forwarded from CEF through `BrowserEvent::HostShortcut`; that path is compile/unit-tested only because synthetic key injection is blocked in this environment. Esc and non-menu mouse/wheel gestures still go straight to the page.
