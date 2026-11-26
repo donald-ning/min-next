@@ -275,6 +275,39 @@ wrap_life_span_handler! {
     }
 }
 
+wrap_context_menu_handler! {
+    pub(super) struct CefContextMenuHandler;
+    impl ContextMenuHandler {
+        /// Keeps Chromium's own menu (copy/paste, "open link in new tab",
+        /// inspect element, ...). Without a handler installed CEF shows no
+        /// context menu at all, which is well below Min's behaviour: Electron
+        /// apps get the default menu for free.
+        ///
+        /// Min adds a small input-only menu of its own (`js/contextMenu.js`);
+        /// Chromium already provides undo/redo/cut/copy/paste/select-all for
+        /// editable nodes, so the default model covers it.
+        fn run_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+            _callback: Option<&mut RunContextMenuCallback>,
+        ) -> ::std::os::raw::c_int {
+            if let (Some(params), Some(model)) = (params, model) {
+                tracing::debug!(
+                    "cef: context menu at ({}, {}) with {} items",
+                    params.xcoord(),
+                    params.ycoord(),
+                    model.count()
+                );
+            }
+            // false = let CEF run the default menu implementation.
+            0
+        }
+    }
+}
+
 wrap_load_handler! {
     pub(super) struct CefLoadHandler;
     impl LoadHandler {

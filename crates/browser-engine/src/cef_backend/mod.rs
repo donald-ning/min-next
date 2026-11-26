@@ -19,8 +19,8 @@ use crate::{
 use cef::args::Args;
 use cef::*;
 use handlers::{
-    CefDisplayHandler, CefDownloadHandler, CefFindHandler, CefKeyboardHandler, CefLifeSpanHandler,
-    CefLoadHandler, CefRequestHandler,
+    CefContextMenuHandler, CefDisplayHandler, CefDownloadHandler, CefFindHandler,
+    CefKeyboardHandler, CefLifeSpanHandler, CefLoadHandler, CefRequestHandler,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -139,6 +139,10 @@ wrap_client! {
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(CefKeyboardHandler::new())
+        }
+
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(CefContextMenuHandler::new())
         }
     }
 }
@@ -489,6 +493,9 @@ impl BrowserEngine for CefEngine {
             platform_view::send_to_back(handle);
         }
         platform_view::set_hidden(handle, !visible);
+        if visible {
+            platform_view::force_redraw(handle);
+        }
         tracing::debug!("cef: tab {tab_id} visible={visible}");
         Ok(())
     }
