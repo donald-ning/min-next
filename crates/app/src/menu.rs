@@ -5,7 +5,8 @@ use crate::chrome::menu_row;
 use crate::types::*;
 use crate::{
     CloseTab, FindInPage, NewPrivateTab, NewTab, NewTask, OpenPalette, OpenSettings, QuitApp,
-    ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode, ToggleTasks,
+    ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode, ToggleTasks, ZoomIn,
+    ZoomOut, ZoomReset,
 };
 use gpui_kit::FontWeight;
 use gpui_kit::prelude::*;
@@ -36,6 +37,11 @@ pub(crate) fn build_menus(focus_mode: bool) -> Vec<Menu> {
         Menu::new("Edit").items([MenuItem::action("Find", FindInPage)]),
         Menu::new("View").items([
             MenuItem::action("Task Sheet", ToggleTasks),
+            MenuItem::separator(),
+            MenuItem::action("Zoom In", ZoomIn),
+            MenuItem::action("Zoom Out", ZoomOut),
+            MenuItem::action("Actual Size", ZoomReset),
+            MenuItem::separator(),
             MenuItem::action("Focus Mode", ToggleFocusMode).checked(focus_mode),
         ]),
     ]

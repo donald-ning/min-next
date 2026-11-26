@@ -20,7 +20,10 @@ cargo check --workspace
 cargo test --workspace
 cargo run -p min-next-app   # opens the GPUI shell
 cargo clippy --workspace    # optional; not part of verify-m0.sh
+./scripts/build-macos-app.sh [--cef] [--release] [--run] [--verify]
 ```
+
+`build-macos-app.sh` is the one-stop build: mock binary by default, `--cef` adds the CEF feature and assembles `target/bundle/min-next-app.app`, `--release` switches the profile, `--run` launches (mock: `exec` the binary, CEF: `open` the bundle), and `--verify` runs `verify-m0.sh` first.
 
 `verify-m0.sh` first rejects any `crates/**/*.rs` file above 750 lines, then runs fmt, check and test. Keep features in their own modules instead of growing a file past the limit.
 
@@ -46,7 +49,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
-Tests live in all three crates: 3 in `browser-engine` (mock contract incl. synthetic find), 12 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
+Tests live in all three crates: 4 in `browser-engine` (mock contract incl. synthetic find and zoom storage), 14 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution; plus zoom step/level math) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
 
 ## Updating dependencies
 
@@ -119,9 +122,11 @@ export CEF_PATH="$HOME/.local/share/cef"
 Build, bundle and run:
 
 ```sh
-cargo build -p min-next-app --features cef
-python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
-./target/bundle/min-next-app.app/Contents/MacOS/min-next-app
+./scripts/build-macos-app.sh --cef --run
+# equivalent to:
+# cargo build -p min-next-app --features cef
+# python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
+# ./target/bundle/min-next-app.app/Contents/MacOS/min-next-app
 ```
 
 `CEF_PATH` is needed at build time (`cef-dll-sys`); `bundle-macos-app.py` then copies the framework into `Contents/Frameworks` and creates one `<name> Helper*.app` per CEF child type — the bundle is ~434 MB. Copy, not symlink: the Chromium sandbox in helper processes cannot read a framework that resolves outside the bundle.

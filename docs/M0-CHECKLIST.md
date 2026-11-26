@@ -136,6 +136,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Find in page (same day): the engine contract gained `find(tab, query, forward, find_next)` / `stop_finding(tab, keep_selection)` and `BrowserEvent::FindResult { count, active }`. The CEF client now installs a FindHandler and forwards only `final_update` results; the mock counts case-insensitive matches over its title + URL (3 engine tests). Cmd+F, Edit → Find and the command palette open a Min-style bar (`css/findinpage.css`: 36 px row, "Search in Page" field, "n of m matches", ↑/↓, ×); Enter/Shift+Enter step through matches. Esc priority is now warning → menu → palette → find → rename → task sheet → editor → stop, and the bar closes on tab/task switches, new tabs/tasks, navigation, reload/back/forward, palette/settings and place views; the pump hands focus back to the page afterwards. Chromium reports active ordinal 0 for a fresh search, so the counter displays at least "1 of N".
 - Verified: `./scripts/verify-m0.sh` passes (3 + 12 + 13 tests). A temporary CEF probe loaded a `data:` page, found "Niagara" (count 2) and, after a next step, active 1, with final updates observed; a clean bundle run afterwards loaded `https://example.com/` ("Example Domain") and `SIGTERM` cleanup was clean. The bar itself is a GPUI overlay and needs a manual look.
 - Limits: Cmd+Enter "follow link"/activate-selection and Min's PDF-viewer find path are not ported; the bar overlays the page with the same visual caveat as the search panel (CEF painting above GPUI content is still unverified).
+- Page zoom and build script (same day): the engine contract gained `set_zoom_level(tab, level)` (Chromium logarithmic level; the app keeps the linear factor). Tabs carry Min's `zoomFactor` (0.5–3.0 in ±0.2 steps, reset 1.0), Cmd+= / Shift+Cmd+= / Cmd+- / Cmd+0, the View menu (Zoom In/Out/Actual Size) and the palette all drive it, and the factor is re-applied whenever a tab's view is recreated on a switch. `scripts/build-macos-app.sh` wraps the build: mock binary by default, `--cef` builds and bundles `target/bundle/min-next-app.app`, `--release`, `--run`, `--verify`.
+- Verified: `./scripts/verify-m0.sh` passes (4 + 14 + 13 tests, including zoom clamp/step and Chromium level math); mock and CEF bundle runs are stable with clean `SIGTERM`. Page scaling itself was not visually inspected; the CEF call is a single `CefBrowserHost::SetZoomLevel`.
+- Limits: no Cmd+scroll zoom gesture or on-screen zoom indicator; zoom is per tab and not persisted across launches (Min also keeps it in memory).
 - Source split (same day): `main.rs` (3877 lines), `suggestions.rs` (1155) and `storage/lib.rs` (1034) were reorganised into feature modules with no intended behavior change. The app now keeps startup/pump in `main.rs`, feature modules in `types/platform/shell/editor/tabs/tasks/chrome/render/search_panel/task_sheet/find/palette/settings/menu`, and `suggestions/` as `mod/plugins/bangs/calculator/places/tests`; storage keeps its API in `lib.rs` with `schema.rs` and `tests.rs`. The largest file is now `storage/src/lib.rs` at 521 lines (`cef_backend.rs` 509, `search_panel.rs` 483). `verify-m0.sh` starts with a 750-line guard over `crates/**/*.rs`.
 - Verified: `./scripts/verify-m0.sh` passes (3 + 12 + 13 tests, including the new size guard); mock and CEF bundle runs are stable with clean `SIGTERM`. Behavior was not re-verified beyond the existing tests and smoke runs.
 
@@ -185,7 +188,7 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 - `src/appkit.rs` (macOS): patches GPUI's `GPUIApplication` with CEF's protocols and creates NSApp through it.
 - Implemented since this line was first written: Min-style single title bar, on-demand address/search editor with plugins, tasks, private tabs, command palette, focus mode, settings, bookmarks, `!history`/`!bookmarks`, bang autocomplete/custom bangs, find bar and native menus.
 - Code layout: `main.rs` keeps startup/pump; per-feature modules are listed in `DEVELOPMENT.md` ("Source layout") and must stay at or below 750 lines.
-- Not present: favicons, theme switching, tab close animation, persistent CEF views per tab, download manager, zoom.
+- Not present: favicons, theme switching, tab close animation, persistent CEF views per tab, download manager.
 
 ### Engine contract (`crates/browser-engine`)
 
@@ -194,7 +197,7 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 | `TabId`, `NavigationState`, `BrowserEvent`             | Events are delivered through `take_events()` after `pump()`              |
 | `BrowserError`                                         | `UnknownTab`, `NotInitialized`, `NotImplemented`, `Startup`              |
 | `ParentView`, `ViewRect`                               | Host view handle (macOS `NSView*`) and DIP rect                          |
-| `BrowserEngine` trait                                  | lifecycle, `pump`, `create_browser(parent, bounds)`, navigation, `find` / `stop_finding`, `resize`, `take_events` |
+| `BrowserEngine` trait                                  | lifecycle, `pump`, `create_browser(parent, bounds)`, navigation, `find` / `stop_finding`, `set_zoom_level`, `resize`, `take_events` |
 | `MockBrowserEngine`                                    | In-memory; default backend; synthetic `FindResult` counts over title + URL |
 | `CefEngine` (`--features cef`, macOS)                  | CEF backend: child view, events, navigation, find handler, close, shutdown |
 
@@ -204,6 +207,7 @@ Mock behaviour to keep in mind when wiring real code against it:
 - `navigate` sets `url`, `title`, emits `NavigationChanged` (loading), then `LoadFinished` and a settled `NavigationChanged`.
 - `go_back`, `go_forward`, `reload` return `NotImplemented`.
 - `find` counts case-insensitive matches in the mock's title + URL and emits `FindResult` immediately; `stop_finding` only validates the tab.
+- `set_zoom_level` records the level per tab (readable through `zoom_level(tab)` for tests); closing the tab drops it.
 - Any call for an unknown tab returns `UnknownTab`.
 
 Not in the contract yet (see `TECHNICAL_DESIGN.md` §5.1 and §4.6):

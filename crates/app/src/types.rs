@@ -68,6 +68,10 @@ pub(crate) enum Command {
         tab: TabId,
         keep_selection: bool,
     },
+    Zoom {
+        tab: TabId,
+        level: f64,
+    },
     Close {
         tab: TabId,
     },
@@ -107,6 +111,8 @@ pub(crate) struct TabInfo {
     pub(crate) can_go_back: bool,
     pub(crate) can_go_forward: bool,
     pub(crate) private: bool,
+    /// Min's per-tab `zoomFactor`: 1.0 = 100%, 0.5–3.0 in 0.2 steps.
+    pub(crate) zoom: f64,
 }
 
 impl TabInfo {
@@ -123,8 +129,25 @@ impl TabInfo {
             can_go_back: false,
             can_go_forward: false,
             private: false,
+            zoom: 1.0,
         }
     }
+}
+
+/// Zoom range and step from Min's `webviewGestures.js` (0.5–3.0, ±0.2).
+pub(crate) const ZOOM_MIN: f64 = 0.5;
+pub(crate) const ZOOM_MAX: f64 = 3.0;
+pub(crate) const ZOOM_STEP: f64 = 0.2;
+
+/// Applies one Min zoom step and clamps to the supported range.
+pub(crate) fn zoom_step(current: f64, delta: f64) -> f64 {
+    let next = (current + delta).clamp(ZOOM_MIN, ZOOM_MAX);
+    (next * 100.0).round() / 100.0
+}
+
+/// Converts a linear zoom factor to Chromium's logarithmic zoom level.
+pub(crate) fn zoom_level(factor: f64) -> f64 {
+    factor.max(0.01).ln() / 1.2_f64.ln()
 }
 
 pub(crate) type TaskId = u64;
@@ -187,4 +210,26 @@ pub(crate) enum Mode {
     Tabs,
     /// The address bar replaces the tab strip.
     Search,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_steps_clamp_and_round() {
+        assert!((zoom_step(1.0, ZOOM_STEP) - 1.2).abs() < 1e-9);
+        assert!((zoom_step(1.2, -ZOOM_STEP) - 1.0).abs() < 1e-9);
+        assert_eq!(zoom_step(2.9, ZOOM_STEP), 3.0);
+        assert_eq!(zoom_step(0.6, -ZOOM_STEP), 0.5);
+        assert_eq!(zoom_step(3.0, ZOOM_STEP), 3.0);
+    }
+
+    #[test]
+    fn zoom_levels_match_chromium_steps() {
+        assert!(zoom_level(1.0).abs() < 1e-9);
+        assert!((zoom_level(1.2) - 1.0).abs() < 1e-9);
+        assert!((zoom_level(1.44) - 2.0).abs() < 1e-9);
+        assert!((zoom_level(1.0 / 1.2) + 1.0).abs() < 1e-9);
+    }
 }

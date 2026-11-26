@@ -279,6 +279,15 @@ impl Shell {
             .unwrap_or(false)
     }
 
+    pub(crate) fn tab_zoom_factor(&self, id: TabId) -> f64 {
+        self.tasks
+            .iter()
+            .flat_map(|task| &task.tabs)
+            .find(|tab| tab.id == id)
+            .map(|tab| tab.zoom)
+            .unwrap_or(1.0)
+    }
+
     pub(crate) fn set_input(&self, window: &mut Window, cx: &mut Context<Self>, text: &str) {
         self.input
             .update(cx, |state, cx| state.set_value(text, window, cx));

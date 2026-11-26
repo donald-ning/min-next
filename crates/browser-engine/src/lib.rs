@@ -127,6 +127,9 @@ pub trait BrowserEngine {
     /// Ends an in-page search; `keep_selection` leaves the active match
     /// highlighted.
     fn stop_finding(&mut self, tab_id: TabId, keep_selection: bool) -> Result<(), BrowserError>;
+    /// Sets the page zoom. `level` is Chromium's logarithmic zoom level
+    /// (`log(factor) / log(1.2)`); callers keep the linear factor.
+    fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError>;
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
 
     /// Tell the engine the host view changed size. Resizing the platform view is
@@ -140,10 +143,16 @@ pub trait BrowserEngine {
 #[derive(Default)]
 pub struct MockBrowserEngine {
     tabs: std::collections::BTreeMap<TabId, NavigationState>,
+    zoom_levels: std::collections::BTreeMap<TabId, f64>,
     events: Vec<BrowserEvent>,
 }
 
 impl MockBrowserEngine {
+    /// Last zoom level passed to `set_zoom_level`; lets tests assert the wiring.
+    pub fn zoom_level(&self, tab_id: TabId) -> Option<f64> {
+        self.zoom_levels.get(&tab_id).copied()
+    }
+
     fn update(
         &mut self,
         tab_id: TabId,
@@ -274,11 +283,21 @@ impl BrowserEngine for MockBrowserEngine {
         Ok(())
     }
 
+    fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        self.zoom_levels.insert(tab_id, level);
+        Ok(())
+    }
+
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
         self.tabs
             .remove(&tab_id)
             .map(|_| ())
-            .ok_or(BrowserError::UnknownTab(tab_id))
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        self.zoom_levels.remove(&tab_id);
+        Ok(())
     }
 
     fn resize(&mut self, tab_id: TabId, _bounds: ViewRect) -> Result<(), BrowserError> {
@@ -366,5 +385,21 @@ mod tests {
             engine.find(9, "x", true, false),
             Err(BrowserError::UnknownTab(9))
         ));
+    }
+
+    #[test]
+    fn mock_stores_zoom_levels() {
+        let mut engine = MockBrowserEngine::default();
+        engine
+            .create_browser(1, ParentView::NONE, ViewRect::default(), false)
+            .unwrap();
+        engine.set_zoom_level(1, 1.5).unwrap();
+        assert_eq!(engine.zoom_level(1), Some(1.5));
+        assert!(matches!(
+            engine.set_zoom_level(9, 1.5),
+            Err(BrowserError::UnknownTab(9))
+        ));
+        engine.close_browser(1).unwrap();
+        assert_eq!(engine.zoom_level(1), None);
     }
 }

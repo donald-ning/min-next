@@ -91,6 +91,11 @@ impl Render for Shell {
                 shell.open_place_view(PlaceView::History, window, cx)
             }))
             .on_action(cx.listener(|shell, _: &FindInPage, window, cx| shell.open_find(window, cx)))
+            .on_action(cx.listener(|shell, _: &ZoomIn, _window, cx| shell.zoom_tab(ZOOM_STEP, cx)))
+            .on_action(
+                cx.listener(|shell, _: &ZoomOut, _window, cx| shell.zoom_tab(-ZOOM_STEP, cx)),
+            )
+            .on_action(cx.listener(|shell, _: &ZoomReset, _window, cx| shell.reset_zoom(cx)))
             .child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(

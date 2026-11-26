@@ -71,6 +71,9 @@ actions!([
     ShowBookmarks,
     ShowHistory,
     FindInPage,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     NewPrivateTab,
     OpenPalette,
     OpenSettings,
@@ -229,6 +232,10 @@ fn main() {
             KeyBinding::new("shift-cmd-b", ShowBookmarks, None),
             KeyBinding::new("shift-cmd-h", ShowHistory, None),
             KeyBinding::new("cmd-f", FindInPage, None),
+            KeyBinding::new("cmd-=", ZoomIn, None),
+            KeyBinding::new("shift-cmd-=", ZoomIn, None),
+            KeyBinding::new("cmd--", ZoomOut, None),
+            KeyBinding::new("cmd-0", ZoomReset, None),
             KeyBinding::new("shift-cmd-p", NewPrivateTab, None),
             KeyBinding::new("cmd-e", OpenPalette, None),
             KeyBinding::new("cmd-,", OpenSettings, None),
@@ -353,6 +360,12 @@ fn main() {
                         } => {
                             let _ = task_engine.borrow_mut().stop_finding(tab, keep_selection);
                         }
+                        Command::Zoom { tab, level } => {
+                            if let Err(error) = task_engine.borrow_mut().set_zoom_level(tab, level)
+                            {
+                                tracing::debug!("zoom: {error}");
+                            }
+                        }
                         Command::Close { tab } => {
                             let _ = task_engine.borrow_mut().close_browser(tab);
                             urls.remove(&tab);
@@ -378,6 +391,13 @@ fn main() {
                             match result {
                                 Ok(()) => {
                                     attached = true;
+                                    // Views are recreated on tab switches; restore
+                                    // Min's per-tab zoom before the page loads.
+                                    let factor =
+                                        entity.update(cx, |shell, _cx| shell.tab_zoom_factor(tab));
+                                    let _ = task_engine
+                                        .borrow_mut()
+                                        .set_zoom_level(tab, zoom_level(factor));
                                     let url = urls
                                         .get(&tab)
                                         .cloned()

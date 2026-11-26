@@ -484,6 +484,14 @@ impl BrowserEngine for CefEngine {
         })
     }
 
+    fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError> {
+        Self::with_browser(tab_id, |browser| {
+            if let Some(host) = browser.host() {
+                host.set_zoom_level(level);
+            }
+        })
+    }
+
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
         let browser = BROWSERS
             .with(|browsers| browsers.borrow_mut().remove(&tab_id))

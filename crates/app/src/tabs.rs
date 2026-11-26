@@ -65,6 +65,29 @@ impl Shell {
         cx.notify();
     }
 
+    /// Min's zoomIn/zoomOut (`webviewGestures.js`): ±0.2 within 0.5–3.0.
+    pub(crate) fn zoom_tab(&mut self, delta: f64, cx: &mut Context<Self>) {
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
+        let factor = zoom_step(self.task().tabs[index].zoom, delta);
+        self.task_mut().tabs[index].zoom = factor;
+        self.commands.borrow_mut().push(Command::Zoom {
+            tab,
+            level: zoom_level(factor),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn reset_zoom(&mut self, cx: &mut Context<Self>) {
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
+        self.task_mut().tabs[index].zoom = 1.0;
+        self.commands
+            .borrow_mut()
+            .push(Command::Zoom { tab, level: 0.0 });
+        cx.notify();
+    }
+
     pub(crate) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index >= self.tabs().len() {
             return;
