@@ -25,6 +25,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 | 停止 / 关闭编辑框 | `esc` | 已复刻（编辑框打开时先关闭，否则停止加载） |
 | 新建任务、切换任务 | `mod+n`、`mod+]` / `mod+[` | 未做（无任务模型） |
 | 专注模式 | 通过菜单触发（不在默认键位表） | 已复刻（部分） |
+| 显示书签 / 历史列表 | `shift+mod+b` / `shift+mod+h` | 已复刻（填入 `!bookmarks` / `!history` 并聚焦编辑框） |
 | 运行快捷方式 / 命令入口 | `mod+e`（Min 打开带 `!` 的编辑框执行自定义 bang） | 已复刻但语义改为命令面板 |
 | 关闭窗口 / 退出 | `shift+mod+w` / `mod+q` | 未做（沿用系统默认） |
 
@@ -46,8 +47,9 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 打开时用当前 URL 填充（`min://newtab` 视为空），并**全选**文本（14–39 行）。本仓库已复刻（`select_all`）。
 - 编辑器样式：覆盖整个导航栏（`#tab-editor` 绝对定位，padding 0 .55em），输入框透明、无边框、字号 1.1em（约 17.6 px）；打开时隐藏前进/后退按钮、标签淡出到 opacity 0（`css/tabEditor.css`、`css/tabBar.css`）。本仓库已按此实现（36 px 行内无框输入，无边框、16 px）。
 - 打开期间标签淡出（`.is-edit-mode .tab-item { opacity: 0 }`），页面显示占位层（`requestPlaceholder('editMode')`）。本仓库**部分**：编辑框直接替换标签区（等效视觉），没有页面占位层。
-- 输入即出建议；**空查询也展示结果**（`showResults('')`，45–51 行）。本仓库**部分**：空查询列出当前打开的标签（没有历史数据库与 top sites）。
-- 建议来自插件流水线：places（历史/书签）、search suggestions、instant answers、bangs、calculator 等（`js/searchbar/*Plugin.js`）。**部分**：本仓库已有插件结构（`app/src/suggestions.rs`：Calculator → History → Bookmark → OpenTabs → Bang → Search，按序合并去重）：计算器复刻 `calculatorPlugin` 的核心行为（三位以上算术输入 → 一行结果、点击复制，显示「Click to copy」→「Copied!」）；bangs 实现内置离线子集（`!w`/`!wiki`/`!gh`/`!npm`/`!crates`/`!yt`/`!mdn`，生成 “Search X for …” 行）；历史走 FTS5、书签走 LIKE；书签可用 Cmd+D / 菜单增删，标签标题带 ★。未做：DuckDuckGo bang 自动补全、自定义 bang 与使用频次排序、网络即时答案（Wikipedia 卡片）、结果分组（Min 截图本身是平铺列表，本仓库保持平铺，分组列为不做）。
+- 输入即出建议；**空查询也展示结果**（`showResults('')`，45–51 行）。本仓库**部分**：空查询列出当前打开的标签（未改为 top sites；历史可通过 `!history` 浏览）。
+- 建议来自插件流水线：places（历史/书签）、search suggestions、instant answers、bangs、calculator 等（`js/searchbar/*Plugin.js`）。**部分**：本仓库已有插件结构（`app/src/suggestions.rs`：Calculator → History → Bookmark → OpenTabs → Bang → Search，按序合并去重）：计算器复刻 `calculatorPlugin` 的核心行为（三位以上算术输入 → 一行结果、点击复制，显示「Click to copy」→「Copied!」）；bangs 实现内置离线子集（`!w`/`!wiki`/`!gh`/`!npm`/`!crates`/`!yt`/`!mdn`，生成 “Search X for …” 行）；历史走 FTS5、书签走 LIKE；书签可用 Cmd+D / 菜单增删，标签标题带 ★。`!history` / `!bookmarks` 按 Min 的自定义 bang 复刻为编辑器内的列表视图（见下一条）。未做：DuckDuckGo bang 自动补全、自定义 bang 与使用频次排序、网络即时答案（Wikipedia 卡片）、结果分组（Min 截图本身是平铺列表，本仓库保持平铺，分组列为不做）。
+- 历史/书签视图（`historyViewer.js`、`bookmarkManager.js`）：输入 `!history` 或 `!bookmarks` 后，建议面板替换为地点列表——按最近访问/创建倒序，插入相对日期标题（Just now / A few minutes ago / In the past hour / Today / Yesterday / In the past week / In the past month / 月份-年份），每行显示标题 + URL，历史中已加书签的条目带 ★，悬停出现「×」删除该条，输入过滤词后回车打开第一条；`shift+mod+h` / `shift+mod+b`、File 菜单与命令面板会预填对应短语。**部分**：日期按 UTC 日界（Min 用本地午夜）；最多显示 10 条且无滚动（Min 惰性渲染至 1000 条）；未实现 `#tag` 过滤、书签编辑/导入、列表内 Clear History 按钮；空过滤词时回车不动作（与 Min 一致）。
 - 回车打开选中项：优先使用自动补全项的原始文本（114–119 行）。本仓库**部分**：无行内自动补全，直接打开输入内容。
 - 点击网页区域关闭编辑框（132–134 行）。已复刻：编辑模式下在标题栏以下铺一层透明遮罩，点击即关闭；CEF 页面在编辑模式下不可交互，与 Min 的 placeholder 行为一致。
 - Esc 关闭编辑框（`defaultKeybindings.js` esc 分支）。本仓库已复刻。
@@ -76,9 +78,10 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 
 ## 7. 其它已识别但未复刻
 
-- 任务之外的模块：阅读视图（`js/readerView.js`）、查找页面内、缩放、下载、书签、历史查看器、密码管理。
+- 任务之外的模块：阅读视图（`js/readerView.js`）、查找页面内、缩放、下载、密码管理。
 - 阅读视图与 Reader 判定：`js/readerView.js`、`readerDecision.js`。
-- 查找页面内、缩放、下载、书签、历史查看器、密码管理：`js/findinpage.js`、`js/downloadManager.js`、`js/places/*` 等。
+- 查找页面内、缩放、下载、密码管理：`js/findinpage.js`、`js/downloadManager.js`、`js/places/*` 等。
+- 书签的高级能力（`#tag` 标签与筛选、书签编辑、导入）未做；`!history` / `!bookmarks` 列表已复刻（见 §3）。
 - 页面占位层与编辑动画（tabEditor 54–71 行）。
 - 标签滚动区域的自适应收缩（`tabBar.handleSizeChange`）。
 - 关闭标签的滑出动画（`translateY(-100%)` + 150 ms 延迟）。
@@ -87,8 +90,8 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 
 已完成的标签手势（拖动排序、滚轮关闭、编辑模式遮罩）不再列为待办。剩余按依赖顺序：
 
-1. 建议面板的剩余项：网络即时答案（Wikipedia 卡片）、bang 自动补全 / 自定义 bang / 频次排序（`js/searchbar/bangsPlugin.js`）——计算器、内置 bangs、历史、书签均已落地；分组按 Min 的平铺形态不单独实现。
+1. 建议面板的剩余项：网络即时答案（Wikipedia 卡片）、bang 自动补全 / 自定义 bang / 频次排序（`js/searchbar/bangsPlugin.js`）——计算器、内置 bangs、历史、书签、`!history`/`!bookmarks` 列表视图均已落地；分组按 Min 的平铺形态不单独实现。
 2. 任务的后续项：私有会话隔离（独立 CEF request context/profile）、关闭历史栈持久化、拖拽插入位置。
 3. 菜单与专注模式的后续项：全屏、下载/隐私设置等应用菜单项，专注模式进入时的首次说明对话框。
-4. 阅读视图、查找、缩放、下载等页面级能力。
+4. 阅读视图、查找、缩放、下载等页面级能力；书签的 `#tag` 过滤、编辑与导入。
 5. 动画细节：标签关闭滑出、编辑框从标签位置展开。

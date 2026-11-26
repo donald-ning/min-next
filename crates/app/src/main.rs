@@ -20,8 +20,9 @@ use std::rc::Rc;
 use std::time::Duration;
 use storage::{ClosedTab, Storage, Workspace, WorkspaceTab, WorkspaceTask};
 use suggestions::{
-    BangPlugin, BookmarkPlugin, CalculatorPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin,
-    Suggestion, SuggestionKind, SuggestionPlugin, collect, normalize_location,
+    BangPlugin, BookmarkPlugin, CalculatorPlugin, HistoryPlugin, OpenTabsPlugin, PlaceView,
+    SearchPlugin, Suggestion, SuggestionKind, SuggestionPlugin, collect, normalize_location,
+    parse_place_view, place_rows,
 };
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -58,6 +59,8 @@ actions!([
     NextTask,
     PrevTask,
     ToggleBookmark,
+    ShowBookmarks,
+    ShowHistory,
     NewPrivateTab,
     OpenPalette,
     OpenSettings,
@@ -79,6 +82,8 @@ fn build_menus(focus_mode: bool) -> Vec<Menu> {
             MenuItem::action("New Task", NewTask),
             MenuItem::separator(),
             MenuItem::action("Bookmark This Page", ToggleBookmark),
+            MenuItem::action("Bookmarks", ShowBookmarks),
+            MenuItem::action("History", ShowHistory),
             MenuItem::action("Reload", ReloadPage),
             MenuItem::action("Close Tab", CloseTab),
             MenuItem::separator(),
@@ -98,6 +103,8 @@ enum PaletteCommand {
     NewPrivateTab,
     NewTask,
     Bookmark,
+    ShowBookmarks,
+    ShowHistory,
     Reload,
     CloseTab,
     ToggleFocus,
@@ -115,6 +122,8 @@ const PALETTE: &[(PaletteCommand, &str, &str)] = &[
     (PaletteCommand::NewTask, "New Task", "⌘N"),
     (PaletteCommand::CloseTab, "Close Tab", "⌘W"),
     (PaletteCommand::Bookmark, "Bookmark This Page", "⌘D"),
+    (PaletteCommand::ShowBookmarks, "Show Bookmarks", "⇧⌘B"),
+    (PaletteCommand::ShowHistory, "Show History", "⇧⌘H"),
     (PaletteCommand::Reload, "Reload", "⌘R"),
     (PaletteCommand::TaskSheet, "Open Task Sheet", "⇧⌘E"),
     (PaletteCommand::ToggleFocus, "Toggle Focus Mode", ""),
@@ -145,6 +154,10 @@ const TITLEBAR_LEFT_INSET: f32 = 75.;
 const TITLEBAR_LEFT_INSET: f32 = 5.;
 
 const HOME_URL: &str = "https://example.com/";
+
+/// Entries listed by the `!history` / `!bookmarks` views. Min lazily renders up
+/// to 1000; this panel has no scrolling yet, so it shows the newest few.
+const PLACE_VIEW_LIMIT: usize = 10;
 
 const ENGINE_NAME: &str = if cfg!(all(feature = "cef", target_os = "macos")) {
     "CEF"
@@ -406,6 +419,7 @@ struct Shell {
     mode: Mode,
     query: String,
     hovered_tab: Option<usize>,
+    hovered_place: Option<usize>,
     last_wheel_close: Option<std::time::Instant>,
     storage: Option<Storage>,
     persisted_signature: Option<String>,
@@ -432,11 +446,12 @@ impl Shell {
         let subscription = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let text = shell.input.read(cx).value().to_string();
-                shell.commit_location(&text, cx);
+                shell.press_enter(&text, cx);
             }
             InputEvent::Change => {
                 shell.query = shell.input.read(cx).value().to_string();
                 shell.calculator_copied = false;
+                shell.hovered_place = None;
                 cx.notify();
             }
             _ => {}
@@ -577,6 +592,7 @@ impl Shell {
             mode: Mode::Tabs,
             query: String::new(),
             hovered_tab: None,
+            hovered_place: None,
             last_wheel_close: None,
             storage,
             persisted_signature: None,
@@ -701,6 +717,46 @@ impl Shell {
         }
     }
 
+    /// Min's custom-bang `fn`: Enter inside a places view opens the first match
+    /// (`historyViewer.js` / `bookmarkManager.js`); with no filter text it is a
+    /// no-op. Everything else keeps the normal URL/search behaviour.
+    fn press_enter(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some((view, filter)) = parse_place_view(text) {
+            if filter.is_empty() {
+                return;
+            }
+            let Some(storage) = self.storage.as_ref() else {
+                return;
+            };
+            let rows = place_rows(view, storage, &filter, 1, now_epoch());
+            if let Some(row) = rows.iter().find(|row| row.heading.is_none()) {
+                let url = row.url.clone();
+                self.commit_location(&url, cx);
+            }
+            return;
+        }
+        self.commit_location(text, cx);
+    }
+
+    fn remove_place_entry(&mut self, view: PlaceView, url: &str, cx: &mut Context<Self>) {
+        if let Some(storage) = &self.storage {
+            let result = match view {
+                PlaceView::History => storage.remove_history(url).map(|_| ()),
+                PlaceView::Bookmarks => storage.remove_bookmark(url).map(|_| ()),
+            };
+            if let Err(error) = result {
+                tracing::debug!("places delete: {error}");
+            }
+        }
+        self.history_entries = self
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.visit_count().ok())
+            .unwrap_or(0);
+        self.hovered_place = None;
+        cx.notify();
+    }
+
     fn commit_location(&mut self, text: &str, cx: &mut Context<Self>) {
         let url = normalize_location(text);
         let index = self.active_index();
@@ -718,6 +774,7 @@ impl Shell {
         self.mode = Mode::Tabs;
         self.query.clear();
         self.calculator_copied = false;
+        self.hovered_place = None;
         cx.notify();
     }
 
@@ -977,6 +1034,22 @@ impl Shell {
             state.focus(window, cx);
             state.select_all(window, cx);
         });
+        cx.notify();
+    }
+
+    /// Min's `showHistory` / `showBookmarks` shortcuts and menu items put the
+    /// phrase into the editor without selecting it (`tabEditor.show(tab, text)`).
+    fn open_place_view(&mut self, view: PlaceView, window: &mut Window, cx: &mut Context<Self>) {
+        let phrase = match view {
+            PlaceView::History => "!history ",
+            PlaceView::Bookmarks => "!bookmarks ",
+        };
+        self.overlay = false;
+        self.mode = Mode::Search;
+        self.query = phrase.to_string();
+        self.hovered_place = None;
+        self.set_input(window, cx, phrase);
+        self.input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 
@@ -1301,6 +1374,8 @@ impl Shell {
             PaletteCommand::NewPrivateTab => self.new_private_tab(window, cx),
             PaletteCommand::NewTask => self.new_task(window, cx),
             PaletteCommand::Bookmark => self.toggle_bookmark(cx),
+            PaletteCommand::ShowBookmarks => self.open_place_view(PlaceView::Bookmarks, window, cx),
+            PaletteCommand::ShowHistory => self.open_place_view(PlaceView::History, window, cx),
             PaletteCommand::Reload => self.reload(cx),
             PaletteCommand::CloseTab => {
                 let index = self.active_index();
@@ -1765,6 +1840,9 @@ impl Shell {
         if self.mode != Mode::Search {
             return None;
         }
+        if let Some((view, filter)) = parse_place_view(&self.query) {
+            return self.place_view_panel(view, &filter, cx);
+        }
         let query = self.query.trim().to_string();
         let empty = query.is_empty();
 
@@ -1968,6 +2046,141 @@ impl Shell {
                 .pr(px(16.))
                 .occlude()
                 .children(rows)
+                .into_any_element(),
+        )
+    }
+}
+
+impl Shell {
+    /// Min's `!history` / `!bookmarks` lists (`historyViewer.js`,
+    /// `bookmarkManager.js`): relative-date headings, title + URL rows, a hover
+    /// delete button and click-to-open.
+    fn place_view_panel(
+        &mut self,
+        view: PlaceView,
+        filter: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let storage = self.storage.as_ref()?;
+        let rows = place_rows(view, storage, filter, PLACE_VIEW_LIMIT, now_epoch());
+        if rows.is_empty() {
+            return None;
+        }
+        let marked: Vec<bool> = match view {
+            PlaceView::History => rows
+                .iter()
+                .map(|row| {
+                    row.heading.is_none() && storage.is_bookmarked(&row.url).unwrap_or(false)
+                })
+                .collect(),
+            PlaceView::Bookmarks => vec![false; rows.len()],
+        };
+        let hovered = self.hovered_place;
+
+        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len());
+        for (index, row) in rows.iter().enumerate() {
+            if let Some(heading) = &row.heading {
+                children.push(
+                    div()
+                        .id(("place-heading", index))
+                        .pt(px(10.))
+                        .pb(px(4.))
+                        .px(px(9.))
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(heading.clone())
+                        .into_any_element(),
+                );
+                continue;
+            }
+
+            let url = row.url.clone();
+            let mut entry = div()
+                .id(("place", index))
+                .relative()
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .h(px(40.))
+                .px(px(9.))
+                .pr(px(30.))
+                .hover(|style| style.bg(rgb(HOVER_BG)))
+                .on_hover(cx.listener(move |shell, is_hovered: &bool, _window, cx| {
+                    let target = if *is_hovered { Some(index) } else { None };
+                    if shell.hovered_place != target {
+                        shell.hovered_place = target;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener({
+                    let url = url.clone();
+                    move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                }));
+            if marked[index] {
+                entry = entry.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child("★"),
+                );
+            }
+            entry = entry
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .text_size(px(15.))
+                        .child(row.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(url.clone()),
+                );
+            if hovered == Some(index) {
+                entry = entry.child(
+                    div()
+                        .id(("place-delete", index))
+                        .absolute()
+                        .right(px(6.))
+                        .top(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(20.))
+                        .rounded(px(4.))
+                        .text_size(px(14.))
+                        .text_color(rgb(TEXT_DIM))
+                        .hover(|style| style.bg(rgb(0xdedede)))
+                        .on_click(cx.listener(move |shell, _, _window, cx| {
+                            cx.stop_propagation();
+                            shell.remove_place_entry(view, &url, cx);
+                        }))
+                        .child("×"),
+                );
+            }
+            children.push(entry.into_any_element());
+        }
+
+        Some(
+            div()
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .pt(px(4.))
+                .pb(px(8.))
+                .pl(px(52.))
+                .pr(px(16.))
+                .occlude()
+                .children(children)
                 .into_any_element(),
         )
     }
@@ -2686,6 +2899,12 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|shell, _: &ToggleBookmark, _window, cx| shell.toggle_bookmark(cx)),
             )
+            .on_action(cx.listener(|shell, _: &ShowBookmarks, window, cx| {
+                shell.open_place_view(PlaceView::Bookmarks, window, cx)
+            }))
+            .on_action(cx.listener(|shell, _: &ShowHistory, window, cx| {
+                shell.open_place_view(PlaceView::History, window, cx)
+            }))
             .child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
@@ -2814,6 +3033,8 @@ fn main() {
             KeyBinding::new("alt-cmd-shift-left", MoveTabLeft, None),
             KeyBinding::new("alt-cmd-shift-right", MoveTabRight, None),
             KeyBinding::new("cmd-d", ToggleBookmark, None),
+            KeyBinding::new("shift-cmd-b", ShowBookmarks, None),
+            KeyBinding::new("shift-cmd-h", ShowHistory, None),
             KeyBinding::new("shift-cmd-p", NewPrivateTab, None),
             KeyBinding::new("cmd-e", OpenPalette, None),
             KeyBinding::new("cmd-,", OpenSettings, None),

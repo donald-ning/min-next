@@ -27,12 +27,16 @@ pub enum StorageError {
 pub struct HistoryEntry {
     pub url: String,
     pub title: String,
+    /// Unix timestamp (seconds) of the most recent visit.
+    pub visited_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookmarkEntry {
     pub url: String,
     pub title: String,
+    /// Unix timestamp (seconds) of creation.
+    pub created_at: i64,
 }
 
 /// A tab as persisted in the task workspace.
@@ -218,7 +222,7 @@ impl Storage {
         if let Some(match_query) = fts_match_query(query) {
             let mut statement = self.conn.prepare(
                 r#"
-                SELECT h.url, h.title
+                SELECT h.url, h.title, h.visited_at
                 FROM history_fts JOIN history h ON h.id = history_fts.rowid
                 WHERE history_fts MATCH ?1
                 ORDER BY (h.url LIKE ?2 ESCAPE '\') DESC, bm25(history_fts), h.visit_count DESC, h.id DESC
@@ -229,6 +233,7 @@ impl Storage {
                 Ok(HistoryEntry {
                     url: row.get(0)?,
                     title: row.get(1)?,
+                    visited_at: row.get(2)?,
                 })
             })?;
             let matches = rows.collect::<Result<Vec<_>, _>>()?;
@@ -240,7 +245,7 @@ impl Storage {
         let contains = format!("%{escaped}%");
         let mut statement = self.conn.prepare(
             r#"
-            SELECT url, title FROM history
+            SELECT url, title, visited_at FROM history
             WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
             ORDER BY
                 CASE
@@ -258,22 +263,62 @@ impl Storage {
             Ok(HistoryEntry {
                 url: row.get(0)?,
                 title: row.get(1)?,
+                visited_at: row.get(2)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
     pub fn recent(&self, limit: usize) -> Result<Vec<HistoryEntry>, StorageError> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT url, title FROM history ORDER BY visited_at DESC, id DESC LIMIT ?1")?;
+        let mut statement = self.conn.prepare(
+            "SELECT url, title, visited_at FROM history ORDER BY visited_at DESC, id DESC LIMIT ?1",
+        )?;
         let rows = statement.query_map(params![limit as i64], |row| {
             Ok(HistoryEntry {
                 url: row.get(0)?,
                 title: row.get(1)?,
+                visited_at: row.get(2)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Min's `!history` view: recent history, optionally filtered by a URL/title
+    /// substring. Newest visit first.
+    pub fn list_history(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<HistoryEntry>, StorageError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return self.recent(limit);
+        }
+        let contains = format!("%{}%", escape_like(query));
+        let mut statement = self.conn.prepare(
+            r#"
+            SELECT url, title, visited_at FROM history
+            WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
+            ORDER BY visited_at DESC, id DESC
+            LIMIT ?2
+            "#,
+        )?;
+        let rows = statement.query_map(params![contains, limit as i64], |row| {
+            Ok(HistoryEntry {
+                url: row.get(0)?,
+                title: row.get(1)?,
+                visited_at: row.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Deletes one history row; FTS triggers keep the index in sync.
+    pub fn remove_history(&self, url: &str) -> Result<bool, StorageError> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM history WHERE url = ?1", params![url.trim()])?;
+        Ok(changed > 0)
     }
 
     /// Replaces the persisted task workspace (tasks, ordered tabs, selection).
@@ -446,7 +491,7 @@ impl Storage {
         let query = query.trim();
         let mut statement = if query.is_empty() {
             self.conn.prepare(
-                "SELECT url, title FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
+                "SELECT url, title, created_at FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
             )?
         } else {
             let escaped = escape_like(query);
@@ -454,7 +499,7 @@ impl Storage {
             let prefix = format!("{escaped}%");
             let mut statement = self.conn.prepare(
                 r#"
-                SELECT url, title FROM bookmarks
+                SELECT url, title, created_at FROM bookmarks
                 WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
                 ORDER BY
                     CASE
@@ -472,6 +517,7 @@ impl Storage {
                     Ok(BookmarkEntry {
                         url: row.get(0)?,
                         title: row.get(1)?,
+                        created_at: row.get(2)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()
@@ -482,10 +528,45 @@ impl Storage {
                 Ok(BookmarkEntry {
                     url: row.get(0)?,
                     title: row.get(1)?,
+                    created_at: row.get(2)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()
             .map_err(Into::into)
+    }
+
+    /// Min's `!bookmarks` view: bookmarks newest first, optionally filtered.
+    pub fn list_bookmarks(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<BookmarkEntry>, StorageError> {
+        let query = query.trim();
+        let mut statement = if query.is_empty() {
+            self.conn.prepare(
+                "SELECT url, title, created_at FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
+            )?
+        } else {
+            self.conn.prepare(
+                r#"
+                SELECT url, title, created_at FROM bookmarks
+                WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?2
+                "#,
+            )?
+        };
+        let rows = if query.is_empty() {
+            statement
+                .query_map(params![limit as i64], |row| bookmark_entry(row))?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let contains = format!("%{}%", escape_like(query));
+            statement
+                .query_map(params![contains, limit as i64], |row| bookmark_entry(row))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows)
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, StorageError> {
@@ -616,6 +697,14 @@ fn now_epoch() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or_default()
+}
+
+fn bookmark_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookmarkEntry> {
+    Ok(BookmarkEntry {
+        url: row.get(0)?,
+        title: row.get(1)?,
+        created_at: row.get(2)?,
+    })
 }
 
 fn escape_like(input: &str) -> String {
@@ -882,6 +971,44 @@ mod tests {
 
         assert!(storage.remove_bookmark("https://example.com/").unwrap());
         assert!(!storage.remove_bookmark("https://example.com/").unwrap());
+    }
+
+    #[test]
+    fn history_view_lists_newest_and_removes() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage.record_visit("https://a.example/", "Alpha").unwrap();
+        storage.record_visit("https://b.example/", "Beta").unwrap();
+
+        let all = storage.list_history("", 10).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].url, "https://b.example/");
+        assert!(all[0].visited_at > 0);
+
+        let filtered = storage.list_history("alp", 10).unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].title, "Alpha");
+
+        assert!(storage.remove_history("https://b.example/").unwrap());
+        assert!(!storage.remove_history("https://b.example/").unwrap());
+        assert_eq!(storage.list_history("", 10).unwrap().len(), 1);
+        // The delete trigger keeps FTS in sync.
+        assert!(storage.suggest("beta", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn bookmark_view_lists_newest_first() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage.add_bookmark("https://a.example/", "Alpha").unwrap();
+        storage.add_bookmark("https://b.example/", "Beta").unwrap();
+
+        let all = storage.list_bookmarks("", 10).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].url, "https://b.example/");
+        assert!(all[0].created_at > 0);
+
+        let filtered = storage.list_bookmarks("alpha", 10).unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].url, "https://a.example/");
     }
 
     #[test]
