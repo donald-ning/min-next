@@ -111,7 +111,10 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 9 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Menu and focus-mode interactions need a manual look.
 - Bookmarks (same day): schema v5 adds a `bookmarks` table (unique URL, title, created_at). Cmd+D toggles a bookmark for the active tab (also in the menu as Bookmark This Page / Remove Bookmark), bookmarked tabs show a leading ★, and a new `BookmarkPlugin` sits between history and open tabs in the suggestion pipeline (LIKE match, newest first).
 - Verified: `./scripts/verify-m0.sh` passes (2 + 4 + 10 tests, including bookmark storage and plugin ordering); the live database migrated to `user_version = 5` with the `bookmarks` table; mock and CEF runs stable, `SIGTERM` cleanup clean. Bookmark UI (★, menu label, suggestions) needs a manual look.
-- Remaining for bookmarks: manager UI, import/export, instant-answer/bang plugins and result grouping.
+- Calculator and bangs (same day): `CalculatorPlugin` mirrors Min's calculator (3+ chars, arithmetic-only, recursive-descent parser with precedence/unary/right-assoc `^`, decimals and pi/e; one result row, click copies to the clipboard and flips "Click to copy" to "Copied!"). `BangPlugin` implements the offline subset `!w/!wiki/!gh/!npm/!crates/!yt/!mdn`, producing "Search X for …" rows. Plugin order is Calculator → History → Bookmark → OpenTabs → Bang → Search; `collect` now allows the URL-less calculator row and de-duplicates by title for it.
+- Verified: `./scripts/verify-m0.sh` passes (2 + 6 + 10 tests, including parser precedence, exponent associativity, bang URLs and calculator/plugin ordering); mock and CEF runs stable with clean `SIGTERM`. The calculator/bang rows need a manual look.
+- Result grouping was intentionally not added: Min renders a flat list, so ordering carries the priority.
+- Remaining for bookmarks/suggestions: bookmark manager, network instant answers, bang autocomplete/custom bangs/usage ranking.
 - Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1

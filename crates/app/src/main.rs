@@ -3,7 +3,6 @@ use browser_engine::CefEngine;
 #[cfg(not(all(feature = "cef", target_os = "macos")))]
 use browser_engine::MockBrowserEngine;
 use browser_engine::{BrowserEngine, BrowserError, BrowserEvent, ParentView, TabId, ViewRect};
-use gpui_kit::SharedString;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable, Size};
@@ -15,13 +14,14 @@ use gpui_kit::{
     ScrollEvent, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
     WindowOptions, actions, div, open_window, px, rgb, rgba, size,
 };
+use gpui_kit::{ClipboardItem, SharedString};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 use storage::{Storage, Workspace, WorkspaceTab, WorkspaceTask};
 use suggestions::{
-    BookmarkPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin, Suggestion, SuggestionKind,
-    SuggestionPlugin, collect, normalize_location,
+    BangPlugin, BookmarkPlugin, CalculatorPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin,
+    Suggestion, SuggestionKind, SuggestionPlugin, collect, normalize_location,
 };
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -311,6 +311,7 @@ struct Shell {
     next_task_id: TaskId,
     next_tab_id: TabId,
     overlay: bool,
+    calculator_copied: bool,
     menu_open: bool,
     focus_mode: bool,
     focus_warning: bool,
@@ -348,6 +349,7 @@ impl Shell {
             }
             InputEvent::Change => {
                 shell.query = shell.input.read(cx).value().to_string();
+                shell.calculator_copied = false;
                 cx.notify();
             }
             _ => {}
@@ -441,6 +443,7 @@ impl Shell {
             next_task_id,
             next_tab_id,
             overlay: false,
+            calculator_copied: false,
             menu_open: false,
             focus_mode: false,
             focus_warning: false,
@@ -564,6 +567,7 @@ impl Shell {
         });
         self.mode = Mode::Tabs;
         self.query.clear();
+        self.calculator_copied = false;
         cx.notify();
     }
 
@@ -1432,7 +1436,44 @@ impl Shell {
 
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, suggestion) in results.iter().enumerate() {
-            let row = if suggestion.kind == SuggestionKind::Search {
+            let row = if suggestion.kind == SuggestionKind::Calculator {
+                let copied = self.calculator_copied;
+                div()
+                    .id(("suggest-calc", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let title = suggestion.title.clone();
+                        move |shell, _, _window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(title.clone()));
+                            shell.calculator_copied = true;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("="),
+                    )
+                    .child(div().text_size(px(15.)).child(suggestion.title.clone()))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(if copied { "Copied!" } else { "Click to copy" }),
+                    )
+            } else if matches!(
+                suggestion.kind,
+                SuggestionKind::Search | SuggestionKind::Bang
+            ) {
                 div()
                     .id(("suggest-search", index))
                     .cursor_pointer()
@@ -1455,6 +1496,21 @@ impl Shell {
                     )
                     .child(div().text_size(px(15.)).child(suggestion.title.clone()))
             } else {
+                let mut url_cell = div().flex().items_center().gap(px(6.));
+                if suggestion.kind == SuggestionKind::Bookmark {
+                    url_cell = url_cell.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("★"),
+                    );
+                }
+                url_cell = url_cell.child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(suggestion.url.clone()),
+                );
                 div()
                     .id(("suggest-place", index))
                     .cursor_pointer()
@@ -1468,12 +1524,7 @@ impl Shell {
                         let url = suggestion.url.clone();
                         move |shell, _, _window, cx| shell.commit_location(&url, cx)
                     }))
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(suggestion.url.clone()),
-                    )
+                    .child(url_cell)
                     .child(
                         div()
                             .flex_1()
@@ -1486,10 +1537,12 @@ impl Shell {
             rows.push(row.into_any_element());
         }
 
-        if let Some(first) = results
-            .iter()
-            .find(|suggestion| suggestion.kind != SuggestionKind::Search)
-        {
+        if let Some(first) = results.iter().find(|suggestion| {
+            matches!(
+                suggestion.kind,
+                SuggestionKind::History | SuggestionKind::Bookmark | SuggestionKind::OpenTab
+            )
+        }) {
             let title = if first.title.is_empty() {
                 first.url.clone()
             } else {

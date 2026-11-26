@@ -12,6 +12,8 @@ pub enum SuggestionKind {
     Bookmark,
     OpenTab,
     Search,
+    Bang,
+    Calculator,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +105,125 @@ impl SuggestionPlugin for OpenTabsPlugin<'_> {
     }
 }
 
+/// Min's calculator plugin: arithmetic-only input returns one result row that is
+/// copied to the clipboard when clicked.
+pub struct CalculatorPlugin;
+
+impl SuggestionPlugin for CalculatorPlugin {
+    fn suggestions(&self, query: &str, _limit: usize) -> Vec<Suggestion> {
+        let text = query.trim();
+        if text.len() < 3 || text.len() > 100 {
+            return Vec::new();
+        }
+        let Some(result) = evaluate_expression(text) else {
+            return Vec::new();
+        };
+        vec![Suggestion {
+            title: result,
+            url: String::new(),
+            kind: SuggestionKind::Calculator,
+        }]
+    }
+}
+
+/// Built-in `!bang` shortcuts (the offline subset of Min's bangs plugin).
+pub struct BangPlugin;
+
+struct Bang {
+    prefix: &'static str,
+    name: &'static str,
+    url: fn(&str) -> String,
+}
+
+fn wikipedia(query: &str) -> String {
+    format!(
+        "https://en.wikipedia.org/w/index.php?search={}",
+        encode_query(query)
+    )
+}
+fn github(query: &str) -> String {
+    format!("https://github.com/search?q={}", encode_query(query))
+}
+fn npm(query: &str) -> String {
+    format!("https://www.npmjs.com/search?q={}", encode_query(query))
+}
+fn crates(query: &str) -> String {
+    format!("https://crates.io/search?q={}", encode_query(query))
+}
+fn youtube(query: &str) -> String {
+    format!(
+        "https://www.youtube.com/results?search_query={}",
+        encode_query(query)
+    )
+}
+fn mdn(query: &str) -> String {
+    format!(
+        "https://developer.mozilla.org/en-US/search?q={}",
+        encode_query(query)
+    )
+}
+
+const BANGS: &[Bang] = &[
+    Bang {
+        prefix: "!w",
+        name: "Wikipedia",
+        url: wikipedia,
+    },
+    Bang {
+        prefix: "!wiki",
+        name: "Wikipedia",
+        url: wikipedia,
+    },
+    Bang {
+        prefix: "!gh",
+        name: "GitHub",
+        url: github,
+    },
+    Bang {
+        prefix: "!npm",
+        name: "npm",
+        url: npm,
+    },
+    Bang {
+        prefix: "!crates",
+        name: "crates.io",
+        url: crates,
+    },
+    Bang {
+        prefix: "!yt",
+        name: "YouTube",
+        url: youtube,
+    },
+    Bang {
+        prefix: "!mdn",
+        name: "MDN",
+        url: mdn,
+    },
+];
+
+impl SuggestionPlugin for BangPlugin {
+    fn suggestions(&self, query: &str, _limit: usize) -> Vec<Suggestion> {
+        let text = query.trim();
+        if !text.starts_with('!') {
+            return Vec::new();
+        }
+        let mut parts = text.splitn(2, char::is_whitespace);
+        let prefix = parts.next().unwrap_or_default();
+        let remainder = parts.next().unwrap_or_default().trim();
+        if remainder.is_empty() {
+            return Vec::new();
+        }
+        let Some(bang) = BANGS.iter().find(|bang| bang.prefix == prefix) else {
+            return Vec::new();
+        };
+        vec![Suggestion {
+            title: format!("Search {} for “{}”", bang.name, remainder),
+            url: (bang.url)(remainder),
+            kind: SuggestionKind::Bang,
+        }]
+    }
+}
+
 /// The implicit "search the web" row.
 pub struct SearchPlugin;
 
@@ -125,13 +246,21 @@ pub fn collect(plugins: &[&dyn SuggestionPlugin], query: &str, limit: usize) -> 
     let mut results: Vec<Suggestion> = Vec::new();
     for plugin in plugins {
         for suggestion in plugin.suggestions(query, limit) {
-            if suggestion.url.is_empty() || suggestion.url == "about:blank" {
+            let dedupe_key = if suggestion.kind == SuggestionKind::Calculator {
+                suggestion.title.clone()
+            } else {
+                suggestion.url.clone()
+            };
+            if dedupe_key.is_empty() || suggestion.url == "about:blank" {
                 continue;
             }
-            if results
-                .iter()
-                .any(|existing| existing.url == suggestion.url)
-            {
+            if results.iter().any(|existing| {
+                if existing.kind == SuggestionKind::Calculator {
+                    existing.title == suggestion.title
+                } else {
+                    existing.url == suggestion.url
+                }
+            }) {
                 continue;
             }
             results.push(suggestion);
@@ -170,6 +299,145 @@ fn encode_query(text: &str) -> String {
         }
     }
     encoded
+}
+
+/// Recursive-descent evaluator for `+ - * / % ^`, parentheses, unary minus,
+/// decimals and the constants `pi`/`e`. Returns a trimmed result string.
+pub fn evaluate_expression(input: &str) -> Option<String> {
+    let mut parser = ExprParser {
+        bytes: input.as_bytes(),
+        position: 0,
+    };
+    let value = parser.expression()?;
+    parser.skip_whitespace();
+    if parser.position != parser.bytes.len() || !value.is_finite() {
+        return None;
+    }
+    let text = format!("{value:.10}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    Some(if text.is_empty() {
+        "0".to_string()
+    } else {
+        text.to_string()
+    })
+}
+
+struct ExprParser<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+impl ExprParser<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.position).copied()
+    }
+
+    fn skip_whitespace(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t')) {
+            self.position += 1;
+        }
+    }
+
+    fn expression(&mut self) -> Option<f64> {
+        let mut value = self.term()?;
+        loop {
+            self.skip_whitespace();
+            match self.peek() {
+                Some(b'+') => {
+                    self.position += 1;
+                    value += self.term()?;
+                }
+                Some(b'-') => {
+                    self.position += 1;
+                    value -= self.term()?;
+                }
+                _ => return Some(value),
+            }
+        }
+    }
+
+    fn term(&mut self) -> Option<f64> {
+        let mut value = self.unary()?;
+        loop {
+            self.skip_whitespace();
+            match self.peek() {
+                Some(b'*') => {
+                    self.position += 1;
+                    value *= self.unary()?;
+                }
+                Some(b'/') => {
+                    self.position += 1;
+                    value /= self.unary()?;
+                }
+                Some(b'%') => {
+                    self.position += 1;
+                    value %= self.unary()?;
+                }
+                _ => return Some(value),
+            }
+        }
+    }
+
+    fn unary(&mut self) -> Option<f64> {
+        self.skip_whitespace();
+        match self.peek() {
+            Some(b'-') => {
+                self.position += 1;
+                Some(-self.unary()?)
+            }
+            Some(b'+') => {
+                self.position += 1;
+                self.unary()
+            }
+            _ => self.power(),
+        }
+    }
+
+    fn power(&mut self) -> Option<f64> {
+        let base = self.primary()?;
+        self.skip_whitespace();
+        if self.peek() == Some(b'^') {
+            self.position += 1;
+            // Right-associative exponent; unary binds looser than `^`.
+            return Some(base.powf(self.unary()?));
+        }
+        Some(base)
+    }
+
+    fn primary(&mut self) -> Option<f64> {
+        self.skip_whitespace();
+        match self.peek()? {
+            b'(' => {
+                self.position += 1;
+                let value = self.expression()?;
+                self.skip_whitespace();
+                if self.peek() != Some(b')') {
+                    return None;
+                }
+                self.position += 1;
+                Some(value)
+            }
+            b'p' if self.bytes[self.position..].starts_with(b"pi") => {
+                self.position += 2;
+                Some(std::f64::consts::PI)
+            }
+            b'e' => {
+                self.position += 1;
+                Some(std::f64::consts::E)
+            }
+            b'0'..=b'9' | b'.' => {
+                let start = self.position;
+                while matches!(self.peek(), Some(b'0'..=b'9' | b'.')) {
+                    self.position += 1;
+                }
+                std::str::from_utf8(&self.bytes[start..self.position])
+                    .ok()?
+                    .parse()
+                    .ok()
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +503,36 @@ mod tests {
         assert_eq!(results[0].kind, SuggestionKind::History);
         assert!(results.iter().any(|s| s.kind == SuggestionKind::Bookmark));
         assert_eq!(results.last().map(|s| s.kind), Some(SuggestionKind::Search));
+    }
+
+    #[test]
+    fn calculator_evaluates_and_rejects() {
+        assert_eq!(evaluate_expression("2 + 3 * 4").unwrap(), "14");
+        assert_eq!(evaluate_expression("(2+3)*4").unwrap(), "20");
+        assert_eq!(evaluate_expression("-2^2").unwrap(), "-4");
+        assert_eq!(evaluate_expression("2^3^2").unwrap(), "512");
+        assert_eq!(evaluate_expression("1/4").unwrap(), "0.25");
+        assert!(evaluate_expression("2+").is_none());
+        assert!(evaluate_expression("hello").is_none());
+        assert!(evaluate_expression("1/0").is_none());
+
+        let plugins: [&dyn SuggestionPlugin; 1] = [&CalculatorPlugin];
+        let results = collect(&plugins, "2+2", 5);
+        assert_eq!(results[0].kind, SuggestionKind::Calculator);
+        assert_eq!(results[0].title, "4");
+    }
+
+    #[test]
+    fn bangs_build_urls() {
+        let plugins: [&dyn SuggestionPlugin; 1] = [&BangPlugin];
+        let results = collect(&plugins, "!gh rust async", 5);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].kind, SuggestionKind::Bang);
+        assert_eq!(results[0].url, "https://github.com/search?q=rust+async");
+
+        assert!(collect(&plugins, "!unknown term", 5).is_empty());
+        assert!(collect(&plugins, "!gh", 5).is_empty());
+        assert!(collect(&plugins, "github", 5).is_empty());
     }
 
     #[test]
