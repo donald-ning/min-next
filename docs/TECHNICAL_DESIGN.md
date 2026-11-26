@@ -278,7 +278,7 @@ gpui-kit = "0.11"
 
 - 已有：单行标题栏；平铺标签（点击激活标签进入编辑、中键关闭、滚轮关闭、拖动排序、悬停显示关闭按钮、加载态「…」）；后退按钮；地址/搜索栏按需浮现（Cmd+L / Cmd+K，全选当前 URL）；建议面板（空查询列出打开的标签，有查询时匹配 URL/标题 + 搜索行 + 预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；Min 键位表（Cmd+1–9、Shift+Cmd+9、Ctrl+Tab / Ctrl+Shift+Tab、Option+Cmd+←/→、Shift+Cmd+[/]、Shift+Cmd+T、Cmd+←/→、Cmd+R/F5、Esc）。
 - 缺口：私有会话为单次运行共享（不是每窗口/每任务独立 profile，也没有私有下载记录清理）；隐私、搜索引擎等菜单/设置项、深浅色切换、favicon、标签关闭动画（清单见 `docs/MIN-INTERACTION.md`）。网络即时答案、远程搜索补全、bang 自动补全/自定义 bang/使用频次排序、任务命令 bang、命令面板、原生菜单栏、专注模式说明与全屏均已接入（见 §7）。
-- 引擎侧限制：只保留活动标签的 CEF 视图，切换标签会关闭并重建浏览器（页面重新加载）；窗口 resize 未通知引擎。
+- 引擎侧限制：每个访问过的标签保留一个 CEF 视图，切换只显隐 NSView（页面状态/历史保留）；隐藏视图不节流，视图数量没有上限；窗口 resize 每 8 tick 轮询并同步到 NSView，但画面与 DPI 尚未人工确认。
 
 **视觉 token（当前实现值）**
 
@@ -299,7 +299,7 @@ gpui-kit = "0.11"
 - `initialize` / `shutdown`：CEF 全局生命周期；
 - `create_view` / `close_view`：创建、关闭一个浏览上下文；
 - `navigate`、`go_back`、`go_forward`、`reload`、`stop`；
-- `resize`、`set_focus`、`send_key_event`、`send_mouse_event`、`send_wheel_event`；
+- `resize`、`set_visible`、`set_focus`、`send_key_event`、`send_mouse_event`、`send_wheel_event`；
 - 订阅 `LoadingStateChanged`、`AddressChanged`、`TitleChanged`、`LoadError` 等事件；
 - 查询最小化的导航状态，如 URL、标题、加载中、能否前进/后退。
 
@@ -352,6 +352,7 @@ pub trait BrowserEngine {
     fn stop_finding(&mut self, tab_id: TabId, keep_selection: bool) -> Result<(), BrowserError>;
     fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError>;
     fn set_focus(&mut self, tab_id: TabId, focused: bool) -> Result<(), BrowserError>;
+    fn set_visible(&mut self, tab_id: TabId, visible: bool) -> Result<(), BrowserError>;
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     fn resize(&mut self, tab_id: TabId, bounds: ViewRect) -> Result<(), BrowserError>;
     fn take_events(&mut self) -> Vec<BrowserEvent>;
@@ -365,7 +366,8 @@ pub trait BrowserEngine {
 已实现：
 
 - `initialize` / `shutdown` / `is_ready` / `pump` 生命周期；`pump` 由宿主在 UI 线程调用（CEF：`do_message_loop_work()`）。
-- `create_browser(tab_id, parent, bounds, private)`：把浏览器挂到宿主视图；`private` 要求后端使用隔离的临时 profile（CEF：内存 request context）；`resize` 只通知引擎（调整平台视图由宿主负责）。
+- `create_browser(tab_id, parent, bounds, private)`：把浏览器挂到宿主视图；`private` 要求后端使用隔离的临时 profile（CEF：内存 request context）。
+- `set_visible(tab_id, visible)`：隐藏/显示常驻视图而不销毁（CEF：`BrowserHost::window_handle` 取 NSView，`setHidden:`；显示前 `addSubview:` 置顶）；`resize(tab_id, bounds)` 直接设置 NSView frame，创建时另加 `NSViewWidthSizable | NSViewHeightSizable`。
 - `take_events` 同步取事件队列（`NavigationChanged` / `LoadFinished` / `LoadFailed` / `FindResult`），不在 CEF 回调里直接触碰 UI。
 - `find` / `stop_finding`（CEF `FindHandler`，只转发 final update）、`set_zoom_level`（线性 factor 由 UI 保存，引擎接收 Chromium 的对数 level）与 `set_focus`（GPUI 输入框与页面之间交接键盘焦点）。
 - `MockBrowserEngine`（默认后端）与 `CefEngine`（`--features cef`，macOS）两套实现；CEF 后端包含 URL/标题/加载状态回调、前进后退刷新停止、关闭、退出清理。
@@ -373,9 +375,9 @@ pub trait BrowserEngine {
 
 尚未实现 / 未验证：
 
-- 键盘、鼠标、滚轮事件的显式转发（原生子视图路径下由 AppKit 直接投递，尚未验证焦点与 IME）。
-- 每个标签一个常驻视图（当前只保留活动标签的 CEF 实例，切换时重建）。
-- 窗口 resize/DPI 时同步平台视图尺寸（GPUI 窗口事件未接线）。
+- 键盘、鼠标、滚轮事件的显式转发（原生子视图路径下由 AppKit 直接投递，尚未验证焦点与 IME；未进原生菜单的快捷键在页面持有 first responder 时到不了 GPUI）。
+- 隐藏视图节流与常驻视图上限（当前所有访问过的标签都保留 CEF 实例，后台定时器继续运行）。
+- DPI 变化通知（resize 已接线，缩放倍率未单独处理）。
 - profile 生命周期与多窗口。
 
 线程模型与事件桥已确定为“主线程轮询 + 同步队列”，CEF 回调始终在主线程执行。
@@ -389,7 +391,7 @@ M0 必须对比两条路径，并以实际可运行的原型作决定：
 
 不要仅凭文档或某个平台的演示决定路线。OSR 会增加纹理传输、GPU 合成、输入事件映射和高 DPI 处理的复杂度，因此不应默认选择，除非原生嵌入不可行或无法达到设计要求。M0 先验证最小可行路径，并记录三平台结果；若原生子窗口路径在某平台不可接受，再评估 OSR 或平台专用适配层。
 
-**原型结果（2026-11-26，macOS arm64）：** 原生子窗口嵌入已验证可行，并已落到 `browser-engine` 的 `cef` feature 中（`crates/browser-engine/src/cef_backend.rs`）。CEF 通过 `WindowInfo::set_as_child` 挂到 GPUI 窗口的 NSView 下，chrome 之下的区域由 CEF 绘制，页面加载完成并回传标题（例如 `example.com` → "Example Domain"）；CEF 使用 `external_message_pump`，由 GPUI 主线程任务轮询 `do_message_loop_work()` 驱动，GPUI 继续拥有 NSApplication 主循环。关键约束：GPUI 要求 NSApp 必须是 `GPUIApplication` 实例（否则 panic），CEF 要求 NSApp 满足 `CrAppProtocol`；因此顺序固定为 加载 libcef → 给 `GPUIApplication` 补协议与方法 → 创建 NSApp → `cef::initialize`。macOS 必须以 `.app` 形式运行（`scripts/bundle-macos-app.py` 生成主包与各类 Helper 子包，沙箱开启）。尚未验证输入、焦点、IME、resize、DPI 与正常退出；详细记录见 `docs/M0-CHECKLIST.md`。
+**原型结果（2026-11-26，macOS arm64）：** 原生子窗口嵌入已验证可行，并已落到 `browser-engine` 的 `cef` feature 中（`crates/browser-engine/src/cef_backend/`）。CEF 通过 `WindowInfo::set_as_child` 挂到 GPUI 窗口的 NSView 下，chrome 之下的区域由 CEF 绘制，页面加载完成并回传标题（例如 `example.com` → "Example Domain"）；CEF 使用 `external_message_pump`，由 GPUI 主线程任务轮询 `do_message_loop_work()` 驱动，GPUI 继续拥有 NSApplication 主循环。关键约束：GPUI 要求 NSApp 必须是 `GPUIApplication` 实例（否则 panic），CEF 要求 NSApp 满足 `CrAppProtocol`；因此顺序固定为 加载 libcef → 给 `GPUIApplication` 补协议与方法 → 创建 NSApp → `cef::initialize`。macOS 必须以 `.app` 形式运行（`scripts/bundle-macos-app.py` 生成主包与各类 Helper 子包，沙箱开启）。尚未验证输入、焦点、IME、resize、DPI 与正常退出；详细记录见 `docs/M0-CHECKLIST.md`。
 
 ### 5.3 必须处理的引擎问题
 
@@ -595,6 +597,7 @@ min-next/                      # 仓库根目录
 │   │       ├── editor.rs      # 地址栏回车、bang、导航提交、Esc 分发
 │   │       ├── tabs.rs        # 标签生命周期与排序
 │   │       ├── tasks.rs       # 任务创建/切换/重命名/删除
+│   │       ├── view_runtime.rs# 每标签 CEF 视图生命周期（懒创建/显隐/待定 URL/resize）
 │   │       ├── task_sheet.rs  # 全窗口任务面板
 │   │       ├── chrome.rs      # 标题栏与紧凑按钮
 │   │       ├── render.rs      # 根视图层级
@@ -608,7 +611,10 @@ min-next/                      # 仓库根目录
 │   ├── browser-engine/        # BrowserEngine trait、Mock、CEF adapter / event bridge
 │   │   └── src/
 │   │       ├── lib.rs         # 接口、事件、错误、Mock
-│   │       └── cef_backend.rs # CEF 实现（feature cef，macOS）
+│   │       └── cef_backend/   # CEF 实现（feature cef，macOS）
+│   │           ├── mod.rs     # 引擎、client、生命周期
+│   │           ├── handlers.rs# find/request/download/load/display 回调
+│   │           └── platform_view.rs # NSView 显隐/frame（objc2）
 │   ├── application-services/  # 规划：导航、标签、书签、历史、设置、搜索服务
 │   │   └── src/
 │   ├── storage/               # SQLite schema、migrations、历史库（FTS5 后续）

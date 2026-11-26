@@ -332,15 +332,6 @@ impl Shell {
         &self.task().tabs[self.task().active]
     }
 
-    pub(crate) fn tab_is_private(&self, id: TabId) -> bool {
-        self.tasks
-            .iter()
-            .flat_map(|task| &task.tabs)
-            .find(|tab| tab.id == id)
-            .map(|tab| tab.private)
-            .unwrap_or(false)
-    }
-
     pub(crate) fn tab_zoom_factor(&self, id: TabId) -> f64 {
         self.tasks
             .iter()

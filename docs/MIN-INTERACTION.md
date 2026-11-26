@@ -43,6 +43,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 标签内容：左侧图标/关闭按钮、标题（15 px，紧凑模式 14 px）、URL 元素（13 px，仅激活标签 hover 时显示）；非激活标签隐藏不安全图标。**部分**（标题只有 14 px，没有 favicon/URL 切换）。
 - 标签视觉：`flex: 1`，最小 125 px（激活 168 px），无最大宽度；激活标签背景 `rgba(0,0,0,.06)`，非激活透明，hover `rgba(0,0,0,.03)`；默认不显示标签分隔线（`show-dividers` 才画）。本仓库已按此实现。
 - 关闭标签进入任务级“关闭历史”栈，供 `restoreTab` 回退（`defaultKeybindings.js` 89–105 行）。本仓库已复刻为应用级栈。
+- 视图保活：Min 的任务界面为每个标签保留一个 `<webview>`，切换标签只改可见性，页面状态与历史不丢。本仓库对每个访问过的标签保留一个 CEF 视图（`view_runtime.rs`），切换通过 NSView `setHidden:` 显隐并转移焦点，不再重建或重新导航；任务切换同理，跨任务拖动也不销毁视图。**部分**：隐藏视图未被节流（CEF Alloy 在 macOS 上 `WasHidden` 仅 windowless 有效），后台定时器/动画继续运行；没有视图数量上限，内存随打开的标签增长；窗口 resize 已通过 NSView frame + autoresizing mask 接线，但画面与 DPI 未人工确认。
 
 ## 3. 编辑框 / 地址栏（`js/navbar/tabEditor.js` + `js/searchbar/*`）
 

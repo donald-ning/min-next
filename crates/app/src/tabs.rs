@@ -117,15 +117,6 @@ impl Shell {
                     .borrow_mut()
                     .push(Command::Activate { tab: active });
                 let url = self.active_tab().url.clone();
-                let target = if url.is_empty() {
-                    "about:blank".to_string()
-                } else {
-                    url.clone()
-                };
-                self.commands.borrow_mut().push(Command::Navigate {
-                    tab: active,
-                    url: target,
-                });
                 self.set_input(window, cx, &url);
                 cx.notify();
             } else {
@@ -204,7 +195,6 @@ impl Shell {
         let was_selected = from_pos == self.selected;
         let old_active = self.tasks[from_pos].active;
         let tab = self.tasks[from_pos].tabs.remove(from_index);
-        let moved_id = tab.id;
 
         let source = &mut self.tasks[from_pos];
         if source.tabs.is_empty() {
@@ -225,24 +215,13 @@ impl Shell {
         destination.tabs.insert(insert_at, tab);
 
         if was_selected && from_index == old_active {
+            // The moved tab keeps its live view; only the source task's
+            // selection changes.
             let source = &self.tasks[from_pos];
             let new_active = source.tabs[source.active].id;
-            let url = source.tabs[source.active].url.clone();
-            let target = if url.is_empty() {
-                "about:blank".to_string()
-            } else {
-                url
-            };
-            self.commands
-                .borrow_mut()
-                .push(Command::Close { tab: moved_id });
             self.commands
                 .borrow_mut()
                 .push(Command::Activate { tab: new_active });
-            self.commands.borrow_mut().push(Command::Navigate {
-                tab: new_active,
-                url: target,
-            });
         }
         cx.notify();
     }

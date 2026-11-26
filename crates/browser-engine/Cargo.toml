@@ -7,7 +7,7 @@ license.workspace = true
 [features]
 # Optional CEF backend (macOS only). Building it requires the CEF binaries;
 # set CEF_PATH to a CEF distribution (see docs/DEVELOPMENT.md).
-cef = ["dep:cef"]
+cef = ["dep:cef", "dep:objc2", "dep:objc2-core-foundation"]
 
 [dependencies]
 anyhow.workspace = true
@@ -16,3 +16,8 @@ tracing.workspace = true
 cef = { version = "156.7.0", optional = true, default-features = false, features = [
     "sandbox",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Hiding and resizing CEF's Alloy child NSView (no CEF API for either).
+objc2 = { version = "0.6", optional = true }
+objc2-core-foundation = { version = "0.3", optional = true }

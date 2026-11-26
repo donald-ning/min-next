@@ -41,6 +41,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `shell.rs` | `Shell::new`, global action listeners (`register_actions`), state accessors, workspace signature/persistence |
 | `editor.rs` | address/search Enter, bangs, `commit_location`, Esc dispatch |
 | `tabs.rs` / `tasks.rs` | tab lifecycle/reorder and task operations |
+| `view_runtime.rs` | per-tab CEF view lifetime: lazy create, `set_visible` switching, pending URLs, resize |
 | `chrome.rs` / `render.rs` | title bar and the root view layout |
 | `search_panel.rs` | suggestion panel, bang autocomplete, `!history`/`!bookmarks` |
 | `instant.rs` | DuckDuckGo instant-answer fetch/parse and the generation-guarded request |
@@ -53,9 +54,9 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `find.rs` / `palette.rs` / `settings.rs` / `menu.rs` | find bar, palette, settings sheet, menus/focus mode |
 | `suggestions/` | `mod` (types/collect), `plugins`, `bangs`, `calculator`, `places`, `tests` |
 
-`crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
+`crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` keeps the contract/mock in `lib.rs`; the CEF backend is `cef_backend/{mod,handlers,platform_view}.rs` (`mod` = engine/client/lifecycle, `handlers` = CEF callbacks, `platform_view` = NSView hide/show/frame via objc2).
 
-Tests live in all three crates: 6 in `browser-engine` (mock contract incl. synthetic find, zoom storage, page focus and script recording), 33 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
+Tests live in all three crates: 7 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording), 38 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close and resize) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
 
 ## Updating dependencies
 
@@ -166,7 +167,7 @@ Runtime behaviour:
 - Startup order is fixed: load libcef (it registers the `Cr*` protocols) → patch `GPUIApplication` with the CEF protocols and `isHandlingSendEvent` methods → create NSApp through it → `cef::initialize`. Changing the order reintroduces the NSApp crash/panic recorded in `M0-CHECKLIST.md`.
 - Focus: the CEF browser is a plain subview, so GPUI cannot reconcile first responder for it. `appkit::focus_host_view` makes GPUI's `NSView` first responder whenever a GPUI editor/overlay opens, and `CefBrowserHost::SetFocus(true)` hands it back to `RenderWidgetHostViewCocoa` when the page owns input. The shell keeps a root-tracked `content_focus` handle focused while the page is active so key bindings dispatch. `RUST_LOG=min_next_app=debug` logs the responder class after each switch.
 
-Known gaps: typing and IME inside the web view, resize and DPI, and mouse-wheel edge cases are unverified; only the active tab keeps a live CEF browser (switching tabs reloads); non-⌘ shortcuts (Ctrl+Tab, Option+arrows, Esc) go to the page while it has first responder.
+Known gaps: typing and IME inside the web view, resize/DPI visuals and mouse-wheel edge cases are unverified; every visited tab keeps a live CEF browser (hidden views are not throttled, so memory grows with open tabs); non-⌘ shortcuts that are not in the native menu (e.g. Ctrl+Tab, Option+arrows, Esc) go to the page while it has first responder.
 
 ## CEF validation
 

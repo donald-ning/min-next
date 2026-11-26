@@ -1,0 +1,70 @@
+//! AppKit calls on CEF's Alloy child view.
+//!
+//! CEF exposes no API to hide or reposition an existing child browser view on
+//! macOS (`WasHidden`/`WasResized` are windowless-only), so the engine talks to
+//! the NSView returned by `BrowserHost::window_handle` directly.
+
+use crate::ViewRect;
+use objc2::runtime::{AnyObject, Bool};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use std::ffi::c_void;
+
+fn view(handle: *mut c_void) -> Option<&'static AnyObject> {
+    if handle.is_null() {
+        return None;
+    }
+    Some(unsafe { &*handle.cast::<AnyObject>() })
+}
+
+pub(super) fn set_hidden(handle: *mut c_void, hidden: bool) {
+    let Some(view) = view(handle) else {
+        return;
+    };
+    unsafe {
+        let _: () = objc2::msg_send![view, setHidden: Bool::new(hidden)];
+    }
+}
+
+/// Moves the view above its siblings, so the newly activated tab paints.
+pub(super) fn show_front(handle: *mut c_void) {
+    let Some(view) = view(handle) else {
+        return;
+    };
+    unsafe {
+        let superview: *mut AnyObject = objc2::msg_send![view, superview];
+        if !superview.is_null() {
+            let _: () = objc2::msg_send![superview, addSubview: view];
+        }
+    }
+}
+
+pub(super) fn set_frame(handle: *mut c_void, bounds: ViewRect) {
+    let Some(view) = view(handle) else {
+        return;
+    };
+    let frame = CGRect {
+        origin: CGPoint {
+            x: bounds.x as f64,
+            y: bounds.y as f64,
+        },
+        size: CGSize {
+            width: bounds.width.max(1) as f64,
+            height: bounds.height.max(1) as f64,
+        },
+    };
+    unsafe {
+        let _: () = objc2::msg_send![view, setFrame: frame];
+    }
+}
+
+/// Lets AppKit track host window resizes between explicit `resize` calls.
+/// `NSViewWidthSizable | NSViewHeightSizable`.
+pub(super) fn enable_autoresize(handle: *mut c_void) {
+    let Some(view) = view(handle) else {
+        return;
+    };
+    let mask: usize = 2 | 16;
+    unsafe {
+        let _: () = objc2::msg_send![view, setAutoresizingMask: mask];
+    }
+}

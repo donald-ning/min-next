@@ -11,7 +11,6 @@ impl Shell {
             return;
         }
         self.close_find(cx);
-        let previous = self.active_tab().id;
         let task_id = self.next_task_id;
         self.next_task_id += 1;
         let tab_id = self.next_tab_id;
@@ -20,9 +19,6 @@ impl Shell {
         self.tasks
             .push(Task::new(task_id, name, TabInfo::new(tab_id, "")));
         self.selected = self.tasks.len() - 1;
-        self.commands
-            .borrow_mut()
-            .push(Command::Close { tab: previous });
         self.commands
             .borrow_mut()
             .push(Command::Activate { tab: tab_id });
@@ -39,7 +35,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Switches tasks like Min's `switchToTask`, keeping one live CEF view.
+    /// Switches tasks like Min's `switchToTask`; every tab keeps its CEF view.
 
     pub(crate) fn select_task(
         &mut self,
@@ -52,25 +48,12 @@ impl Shell {
         }
         self.close_find(cx);
         if index != self.selected {
-            let previous = self.active_tab().id;
             self.selected = index;
             let active = self.active_tab().id;
             self.commands
                 .borrow_mut()
-                .push(Command::Close { tab: previous });
-            self.commands
-                .borrow_mut()
                 .push(Command::Activate { tab: active });
             let url = self.active_tab().url.clone();
-            let target = if url.is_empty() {
-                "about:blank".to_string()
-            } else {
-                url.clone()
-            };
-            self.commands.borrow_mut().push(Command::Navigate {
-                tab: active,
-                url: target,
-            });
             self.set_input(window, cx, &url);
         }
         self.mode = Mode::Tabs;
@@ -113,10 +96,11 @@ impl Shell {
         }
         let was_selected = index == self.selected;
         let removed = self.tasks.remove(index);
-        if was_selected {
-            self.commands.borrow_mut().push(Command::Close {
-                tab: removed.tabs[removed.active].id,
-            });
+        // Live views of a removed task outlive their tab list otherwise.
+        for tab in &removed.tabs {
+            self.commands
+                .borrow_mut()
+                .push(Command::Close { tab: tab.id });
         }
         if self.tasks.is_empty() {
             let tab_id = self.next_tab_id;
@@ -132,10 +116,6 @@ impl Shell {
             self.commands
                 .borrow_mut()
                 .push(Command::Activate { tab: tab_id });
-            self.commands.borrow_mut().push(Command::Navigate {
-                tab: tab_id,
-                url: "about:blank".into(),
-            });
             self.set_input(window, cx, "");
             self.mode = Mode::Search;
         } else if was_selected {
@@ -145,15 +125,6 @@ impl Shell {
                 .borrow_mut()
                 .push(Command::Activate { tab: active });
             let url = self.active_tab().url.clone();
-            let target = if url.is_empty() {
-                "about:blank".to_string()
-            } else {
-                url.clone()
-            };
-            self.commands.borrow_mut().push(Command::Navigate {
-                tab: active,
-                url: target,
-            });
             self.set_input(window, cx, &url);
         } else if index < self.selected {
             self.selected -= 1;

@@ -7,13 +7,21 @@
 //!   window's view; rects use that view's (bottom-left) coordinate space.
 //! - macOS requires an app bundle with `<name> Helper*.app` bundles; helper
 //!   processes exit from `initialize()` after `execute_process`.
+//! - Views stay alive per tab; switching hides and shows the NSView, it does
+//!   not recreate the browser.
+
+mod handlers;
+mod platform_view;
 
 use crate::{
-    BrowserEngine, BrowserError, BrowserEvent, DownloadEvent, NavigationState, ParentView, TabId,
-    ViewRect,
+    BrowserEngine, BrowserError, BrowserEvent, NavigationState, ParentView, TabId, ViewRect,
 };
 use cef::args::Args;
 use cef::*;
+use handlers::{
+    CefDisplayHandler, CefDownloadHandler, CefFindHandler, CefLifeSpanHandler, CefLoadHandler,
+    CefRequestHandler,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -101,286 +109,6 @@ wrap_client! {
     }
 }
 
-wrap_find_handler! {
-    struct CefFindHandler;
-    impl FindHandler {
-        fn on_find_result(
-            &self,
-            browser: Option<&mut Browser>,
-            _identifier: i32,
-            count: i32,
-            _selection_rect: Option<&Rect>,
-            active_match_ordinal: i32,
-            final_update: i32,
-        ) {
-            let Some(tab_id) = browser.and_then(tab_for) else {
-                return;
-            };
-            // Chromium reports intermediate updates while the search runs; only
-            // the final one carries the settled count.
-            if final_update != 0 {
-                push_event(BrowserEvent::FindResult {
-                    tab_id,
-                    count,
-                    active: active_match_ordinal,
-                });
-            }
-        }
-    }
-}
-
-wrap_request_handler! {
-    struct CefRequestHandler;
-    impl RequestHandler {
-        fn on_before_browse(
-            &self,
-            browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
-            _user_gesture: i32,
-            _is_redirect: i32,
-        ) -> i32 {
-            let Some(request) = request else {
-                return 0;
-            };
-            let url = userfree_string(request.url());
-            // A normal https navigation so Chromium does not treat it as an
-            // external protocol (which needs a user gesture); cancelled here.
-            if !url.starts_with("https://minnextpass.invalid/") {
-                return 0;
-            }
-            let frame_url = frame
-                .map(|frame| userfree_string(frame.url()))
-                .unwrap_or_default();
-            push_event(BrowserEvent::CustomUrl {
-                tab_id: browser.and_then(tab_for),
-                frame_url,
-                url,
-            });
-            1
-        }
-    }
-}
-
-wrap_download_handler! {
-    struct CefDownloadHandler {
-        dir: PathBuf,
-    }
-    impl DownloadHandler {
-        fn can_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            _url: Option<&CefString>,
-            _request_method: Option<&CefString>,
-        ) -> i32 {
-            1
-        }
-
-        fn on_before_download(
-            &self,
-            browser: Option<&mut Browser>,
-            _item: Option<&mut DownloadItem>,
-            suggested_name: Option<&CefString>,
-            callback: Option<&mut BeforeDownloadCallback>,
-        ) -> i32 {
-            let name = suggested_name
-                .map(ToString::to_string)
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "download".to_string());
-            let path = unique_download_path(&self.dir, &name);
-            if let Some(callback) = callback {
-                let path = path.to_str().unwrap_or_default();
-                callback.cont(Some(&CefString::from(path)), 0);
-            }
-            push_event(BrowserEvent::Download(DownloadEvent {
-                tab_id: browser.and_then(tab_for),
-                url: String::new(),
-                file: path.display().to_string(),
-                mime: String::new(),
-                received: 0,
-                total: 0,
-                complete: false,
-                canceled: false,
-                interrupted: false,
-            }));
-            1
-        }
-
-        fn on_download_updated(
-            &self,
-            browser: Option<&mut Browser>,
-            item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
-        ) {
-            let Some(item) = item else {
-                return;
-            };
-            let file = userfree_string(item.full_path());
-            if file.is_empty() {
-                return;
-            }
-            push_event(BrowserEvent::Download(DownloadEvent {
-                tab_id: browser.and_then(tab_for),
-                url: userfree_string(item.url()),
-                file,
-                mime: userfree_string(item.mime_type()),
-                received: item.received_bytes(),
-                total: item.total_bytes(),
-                complete: item.is_complete() != 0,
-                canceled: item.is_canceled() != 0,
-                interrupted: item.is_interrupted() != 0,
-            }));
-        }
-    }
-}
-
-fn userfree_string(value: CefStringUserfreeUtf16) -> String {
-    CefStringUtf16::from(&value).to_string()
-}
-
-fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
-    let sanitized: String = name
-        .chars()
-        .map(|ch| match ch {
-            '/' | '\\' | ':' => '_',
-            _ => ch,
-        })
-        .collect();
-    let name = sanitized.trim();
-    let name = if name.is_empty() { "download" } else { name };
-    let _ = std::fs::create_dir_all(dir);
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let stem = std::path::Path::new(name)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("download");
-    let extension = std::path::Path::new(name)
-        .extension()
-        .and_then(|extension| extension.to_str());
-    for number in 1..1000 {
-        let candidate = match extension {
-            Some(extension) => dir.join(format!("{stem} ({number}).{extension}")),
-            None => dir.join(format!("{stem} ({number})")),
-        };
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    first
-}
-
-wrap_life_span_handler! {
-    struct CefLifeSpanHandler;
-    impl LifeSpanHandler {
-        fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
-            1
-        }
-    }
-}
-
-wrap_load_handler! {
-    struct CefLoadHandler;
-    impl LoadHandler {
-        fn on_loading_state_change(
-            &self,
-            browser: Option<&mut Browser>,
-            is_loading: i32,
-            can_go_back: i32,
-            can_go_forward: i32,
-        ) {
-            let Some(tab_id) = browser.and_then(tab_for) else {
-                return;
-            };
-            update_state(tab_id, |state| {
-                state.is_loading = is_loading != 0;
-                state.can_go_back = can_go_back != 0;
-                state.can_go_forward = can_go_forward != 0;
-            });
-        }
-
-        fn on_load_end(
-            &self,
-            browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _http_status_code: i32,
-        ) {
-            let Some(tab_id) = browser.and_then(tab_for) else {
-                return;
-            };
-            update_state(tab_id, |state| state.is_loading = false);
-            push_event(BrowserEvent::LoadFinished { tab_id });
-        }
-
-        fn on_load_error(
-            &self,
-            browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            error_code: Errorcode,
-            error_text: Option<&CefString>,
-            failed_url: Option<&CefString>,
-        ) {
-            let Some(tab_id) = browser.and_then(tab_for) else {
-                return;
-            };
-            push_event(BrowserEvent::LoadFailed {
-                tab_id,
-                message: format!(
-                    "{error_code:?}: {} ({})",
-                    error_text.map(ToString::to_string).unwrap_or_default(),
-                    failed_url.map(ToString::to_string).unwrap_or_default()
-                ),
-            });
-        }
-    }
-}
-
-wrap_display_handler! {
-    struct CefDisplayHandler;
-    impl DisplayHandler {
-        fn on_address_change(
-            &self,
-            browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            url: Option<&CefString>,
-        ) {
-            let Some(tab_id) = browser.and_then(tab_for) else {
-                return;
-            };
-            let url = url.map(ToString::to_string).unwrap_or_default();
-            update_state(tab_id, |state| state.url = url);
-        }
-
-        fn on_console_message(
-            &self,
-            _browser: Option<&mut Browser>,
-            _level: LogSeverity,
-            message: Option<&CefString>,
-            _source: Option<&CefString>,
-            _line: ::std::os::raw::c_int,
-        ) -> ::std::os::raw::c_int {
-            if let Some(message) = message {
-                tracing::debug!("page console: {message}");
-            }
-            1
-        }
-
-        fn on_title_change(
-            &self,
-            browser: Option<&mut Browser>,
-            title: Option<&CefString>,
-        ) {
-            let Some(tab_id) = browser.and_then(tab_for) else {
-                return;
-            };
-            let title = title.map(ToString::to_string).unwrap_or_default();
-            update_state(tab_id, |state| state.title = title);
-        }
-    }
-}
-
 pub struct CefEngine {
     cache_dir: PathBuf,
     download_dir: PathBuf,
@@ -443,6 +171,15 @@ impl CefEngine {
                 .get(&tab_id)
                 .ok_or(BrowserError::UnknownTab(tab_id))?;
             Ok(with(browser))
+        })
+    }
+
+    fn view_handle(&self, tab_id: TabId) -> Result<*mut std::ffi::c_void, BrowserError> {
+        Self::with_browser(tab_id, |browser| {
+            browser
+                .host()
+                .map(|host| host.window_handle())
+                .unwrap_or(ptr::null_mut())
         })
     }
 }
@@ -574,7 +311,7 @@ impl BrowserEngine for CefEngine {
 
         let mut client = CefClientImpl::new(self.download_dir.clone());
         let url = CefString::from("about:blank");
-        let mut private_context = if private {
+        let private_context = if private {
             self.private_context.as_mut()
         } else {
             None
@@ -588,6 +325,14 @@ impl BrowserEngine for CefEngine {
             private_context,
         )
         .ok_or_else(|| BrowserError::Startup("browser creation returned null".into()))?;
+
+        if let Some(host) = browser.host() {
+            platform_view::enable_autoresize(host.window_handle());
+            tracing::debug!(
+                "cef: tab {tab_id} view {:#x}",
+                host.window_handle() as usize
+            );
+        }
 
         STATES.with(|states| {
             states.borrow_mut().insert(
@@ -670,6 +415,16 @@ impl BrowserEngine for CefEngine {
         })
     }
 
+    fn set_visible(&mut self, tab_id: TabId, visible: bool) -> Result<(), BrowserError> {
+        let handle = self.view_handle(tab_id)?;
+        if visible {
+            platform_view::show_front(handle);
+        }
+        platform_view::set_hidden(handle, !visible);
+        tracing::debug!("cef: tab {tab_id} visible={visible}");
+        Ok(())
+    }
+
     fn execute_script(&mut self, tab_id: TabId, code: &str) -> Result<(), BrowserError> {
         Self::with_browser(tab_id, |browser| {
             if let Some(frame) = browser.main_frame() {
@@ -693,12 +448,10 @@ impl BrowserEngine for CefEngine {
         Ok(())
     }
 
-    fn resize(&mut self, tab_id: TabId, _bounds: ViewRect) -> Result<(), BrowserError> {
-        Self::with_browser(tab_id, |browser| {
-            if let Some(host) = browser.host() {
-                host.was_resized();
-            }
-        })
+    fn resize(&mut self, tab_id: TabId, bounds: ViewRect) -> Result<(), BrowserError> {
+        let handle = self.view_handle(tab_id)?;
+        platform_view::set_frame(handle, bounds);
+        Ok(())
     }
 
     fn take_events(&mut self) -> Vec<BrowserEvent> {

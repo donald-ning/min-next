@@ -171,6 +171,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Limits: main-frame forms only (no subframes), no HTTP basic-auth dialog, no per-site never-save, no external managers (Bitwarden/1Password), no editing or revealing saved passwords; Keychain calls run on the UI thread and a locked keychain may prompt; the in-page bar can be blocked by strict CSP and its look (with the viewer) is unverified.
 - Source split (same day): `main.rs` (3877 lines), `suggestions.rs` (1155) and `storage/lib.rs` (1034) were reorganised into feature modules with no intended behavior change. The app now keeps startup/pump in `main.rs`, feature modules in `types/platform/shell/editor/tabs/tasks/chrome/render/search_panel/task_sheet/find/palette/settings/menu`, and `suggestions/` as `mod/plugins/bangs/calculator/places/tests`; storage keeps its API in `lib.rs` with `schema.rs` and `tests.rs`. The largest file is now `storage/src/lib.rs` at 521 lines (`cef_backend.rs` 509, `search_panel.rs` 483). `verify-m0.sh` starts with a 750-line guard over `crates/**/*.rs`.
 - Verified: `./scripts/verify-m0.sh` passes (3 + 12 + 13 tests, including the new size guard); mock and CEF bundle runs are stable with clean `SIGTERM`. Behavior was not re-verified beyond the existing tests and smoke runs.
+- Persistent views (2026-11-26): `BrowserEngine::set_visible(tab, visible)` hides/shows CEF's Alloy NSView (`BrowserHost::window_handle` + `setHidden:` via objc2); `resize` now sets the NSView frame, and every browser is created with `NSViewWidthSizable | NSViewHeightSizable`. The new `app/src/view_runtime.rs` owns view lifetimes: first activation creates, later switches only toggle visibility, a `Navigate` before creation is remembered as a pending URL and applied once, and the pump polls `view_placement` every 8 ticks (~64 ms) to resize live views. Tab switching, task switching and cross-task moves no longer send `Close` + `Navigate`; deleting a task closes every view it owned. `cef_backend.rs` became `cef_backend/{mod,handlers,platform_view}.rs` (460/287/70 lines) to stay under 750.
+- Verified: `./scripts/verify-m0.sh` passes (7 + 38 + 17 tests, including the new mock visibility/navigation counters and five `ViewRuntime` cases). Scripted CEF runs: (a) open tab 1, set `window.__mn=42` and title `mark42`, open tab 2 (`example.org`), Ctrl+Tab back — logs show `tab 1 visible=false` / `tab 1 visible=true` with only two `view attached` lines, and the title became `seen42`, proving the page was not reloaded; (b) start a second task with ⌘N and return with ⌘[ — marker survived (`task7`) and tab 1 showed/hid without reattaching. A scripted mock run stayed stable. Resize wiring is log-verified only; the visual result and hidden-tab CPU are unverified.
+- Limits: hidden views keep running (no CEF hide notification on macOS/Alloy), so background timers/animations are not throttled; memory grows by one renderer per visited tab; no LRU cap yet; shortcuts missing from the native menu still do not reach GPUI while the page owns first responder.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 
@@ -198,8 +201,8 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - [ ] Visually confirm the embedded CEF view inside the GPUI window
 - [x] Focus handoff: GPUI editors and the page swap AppKit first responder, and ⌘ shortcuts dispatch while the page is focused (macOS, 2026-11-26; verified through debug logs, not visual)
 - [ ] Validate typing, IME, scrolling, resize and DPI for the embedded view
-- [ ] Keep one persistent CEF view per tab (switching currently reloads)
-- [ ] Wire window resize/DPI to the embedded view
+- [x] Keep one persistent CEF view per tab (hide/show instead of close/recreate; 2026-11-26)
+- [x] Wire window resize to the embedded view (polled placement + autoresizing mask; visual/DPI unchecked)
 - [x] Drag-to-reorder tabs and wheel-swipe close
 - [x] Restore closed tab (Shift+Cmd+T) and Min-compatible tab shortcuts
 - [x] Min tab semantics: active-tab click edits, middle-click closes, hover close button
@@ -215,12 +218,12 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 - Window: 1120×760, minimum 560×360, centered.
 - Tab band: 34 px; macOS transparent title bar with traffic lights at (14, 10), 84 px left inset, drag region; tab pills (title + close), "+" button; loading titles end with "…".
 - Toolbar: 36 px; centered 620 px address/search field backed by `gpui_kit::component::input::InputState`; Enter normalizes to a URL or a DuckDuckGo search.
-- Tabs live in the UI (`Vec<TabInfo>`); the engine hosts only the active tab. Switching tabs closes the old CEF view and recreates the new one.
+- Tabs live in the UI (`Vec<TabInfo>`); the engine keeps one CEF view per visited tab. Switching hides the previous NSView and shows the next (`ViewRuntime`) without navigating, so page state and history survive.
 - `src/appkit.rs` (macOS): patches GPUI's `GPUIApplication` with CEF's protocols, creates NSApp through it, and moves AppKit first responder between GPUI's view and the CEF browser view.
 - Keyboard focus: GPUI text fields take first responder from the CEF view when they open; the root keeps a `content_focus` handle so ⌘ bindings dispatch while the page owns input.
 - Implemented since this line was first written: Min-style single title bar, on-demand address/search editor with plugins, tasks, private tabs, command palette, focus mode, settings, bookmarks, `!history`/`!bookmarks`, bang autocomplete/custom bangs, find bar and native menus.
 - Code layout: `main.rs` keeps startup/pump; per-feature modules are listed in `DEVELOPMENT.md` ("Source layout") and must stay at or below 750 lines.
-- Not present: favicons, theme switching, tab close animation, persistent CEF views per tab, download manager.
+- Not present: favicons, theme switching, tab close animation, hidden-tab throttling, download manager.
 
 ### Engine contract (`crates/browser-engine`)
 
@@ -229,9 +232,9 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 | `TabId`, `NavigationState`, `BrowserEvent`             | Events are delivered through `take_events()` after `pump()`              |
 | `BrowserError`                                         | `UnknownTab`, `NotInitialized`, `NotImplemented`, `Startup`              |
 | `ParentView`, `ViewRect`                               | Host view handle (macOS `NSView*`) and DIP rect                          |
-| `BrowserEngine` trait                                  | lifecycle, `pump`, `create_browser(parent, bounds)`, navigation, `find` / `stop_finding`, `set_zoom_level`, `set_focus`, `resize`, `take_events` |
-| `MockBrowserEngine`                                    | In-memory; default backend; synthetic `FindResult` counts over title + URL |
-| `CefEngine` (`--features cef`, macOS)                  | CEF backend: child view, events, navigation, find handler, close, shutdown |
+| `BrowserEngine` trait                                  | lifecycle, `pump`, `create_browser(parent, bounds)`, navigation, `find` / `stop_finding`, `set_zoom_level`, `set_focus`, `set_visible`, `resize`, `take_events` |
+| `MockBrowserEngine`                                    | In-memory; default backend; synthetic `FindResult` counts over title + URL; records visibility and navigation counts |
+| `CefEngine` (`--features cef`, macOS)                  | CEF backend: child view, events, navigation, find handler, hide/show/resize via NSView, close, shutdown |
 
 Mock behaviour to keep in mind when wiring real code against it:
 
@@ -241,13 +244,15 @@ Mock behaviour to keep in mind when wiring real code against it:
 - `find` counts case-insensitive matches in the mock's title + URL and emits `FindResult` immediately; `stop_finding` only validates the tab.
 - `set_zoom_level` records the level per tab (readable through `zoom_level(tab)` for tests); closing the tab drops it.
 - `set_focus` only validates the tab in the mock; CEF forwards it to `CefBrowserHost::SetFocus`.
+- `set_visible` records the flag (`is_visible(tab)` for tests); `navigate` increments `navigation_count(tab)`, which lets tests prove a tab did not reload.
+- `resize` only validates the tab in the mock; CEF sets the NSView frame.
 - Any call for an unknown tab returns `UnknownTab`.
 
 Not in the contract yet (see `TECHNICAL_DESIGN.md` §5.1 and §4.6):
 
 - Explicit key / mouse / wheel forwarding (native subview path relies on AppKit; unverified).
-- Per-tab persistent views (hide/show instead of close/recreate).
-- View resize/DPI sync on window resize.
+- Hidden-view throttling and a live-view LRU cap.
+- DPI-change notification.
 - Profile and multi-window lifecycle.
 
 ## Decision gate

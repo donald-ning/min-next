@@ -153,12 +153,14 @@ pub trait BrowserEngine {
     fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError>;
     /// Gives keyboard focus to the page, or releases it so host UI fields can type.
     fn set_focus(&mut self, tab_id: TabId, focused: bool) -> Result<(), BrowserError>;
+    /// Shows or hides a live browser view without tearing it down, so switching
+    /// tabs keeps page state, history and form input.
+    fn set_visible(&mut self, tab_id: TabId, visible: bool) -> Result<(), BrowserError>;
     /// Runs JavaScript in the page's main frame (reader view).
     fn execute_script(&mut self, tab_id: TabId, code: &str) -> Result<(), BrowserError>;
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
 
-    /// Tell the engine the host view changed size. Resizing the platform view is
-    /// the host's responsibility.
+    /// Repositions an existing browser view after the host view changed size.
     fn resize(&mut self, tab_id: TabId, bounds: ViewRect) -> Result<(), BrowserError>;
 
     /// Drains pending events. Call after `pump`.
@@ -170,6 +172,8 @@ pub struct MockBrowserEngine {
     tabs: std::collections::BTreeMap<TabId, NavigationState>,
     zoom_levels: std::collections::BTreeMap<TabId, f64>,
     scripts: std::collections::BTreeMap<TabId, Vec<String>>,
+    visibility: std::collections::BTreeMap<TabId, bool>,
+    navigations: std::collections::BTreeMap<TabId, u32>,
     events: Vec<BrowserEvent>,
 }
 
@@ -177,6 +181,16 @@ impl MockBrowserEngine {
     /// Last zoom level passed to `set_zoom_level`; lets tests assert the wiring.
     pub fn zoom_level(&self, tab_id: TabId) -> Option<f64> {
         self.zoom_levels.get(&tab_id).copied()
+    }
+
+    /// Last visibility passed to `set_visible`, if any.
+    pub fn is_visible(&self, tab_id: TabId) -> Option<bool> {
+        self.visibility.get(&tab_id).copied()
+    }
+
+    /// Number of `navigate` calls, so tests can prove a tab was not reloaded.
+    pub fn navigation_count(&self, tab_id: TabId) -> u32 {
+        self.navigations.get(&tab_id).copied().unwrap_or(0)
     }
 
     /// Last script passed to `execute_script` for this tab.
@@ -237,6 +251,10 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<(), BrowserError> {
+        self.navigations
+            .entry(tab_id)
+            .and_modify(|count| *count += 1)
+            .or_insert(1);
         let state = self.update(tab_id, |state| {
             state.url = url.to_owned();
             state.title = url.to_owned();
@@ -332,6 +350,14 @@ impl BrowserEngine for MockBrowserEngine {
         Ok(())
     }
 
+    fn set_visible(&mut self, tab_id: TabId, visible: bool) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        self.visibility.insert(tab_id, visible);
+        Ok(())
+    }
+
     fn execute_script(&mut self, tab_id: TabId, code: &str) -> Result<(), BrowserError> {
         self.tabs
             .get(&tab_id)
@@ -350,6 +376,8 @@ impl BrowserEngine for MockBrowserEngine {
             .ok_or(BrowserError::UnknownTab(tab_id))?;
         self.zoom_levels.remove(&tab_id);
         self.scripts.remove(&tab_id);
+        self.visibility.remove(&tab_id);
+        self.navigations.remove(&tab_id);
         Ok(())
     }
 
@@ -469,6 +497,28 @@ mod tests {
             engine.execute_script(9, "x"),
             Err(BrowserError::UnknownTab(9))
         ));
+    }
+
+    #[test]
+    fn mock_tracks_visibility_and_navigations() {
+        let mut engine = MockBrowserEngine::default();
+        engine
+            .create_browser(1, ParentView::NONE, ViewRect::default(), false)
+            .unwrap();
+        assert_eq!(engine.is_visible(1), None);
+        engine.set_visible(1, true).unwrap();
+        engine.set_visible(1, false).unwrap();
+        assert_eq!(engine.is_visible(1), Some(false));
+        engine.navigate(1, "https://example.com").unwrap();
+        engine.navigate(1, "https://example.com/2").unwrap();
+        assert_eq!(engine.navigation_count(1), 2);
+        assert!(matches!(
+            engine.set_visible(9, true),
+            Err(BrowserError::UnknownTab(9))
+        ));
+        engine.close_browser(1).unwrap();
+        assert_eq!(engine.is_visible(1), None);
+        assert_eq!(engine.navigation_count(1), 0);
     }
 
     #[test]

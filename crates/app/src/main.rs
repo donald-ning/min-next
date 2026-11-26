@@ -1,7 +1,7 @@
 use base64::Engine as _;
 #[cfg(all(feature = "cef", target_os = "macos"))]
 use browser_engine::CefEngine;
-use browser_engine::{BrowserError, BrowserEvent, TabId};
+use browser_engine::{BrowserEvent, TabId};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, KeyBinding, Render, Subscription, actions, open_window};
@@ -42,6 +42,7 @@ mod tabs;
 mod task_sheet;
 mod tasks;
 mod types;
+mod view_runtime;
 use crate::menu::build_menus;
 use crate::palette::PaletteCommand;
 use crate::platform::{app_support_dir, make_engine, view_placement, window_options};
@@ -304,10 +305,7 @@ fn main() {
         let task_engine = run_engine.clone();
         let task_commands = run_commands.clone();
         cx.spawn(async move |cx| {
-            let mut active_tab: Option<TabId> = None;
-            let mut attached = false;
-            let mut urls: std::collections::BTreeMap<TabId, String> =
-                std::collections::BTreeMap::new();
+            let mut views = view_runtime::ViewRuntime::default();
 
             let mut tick: u32 = 0;
             #[cfg(debug_assertions)]
@@ -430,7 +428,7 @@ fn main() {
                                 Ok(bytes) => match String::from_utf8(bytes) {
                                     Ok(code) => {
                                         info!("[script] eval {} bytes", code.len());
-                                        if let Some(tab) = active_tab {
+                                        if let Some(tab) = views.active() {
                                             let _ = task_engine.borrow_mut().execute_script(tab, &code);
                                         }
                                     }
@@ -455,21 +453,10 @@ fn main() {
                 for command in queued {
                     match command {
                         Command::Activate { tab } => {
-                            if let Some(previous) = active_tab {
-                                if previous != tab {
-                                    let _ = task_engine.borrow_mut().close_browser(previous);
-                                }
-                            }
-                            active_tab = Some(tab);
-                            attached = false;
+                            views.activate(&mut **task_engine.borrow_mut(), tab);
                         }
                         Command::Navigate { tab, url } => {
-                            urls.insert(tab, url.clone());
-                            if active_tab == Some(tab) && attached {
-                                if let Err(error) = task_engine.borrow_mut().navigate(tab, &url) {
-                                    warn!("navigation failed: {error}");
-                                }
-                            }
+                            views.navigate(&mut **task_engine.borrow_mut(), tab, &url);
                         }
                         Command::Back { tab } => {
                             let _ = task_engine.borrow_mut().go_back(tab);
@@ -535,75 +522,60 @@ fn main() {
                             }
                         }
                         Command::Close { tab } => {
-                            let _ = task_engine.borrow_mut().close_browser(tab);
-                            urls.remove(&tab);
-                            if active_tab == Some(tab) {
-                                active_tab = None;
-                                attached = false;
-                            }
+                            views.close(&mut **task_engine.borrow_mut(), tab);
                         }
                     }
                 }
 
-                if let Some(tab) = active_tab {
-                    if !attached && task_engine.borrow().is_ready() {
-                        let placement = window
-                            .update(cx, |_view, window, _| view_placement(window))
-                            .ok()
-                            .flatten();
-                        if let Some((parent, bounds)) = placement {
-                            let private = entity.update(cx, |shell, _cx| shell.tab_is_private(tab));
-                            let result = task_engine
-                                .borrow_mut()
-                                .create_browser(tab, parent, bounds, private);
-                            match result {
-                                Ok(()) => {
-                                    attached = true;
-                                    // Views are recreated on tab switches; restore
-                                    // Min's per-tab zoom before the page loads.
-                                    let factor =
-                                        entity.update(cx, |shell, _cx| shell.tab_zoom_factor(tab));
-                                    let _ = task_engine
-                                        .borrow_mut()
-                                        .set_zoom_level(tab, zoom_level(factor));
-                                    let editor_open =
-                                        entity.update(cx, |shell, _cx| shell.mode == Mode::Search);
-                                    let _ = task_engine.borrow_mut().set_focus(tab, !editor_open);
-                                    if editor_open {
-                                        #[cfg(all(feature = "cef", target_os = "macos"))]
-                                        let _ = window.update(cx, |_view, window, _cx| {
-                                            appkit::focus_host_view(window)
-                                        });
-                                    } else {
-                                        let _ = window.update(cx, |_view, window, cx| {
-                                            entity.update(cx, |shell, cx| {
-                                                shell.focus_content(window, cx)
-                                            });
-                                        });
-                                    }
-                                    #[cfg(all(feature = "cef", target_os = "macos"))]
-                                    tracing::debug!(
-                                        "focus: attach (editor {editor_open}) → first responder {}",
-                                        appkit::first_responder_name()
-                                    );
-                                    let url = urls
-                                        .get(&tab)
-                                        .cloned()
-                                        .unwrap_or_else(|| "about:blank".to_string());
-                                    info!("tab {tab}: view attached; navigating to {url}");
-                                    if let Err(error) = task_engine.borrow_mut().navigate(tab, &url)
-                                    {
-                                        warn!("navigation failed: {error}");
-                                    }
-                                }
-                                Err(BrowserError::NotInitialized) => {}
-                                Err(error) => {
-                                    warn!("tab {tab}: browser creation failed: {error}");
-                                    attached = true;
-                                }
+                if views.needs_attach() && task_engine.borrow().is_ready() {
+                    let placement = window
+                        .update(cx, |_view, window, _| view_placement(window))
+                        .ok()
+                        .flatten();
+                    if let Some((parent, bounds)) = placement
+                        && let Some(tab) = views.active()
+                        && let Some((url, private)) =
+                            entity.update(cx, |shell, _cx| shell.tab_url_and_private(tab))
+                    {
+                        let factor = entity.update(cx, |shell, _cx| shell.tab_zoom_factor(tab));
+                        let editor_open =
+                            entity.update(cx, |shell, _cx| shell.mode == Mode::Search);
+                        let created = views.ensure(
+                            &mut **task_engine.borrow_mut(),
+                            parent,
+                            bounds,
+                            private,
+                            zoom_level(factor),
+                            editor_open,
+                            &url,
+                        );
+                        if created {
+                            if editor_open {
+                                #[cfg(all(feature = "cef", target_os = "macos"))]
+                                let _ = window.update(cx, |_view, window, _cx| {
+                                    appkit::focus_host_view(window)
+                                });
+                            } else {
+                                let _ = window.update(cx, |_view, window, cx| {
+                                    entity.update(cx, |shell, cx| {
+                                        shell.focus_content(window, cx)
+                                    });
+                                });
                             }
+                            #[cfg(all(feature = "cef", target_os = "macos"))]
+                            tracing::debug!(
+                                "focus: attach (editor {editor_open}) → first responder {}",
+                                appkit::first_responder_name()
+                            );
                         }
                     }
+                }
+
+                if tick % 8 == 0
+                    && let Ok(Some((_, bounds))) =
+                        window.update(cx, |_view, window, _| view_placement(window))
+                {
+                    views.resize_if_changed(&mut **task_engine.borrow_mut(), bounds);
                 }
 
                 let events = task_engine.borrow_mut().take_events();
