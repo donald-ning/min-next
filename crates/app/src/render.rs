@@ -53,6 +53,7 @@ impl Render for Shell {
             .children(self.downloads_panel(cx))
             .children(self.palette_panel(cx))
             .children(self.settings_panel(cx))
+            .children(self.passwords_panel(cx))
             .children(self.focus_warning_modal(cx))
     }
 }

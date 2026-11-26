@@ -25,6 +25,7 @@ pub(crate) enum PaletteCommand {
     ToggleFocus,
     ReaderView,
     Downloads,
+    Passwords,
     Fullscreen,
     TaskSheet,
     NextTask,
@@ -51,6 +52,7 @@ const PALETTE: &[(PaletteCommand, &str, &str)] = &[
     (PaletteCommand::ToggleFocus, "Toggle Focus Mode", ""),
     (PaletteCommand::ReaderView, "Toggle Reader View", "⇧⌘R"),
     (PaletteCommand::Downloads, "Downloads", "⇧⌘J"),
+    (PaletteCommand::Passwords, "Saved Passwords", ""),
     (PaletteCommand::Fullscreen, "Toggle Full Screen", "⌃⌘F"),
     (PaletteCommand::NextTask, "Next Task", "⌘]"),
     (PaletteCommand::PrevTask, "Previous Task", "⌘["),
@@ -163,6 +165,7 @@ impl Shell {
             }
             PaletteCommand::ReaderView => self.toggle_reader(cx),
             PaletteCommand::Downloads => self.toggle_downloads(cx),
+            PaletteCommand::Passwords => self.toggle_passwords(cx),
             PaletteCommand::Fullscreen => window.toggle_fullscreen(),
             PaletteCommand::TaskSheet => self.toggle_overlay(window, cx),
             PaletteCommand::NextTask => self.next_task(window, cx),

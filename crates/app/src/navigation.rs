@@ -77,6 +77,7 @@ impl Shell {
                 self.apply_download(event);
                 return;
             }
+            BrowserEvent::CustomUrl { .. } => return,
         };
         let mut found = None;
         for task in &mut self.tasks {

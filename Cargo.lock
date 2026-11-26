@@ -4327,6 +4327,7 @@ dependencies = [
 name = "min-next-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "browser-engine",
  "gpui-kit",
  "objc2 0.6.5",
@@ -4337,6 +4338,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "url",
 ]
 
 [[package]]

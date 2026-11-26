@@ -83,10 +83,11 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 
 ## 7. 其它已识别但未复刻
 
-- 任务之外的模块：阅读视图（已复刻，见下）、下载（已复刻，见下）、密码管理（未做）。
+- 任务之外的模块：阅读视图、下载、密码管理（均已复刻，见下）。
 - 下载（`js/downloadManager.js`）：CEF `DownloadHandler` 允许下载并写入 `~/Downloads`（重名追加 " (n)"），`DownloadEvent` 上报 url/文件名/已收/总量/完成/取消/中断；界面用标题栏「⤓ n」指示器 + 右侧面板（⇧⌘J / File → Downloads / 命令面板），显示进度文字（`format_size` 与 Min 一样在 >900 字节时换单位）、进行中的进度条、完成后点击打开、⌕ 在 Finder 中显示、失败项 × 移除；Clear/关闭时移除已完成项（Min 在下载栏隐藏时做同样清理）。**部分**：无取消/暂停/续传、保存对话框、拖拽导出或 2 分钟自动隐藏；目录固定为 `~/Downloads`；面板外观未人工确认。
 - 阅读视图（`js/readerView.js`）：⌘⇧R / View 菜单 / 命令面板切换（Min `toggleReaderView` 为 shift+mod+r）。本仓库不加载独立的 `min://reader` 页面，而是注入脚本就地提取：克隆 body、移除 script/style/nav/header/footer/aside 等站点框架，按段落长度给祖先容器打分取最高分容器，正文不足 400 字符则不处理；成功后替换文档并注入 Min 风格的阅读样式（700 px 限宽、衬线正文、图片自适应），`console.log('min-next-reader: …')` 输出诊断。状态按标签记录，再次切换或 ⌘R 重新加载原页面。**部分**：没有 `readerDecision` 的自动进入/域名偏好，未移植 byline/打印/字体控制；正文提取是启发式（非完整 Readability），样式与画面未人工确认；替换文档后阅读页内的前进/后退不可用。
-- 下载、密码管理：`js/downloadManager.js`、`js/places/*` 等。
+- 下载：`js/downloadManager.js`；密码管理：`js/passwordManager/*`、`main/keychainService.js`、`main/viewManager.js`。
+- 密码管理（`passwordCapture.js`、`passwordViewer.js`、`keychainService.js`）：每个 http(s) 页面加载后注入捕获脚本（主框架、非私密标签）。登录表单提交时读取用户名/密码，在页面底部显示「Save password for host?」条（Save / Not now）；Save 通过被取消的 `https://minnextpass.invalid/q/<base64>` 导航把数据交给宿主，宿主用**框架自身 URL** 判定 origin（http/https+host+port），元数据写入 schema v9 的 `passwords` 表，密码经 `security add-generic-password`（stdin 输入两次，避免进程参数泄漏）存入登录 Keychain（service `dev.min-next.passwords:<origin>`，account=用户名）。页面加载后若存在密码框会请求自动填充，宿主只返回该 origin 的条目并执行 `window.minNextPassAutofill(...)` 填充第一个可见的密码表单（用户名+密码并派发 input/change）。设置页「Saved Passwords」或命令面板打开查看器：列出 origin/用户名，× 删除（同时删除 Keychain 条目），Esc 关闭。**部分**：仅主框架表单，无子框架/HTTP Basic 认证对话框/每站「从不保存」/Bitwarden·1Password 等外部管理器；捕获与自动填充依赖注入脚本与 `security` CLI（Keychain 锁定时可能弹窗）；查看器与保存条外观未人工确认；capture 条为页面内 HTML，遵循站点 CSP 可能被拦截。
 - 页面缩放（`js/webviewGestures.js` 的菜单入口，`main/menu.js` 的 accelerators）：每标签 `zoomFactor`，±0.2、0.5–3.0，Actual Size 重置为 1.0；⌘= / ⇧⌘= / ⌘- / ⌘0 与 View 菜单、命令面板均可触发，切换标签或重建视图时重新应用。**部分**：未实现 Cmd+滚轮缩放手势、缩放指示浮层；缩放不跨启动持久化（Min 也不保存），实际画面缩放需人工确认。
 - 查找页面内（`js/findinpage.js` + `css/findinpage.css`）：⌘F / Edit → Find 打开 36 px 查找栏（输入框、`n of m matches`、↑/↓、×），回车/Shift+回车前后切换，Esc 关闭；标签/任务切换、导航、刷新、前进后退、关闭分页视图时结束查找，关闭后焦点还给网页。**部分**：`mod+enter` 的 followLink/activateSelection 与 PDF 查看器的查找路径未移植；查找栏是 GPUI 覆盖层（与建议面板相同的视觉未验证项）。Chromium 对新会话返回 active=0，界面按 Min 习惯显示为「1 of N」。
 - 书签的高级能力（`#tag` 标签与筛选、书签编辑、导入）未做；`!history` / `!bookmarks` 列表已复刻（见 §3）。
@@ -101,5 +102,5 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 1. 建议面板已基本完成：网络即时答案与 DuckDuckGo 远程补全均已落地，任务命令 bang（`!task`/`!movetotask`/`!closetask`/`!nametask`）也已复刻；仍缺截图/书签导入导出/内容拦截等命令 bang，以及 Min 远程补全的站点图标区分与最后活动排序。计算器、内置/自定义 bangs、频次排序、历史、书签、`!history`/`!bookmarks` 均已落地；分组按 Min 的平铺形态不单独实现。
 2. 任务的后续项：私有会话隔离（独立 CEF request context/profile）、关闭历史栈持久化、拖拽插入位置。
 3. 菜单与专注模式的后续项：全屏（⌃⌘F / View 菜单 / 命令面板）、下载、专注模式进入说明均已落地；仍缺隐私、搜索引擎等应用菜单/设置项，以及专注模式进入时的系统原生对话框（本仓库用 GPUI 浮层复刻同一文案）。命令面板已支持 ↑/↓ 选中（环绕）、回车/点击执行，尚无分组与滚动跟随。
-4. 页面级能力：阅读视图与下载均已落地（**部分**）；书签 `#tag` 过滤与内联编辑已落地，仍缺书签导入与标签重命名/整组删除；密码管理未做。
+4. 页面级能力：阅读视图、下载、密码管理均已落地（**部分**）；书签 `#tag` 过滤与内联编辑已落地，仍缺书签导入与标签重命名/整组删除。
 5. 动画细节：标签关闭滑出、编辑框从标签位置展开。

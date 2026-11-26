@@ -349,6 +349,68 @@ fn bookmark_tags_merge_filter_and_rank() {
 }
 
 #[test]
+fn passwords_save_list_and_remove() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.save_password("https://a.example", "alice").unwrap();
+    storage.save_password("https://a.example", "bob").unwrap();
+    storage.save_password("https://a.example", "alice").unwrap();
+    let all = storage.list_passwords().unwrap();
+    assert_eq!(all.len(), 2, "same origin+username is unique");
+    assert_eq!(
+        storage
+            .password_usernames("https://a.example")
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        storage
+            .password_usernames("https://missing.example")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        storage
+            .remove_password("https://a.example", "alice")
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .remove_password("https://a.example", "alice")
+            .unwrap()
+    );
+}
+
+#[test]
+fn migrates_v8_database_with_passwords_table() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("min-next-pass-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{stamp}.db"));
+    let storage = Storage::open(&path).unwrap();
+    drop(storage);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("DROP TABLE passwords; PRAGMA user_version = 8;")
+            .unwrap();
+    }
+    let storage = Storage::open(&path).unwrap();
+    storage.save_password("https://a.example", "alice").unwrap();
+    assert_eq!(storage.list_passwords().unwrap().len(), 1);
+    let version: i32 = storage
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 9);
+    drop(storage);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir(&dir);
+}
+
+#[test]
 fn migrates_v7_database_with_bookmark_tags() {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -373,7 +435,7 @@ fn migrates_v7_database_with_bookmark_tags() {
         .conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, SCHEMA_VERSION);
     let bookmark = storage.bookmark("https://a.example/").unwrap().unwrap();
     assert!(bookmark.tags.is_empty());
     storage

@@ -4,6 +4,17 @@ use crate::{BookmarkEntry, SCHEMA_VERSION, StorageError};
 use rusqlite::Connection;
 use tracing::debug;
 
+pub(crate) const SCHEMA_V9: &str = r#"
+CREATE TABLE IF NOT EXISTS passwords (
+    id INTEGER PRIMARY KEY,
+    origin TEXT NOT NULL,
+    username TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(origin, username)
+);
+CREATE INDEX IF NOT EXISTS idx_passwords_origin ON passwords(origin);
+"#;
+
 pub(crate) const SCHEMA_V8: &str = r#"
 ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
 "#;
@@ -165,6 +176,14 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         transaction.commit()?;
         current = 8;
         debug!("storage: migrated schema to v8 (bookmark tags)");
+    }
+    if current < 9 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V9)?;
+        transaction.pragma_update(None, "user_version", 9)?;
+        transaction.commit()?;
+        current = 9;
+        debug!("storage: migrated schema to v9 (saved passwords)");
     }
     let _ = current;
     Ok(())

@@ -12,7 +12,7 @@ use thiserror::Error;
 mod schema;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 8;
+pub const SCHEMA_VERSION: i32 = 9;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -40,6 +40,15 @@ pub struct BookmarkEntry {
     pub created_at: i64,
     /// Min's bookmark tags (`#tag` filters, `!addbookmark tag …`).
     pub tags: Vec<String>,
+}
+
+/// A saved login. The password itself lives in the macOS Keychain; only the
+/// origin/username metadata is stored here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordEntry {
+    pub origin: String,
+    pub username: String,
+    pub created_at: i64,
 }
 
 /// A tab as persisted in the task workspace.
@@ -572,6 +581,51 @@ impl Storage {
         }
         rows.truncate(limit);
         Ok(rows)
+    }
+
+    pub fn save_password(&self, origin: &str, username: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            r#"
+            INSERT INTO passwords (origin, username, created_at) VALUES (?1, ?2, ?3)
+            ON CONFLICT(origin, username) DO UPDATE SET created_at = excluded.created_at
+            "#,
+            params![origin.trim(), username.trim(), now_epoch()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_passwords(&self) -> Result<Vec<PasswordEntry>, StorageError> {
+        let mut statement = self.conn.prepare(
+            "SELECT origin, username, created_at FROM passwords ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(PasswordEntry {
+                    origin: row.get(0)?,
+                    username: row.get(1)?,
+                    created_at: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn password_usernames(&self, origin: &str) -> Result<Vec<String>, StorageError> {
+        let mut statement = self.conn.prepare(
+            "SELECT username FROM passwords WHERE origin = ?1 ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = statement
+            .query_map(params![origin.trim()], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn remove_password(&self, origin: &str, username: &str) -> Result<bool, StorageError> {
+        let changed = self.conn.execute(
+            "DELETE FROM passwords WHERE origin = ?1 AND username = ?2",
+            params![origin.trim(), username.trim()],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, StorageError> {

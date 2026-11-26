@@ -1,7 +1,7 @@
 //! Suggestion plugin, bang, places and calculator unit tests.
 
 use super::calculator::evaluate_expression;
-use super::places::relative_date;
+use super::places::{item_matches_tags, relative_date};
 use super::*;
 use std::collections::BTreeMap;
 use storage::Storage;

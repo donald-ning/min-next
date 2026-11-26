@@ -22,6 +22,7 @@ impl Shell {
             .as_ref()
             .and_then(|storage| storage.visit_count().ok())
             .unwrap_or(0);
+        self.refresh_passwords();
         cx.notify();
     }
 
@@ -60,6 +61,7 @@ impl Shell {
         }
         let record = self.record_history;
         let entries = self.history_entries;
+        let saved_passwords = self.passwords.len();
         Some(
             div()
                 .id("settings")
@@ -141,6 +143,31 @@ impl Shell {
                                             shell.clear_history(cx)
                                         }))
                                         .child("Clear History"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_size(px(14.)).child("Saved Passwords"))
+                                .child(
+                                    div()
+                                        .id("open-passwords")
+                                        .cursor_pointer()
+                                        .h(px(26.))
+                                        .px(px(12.))
+                                        .rounded(px(6.))
+                                        .bg(rgb(0xf2f2f2))
+                                        .hover(|style| style.bg(rgb(0xe9e9e9)))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(13.))
+                                        .on_click(cx.listener(|shell, _, _window, cx| {
+                                            shell.close_settings(cx);
+                                            shell.toggle_passwords(cx);
+                                        }))
+                                        .child(format!("Manage ({})", saved_passwords)),
                                 ),
                         )
                         .child(

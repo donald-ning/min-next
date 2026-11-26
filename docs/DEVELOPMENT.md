@@ -47,6 +47,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `reader.rs` | reader-view extraction script, per-tab reader state and toggle |
 | `downloads.rs` | download events, panel, size formatting and open/reveal actions |
 | `bookmarks.rs` | `#tag` filter chips and the inline bookmark tag editor |
+| `password.rs` | login capture/autofill script, Keychain helpers and the viewer panel |
 | `remote.rs` | shared ureq GET, DuckDuckGo autocomplete fetch/parse and its debounced request |
 | `task_sheet.rs` | full-window task sheet |
 | `find.rs` / `palette.rs` / `settings.rs` / `menu.rs` | find bar, palette, settings sheet, menus/focus mode |
@@ -54,7 +55,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
-Tests live in all three crates: 6 in `browser-engine` (mock contract incl. synthetic find, zoom storage, page focus and script recording), 30 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection) and 15 in `storage` (schema migrations incl. v7→v8, workspace round-trip, history/bookmark listing, tag merge/filter/ranking).
+Tests live in all three crates: 6 in `browser-engine` (mock contract incl. synthetic find, zoom storage, page focus and script recording), 33 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
 
 ## Updating dependencies
 
@@ -67,7 +68,7 @@ cargo update                      # move Cargo.lock to the latest compatible ver
 cargo run -p min-next-app         # confirm the window still opens
 ```
 
-`cargo update` only moves within the semver ranges of the manifests. Packages it prints as `Unchanged X (available: Y)` are held back by another crate's requirement and cannot be bumped without changing that crate. Last refreshed 2026-11-26: `gpui-kit` 0.11.0, `anyhow` 1.0.105, `thiserror` 2.0.21, `tracing` 0.1.44, `tracing-subscriber` 0.3.23, `serde` 1.0.229, `serde_json` 1.0.154, `ureq` 3.5.2 (rustls/ring, gzip, webpki roots; no cookies).
+`cargo update` only moves within the semver ranges of the manifests. Packages it prints as `Unchanged X (available: Y)` are held back by another crate's requirement and cannot be bumped without changing that crate. Last refreshed 2026-11-26: `gpui-kit` 0.11.0, `anyhow` 1.0.105, `thiserror` 2.0.21, `tracing` 0.1.44, `tracing-subscriber` 0.3.23, `serde` 1.0.229, `serde_json` 1.0.154, `ureq` 3.5.2 (rustls/ring, gzip, webpki roots; no cookies), `url` 2.5.9, `base64` 0.22.1.
 
 A GPUI / GPUI Kit bump is a UI change, not just a dependency change: re-run the app and check the window after it.
 

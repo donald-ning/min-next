@@ -1,6 +1,7 @@
+use base64::Engine as _;
 #[cfg(all(feature = "cef", target_os = "macos"))]
 use browser_engine::CefEngine;
-use browser_engine::{BrowserError, TabId};
+use browser_engine::{BrowserError, BrowserEvent, TabId};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, KeyBinding, Render, Subscription, actions, open_window};
@@ -28,6 +29,7 @@ mod instant;
 mod menu;
 mod navigation;
 mod palette;
+mod password;
 mod platform;
 mod reader;
 mod remote;
@@ -128,6 +130,9 @@ pub(crate) struct Shell {
     pending_add_tag: bool,
     /// The bookmark editor closed; refocus the address field on the next tick.
     pending_focus_input: bool,
+    /// Saved logins (metadata only; secrets live in the Keychain) and the panel.
+    passwords: Vec<storage::PasswordEntry>,
+    passwords_open: bool,
     /// DuckDuckGo search completions for the current editor text.
     remote_suggestions: Vec<String>,
     remote_query: String,
@@ -420,6 +425,20 @@ fn main() {
                                 entity.update(cx, |shell, cx| shell.focus_location(window, cx));
                             });
                         }
+                        devscript::Step::Eval(payload) => {
+                            match base64::engine::general_purpose::STANDARD.decode(&payload) {
+                                Ok(bytes) => match String::from_utf8(bytes) {
+                                    Ok(code) => {
+                                        info!("[script] eval {} bytes", code.len());
+                                        if let Some(tab) = active_tab {
+                                            let _ = task_engine.borrow_mut().execute_script(tab, &code);
+                                        }
+                                    }
+                                    Err(_) => info!("[script] eval payload is not UTF-8"),
+                                },
+                                Err(error) => info!("[script] bad eval payload: {error}"),
+                            }
+                        }
                         devscript::Step::Sleep(ms) => info!("[script] sleep {ms} ms"),
                         devscript::Step::Quit => {
                             info!("[script] quit");
@@ -591,6 +610,46 @@ fn main() {
                 if !events.is_empty() {
                     for event in &events {
                         tracing::debug!("browser event: {event:?}");
+                        match event {
+                            BrowserEvent::CustomUrl {
+                                tab_id,
+                                frame_url,
+                                url,
+                            } => {
+                                if let Some(query) = password::decode_query(url) {
+                                    match query.action.as_str() {
+                                        "request" => {
+                                            let script = entity.update(cx, |shell, _cx| {
+                                                shell.autofill_script(frame_url)
+                                            });
+                                            if let (Some(script), Some(tab)) = (script, tab_id) {
+                                                let _ = task_engine
+                                                    .borrow_mut()
+                                                    .execute_script(*tab, &script);
+                                            }
+                                        }
+                                        "capture" => {
+                                            entity.update(cx, |shell, _cx| {
+                                                shell.capture_password(frame_url, &query)
+                                            });
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            BrowserEvent::LoadFinished { tab_id } => {
+                                if let Some((url, private)) = entity.update(cx, |shell, _cx| {
+                                    shell.tab_url_and_private(*tab_id)
+                                }) && !private
+                                    && (url.starts_with("http://") || url.starts_with("https://"))
+                                {
+                                    let _ = task_engine
+                                        .borrow_mut()
+                                        .execute_script(*tab_id, password::SCRIPT);
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     let _ = entity.update(cx, |shell, cx| {
                         for event in events {

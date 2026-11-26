@@ -301,6 +301,10 @@ impl Shell {
             self.close_bookmark_editor(cx);
             return;
         }
+        if self.passwords_open {
+            self.close_passwords(cx);
+            return;
+        }
         if self.find_open {
             self.close_find(cx);
             return;

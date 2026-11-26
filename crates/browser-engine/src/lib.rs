@@ -75,6 +75,12 @@ pub enum BrowserEvent {
     },
     /// A download started or progressed. `file` is the absolute target path.
     Download(DownloadEvent),
+    /// A canceled `minnextpass://` navigation from a page (origin = frame URL).
+    CustomUrl {
+        tab_id: Option<TabId>,
+        frame_url: String,
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

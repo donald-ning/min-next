@@ -83,6 +83,10 @@ wrap_client! {
             Some(CefDownloadHandler::new(self.download_dir.clone()))
         }
 
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(CefRequestHandler::new())
+        }
+
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(CefLoadHandler::new())
         }
@@ -121,6 +125,39 @@ wrap_find_handler! {
                     active: active_match_ordinal,
                 });
             }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct CefRequestHandler;
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            let Some(request) = request else {
+                return 0;
+            };
+            let url = userfree_string(request.url());
+            // A normal https navigation so Chromium does not treat it as an
+            // external protocol (which needs a user gesture); cancelled here.
+            if !url.starts_with("https://minnextpass.invalid/") {
+                return 0;
+            }
+            let frame_url = frame
+                .map(|frame| userfree_string(frame.url()))
+                .unwrap_or_default();
+            push_event(BrowserEvent::CustomUrl {
+                tab_id: browser.and_then(tab_for),
+                frame_url,
+                url,
+            });
+            1
         }
     }
 }

@@ -252,6 +252,8 @@ impl Shell {
             tag_input,
             pending_add_tag: false,
             pending_focus_input: false,
+            passwords: Vec::new(),
+            passwords_open: false,
             remote_suggestions: Vec::new(),
             remote_query: String::new(),
             remote_generation: 0,

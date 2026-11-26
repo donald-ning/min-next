@@ -15,6 +15,9 @@ pub(crate) enum Step {
     Type(String),
     /// Same code path as clicking the active tab (Min's editor gesture).
     FocusLocation,
+    /// Run JavaScript in the active tab (`eval:<base64>` to keep the parser
+    /// simple); used for page-level probes.
+    Eval(String),
     Sleep(u32),
     Quit,
 }
@@ -56,7 +59,9 @@ fn parse(source: &str) -> Option<Vec<Step>> {
         if part.is_empty() {
             continue;
         }
-        if let Some(text) = part.strip_prefix("type:") {
+        if let Some(text) = part.strip_prefix("eval:") {
+            steps.push(Step::Eval(text.to_string()));
+        } else if let Some(text) = part.strip_prefix("type:") {
             steps.push(Step::Type(text.to_string()));
         } else if let Some(ms) = part.strip_prefix("sleep:") {
             steps.push(Step::Sleep(ms.parse().ok()?));
@@ -101,6 +106,10 @@ mod tests {
         assert_eq!(
             parse("focus-location;sleep:200"),
             Some(vec![Step::FocusLocation, Step::Sleep(200)])
+        );
+        assert_eq!(
+            parse("eval:Y29uc29sZS5sb2coMSk="),
+            Some(vec![Step::Eval("Y29uc29sZS5sb2coMSk=".into())])
         );
         assert_eq!(parse("sleep:oops"), None);
     }
