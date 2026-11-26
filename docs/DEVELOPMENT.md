@@ -45,6 +45,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `search_panel.rs` | suggestion panel, bang autocomplete, `!history`/`!bookmarks` |
 | `instant.rs` | DuckDuckGo instant-answer fetch/parse and the generation-guarded request |
 | `reader.rs` | reader-view extraction script, per-tab reader state and toggle |
+| `downloads.rs` | download events, panel, size formatting and open/reveal actions |
 | `remote.rs` | shared ureq GET, DuckDuckGo autocomplete fetch/parse and its debounced request |
 | `task_sheet.rs` | full-window task sheet |
 | `find.rs` / `palette.rs` / `settings.rs` / `menu.rs` | find bar, palette, settings sheet, menus/focus mode |
@@ -52,7 +53,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
-Tests live in all three crates: 6 in `browser-engine` (mock contract incl. synthetic find, zoom storage, page focus and script recording), 25 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
+Tests live in all three crates: 6 in `browser-engine` (mock contract incl. synthetic find, zoom storage, page focus and script recording), 27 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
 
 ## Updating dependencies
 

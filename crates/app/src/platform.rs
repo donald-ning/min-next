@@ -47,7 +47,7 @@ pub(crate) fn titlebar_options() -> TitlebarOptions {
 pub(crate) fn make_engine() -> Box<dyn BrowserEngine> {
     #[cfg(all(feature = "cef", target_os = "macos"))]
     {
-        let mut engine = CefEngine::new(cef_cache_dir());
+        let mut engine = CefEngine::new(cef_cache_dir(), downloads_dir());
         // libcef registers the Cr* app protocols while loading, so the framework
         // must be loaded before NSApp is patched.
         if let Err(error) = engine.load_framework() {
@@ -71,6 +71,15 @@ pub(crate) fn app_support_dir() -> std::path::PathBuf {
 #[cfg(all(feature = "cef", target_os = "macos"))]
 pub(crate) fn cef_cache_dir() -> std::path::PathBuf {
     app_support_dir().join("cef")
+}
+
+/// Where CEF saves downloads (Min uses the OS Downloads folder).
+#[cfg(all(feature = "cef", target_os = "macos"))]
+pub(crate) fn downloads_dir() -> std::path::PathBuf {
+    match std::env::var_os("HOME") {
+        Some(home) => std::path::PathBuf::from(home).join("Downloads"),
+        None => std::env::temp_dir(),
+    }
 }
 
 pub(crate) fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRect)> {

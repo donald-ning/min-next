@@ -5,8 +5,8 @@ use crate::chrome::menu_row;
 use crate::types::*;
 use crate::{
     CloseTab, FindInPage, FocusLocation, NewPrivateTab, NewTab, NewTask, OpenPalette, OpenSettings,
-    QuitApp, ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode,
-    ToggleFullscreen, ToggleReaderView, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
+    QuitApp, ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleDownloads,
+    ToggleFocusMode, ToggleFullscreen, ToggleReaderView, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
 };
 use gpui_kit::FontWeight;
 use gpui_kit::prelude::*;
@@ -32,6 +32,7 @@ pub(crate) fn build_menus(focus_mode: bool) -> Vec<Menu> {
             MenuItem::action("Reload", ReloadPage),
             MenuItem::action("Close Tab", CloseTab),
             MenuItem::separator(),
+            MenuItem::action("Downloads", ToggleDownloads),
             MenuItem::action("Command Palette", OpenPalette),
             MenuItem::action("Settings…", OpenSettings),
         ]),
@@ -154,7 +155,12 @@ impl Shell {
                     shell.set_focus_mode(enabled, cx);
                 }))
                 .into_any_element(),
-            menu_row("menu-quit", "Quit Min-Next", "⌘Q")
+            menu_row("menu-downloads", "Downloads", "⇧⌘J")
+                .on_click(cx.listener(|shell, _, _window, cx| {
+                    shell.toggle_downloads(cx);
+                }))
+                .into_any_element(),
+            menu_row("menu-quit", "Quit Min Next", "⌘Q")
                 .on_click(cx.listener(|shell, _, _window, cx| {
                     shell.menu_open = false;
                     cx.quit();

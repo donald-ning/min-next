@@ -222,6 +222,32 @@ impl Shell {
                         cx.listener(|shell, _, window, cx| shell.toggle_overlay(window, cx)),
                     ));
                 }
+                if !self.downloads.is_empty() {
+                    let active = self.active_downloads();
+                    let label = if active > 0 {
+                        format!("⤓ {active}")
+                    } else {
+                        "⤓".to_string()
+                    };
+                    actions = actions.child(
+                        div()
+                            .id("downloads")
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(28.))
+                            .px(px(7.))
+                            .rounded(px(6.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT))
+                            .hover(|style| style.bg(rgb(HOVER_BG)))
+                            .on_click(
+                                cx.listener(|shell, _, _window, cx| shell.toggle_downloads(cx)),
+                            )
+                            .child(label),
+                    );
+                }
                 actions = actions.child(
                     icon_button("menu", "⋯")
                         .text_size(px(18.))

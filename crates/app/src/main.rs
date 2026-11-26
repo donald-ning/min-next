@@ -18,6 +18,7 @@ mod appkit;
 mod chrome;
 #[cfg(debug_assertions)]
 mod devscript;
+mod downloads;
 mod editor;
 mod find;
 #[cfg(target_os = "macos")]
@@ -40,9 +41,9 @@ mod tasks;
 mod types;
 use crate::menu::build_menus;
 use crate::palette::PaletteCommand;
-#[cfg(all(feature = "cef", target_os = "macos"))]
-use crate::platform::cef_cache_dir;
 use crate::platform::{app_support_dir, make_engine, view_placement, window_options};
+#[cfg(all(feature = "cef", target_os = "macos"))]
+use crate::platform::{cef_cache_dir, downloads_dir};
 use crate::types::*;
 
 actions!([
@@ -85,6 +86,7 @@ actions!([
     ToggleFocusMode,
     ToggleFullscreen,
     ToggleReaderView,
+    ToggleDownloads,
     QuitApp
 ]);
 pub(crate) struct Shell {
@@ -113,6 +115,9 @@ pub(crate) struct Shell {
     instant_generation: u64,
     /// Tabs currently showing the injected reader view.
     reader_tabs: std::collections::BTreeSet<TabId>,
+    /// Downloads seen from the engine and whether the panel is open.
+    downloads: Vec<downloads::DownloadEntry>,
+    downloads_open: bool,
     /// DuckDuckGo search completions for the current editor text.
     remote_suggestions: Vec<String>,
     remote_query: String,
@@ -166,7 +171,7 @@ fn main() {
     // no NSApp, no GPUI. Handle them before any other startup work.
     #[cfg(all(feature = "cef", target_os = "macos"))]
     if std::env::args().any(|arg| arg.starts_with("--type=")) {
-        CefEngine::new(cef_cache_dir()).helper_process();
+        CefEngine::new(cef_cache_dir(), downloads_dir()).helper_process();
     }
 
     // Order matters: load libcef (it registers the Cr* protocols), patch GPUI's
@@ -263,6 +268,7 @@ fn main() {
             // Min's macOS fullscreen accelerator (View → Toggle Full Screen).
             KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
             KeyBinding::new("shift-cmd-r", ToggleReaderView, None),
+            KeyBinding::new("shift-cmd-j", ToggleDownloads, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),

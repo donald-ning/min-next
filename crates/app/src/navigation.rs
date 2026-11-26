@@ -73,6 +73,10 @@ impl Shell {
             BrowserEvent::NavigationChanged { tab_id, state } => (tab_id, Some(state)),
             BrowserEvent::LoadFinished { tab_id } => (tab_id, None),
             BrowserEvent::LoadFailed { .. } => return,
+            BrowserEvent::Download(event) => {
+                self.apply_download(event);
+                return;
+            }
         };
         let mut found = None;
         for task in &mut self.tasks {

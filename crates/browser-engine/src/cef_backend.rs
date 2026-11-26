@@ -9,7 +9,8 @@
 //!   processes exit from `initialize()` after `execute_process`.
 
 use crate::{
-    BrowserEngine, BrowserError, BrowserEvent, NavigationState, ParentView, TabId, ViewRect,
+    BrowserEngine, BrowserError, BrowserEvent, DownloadEvent, NavigationState, ParentView, TabId,
+    ViewRect,
 };
 use cef::args::Args;
 use cef::*;
@@ -70,10 +71,16 @@ wrap_browser_process_handler! {
 }
 
 wrap_client! {
-    struct CefClientImpl;
+    struct CefClientImpl {
+        download_dir: PathBuf,
+    }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(CefLifeSpanHandler::new())
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(CefDownloadHandler::new(self.download_dir.clone()))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
@@ -116,6 +123,116 @@ wrap_find_handler! {
             }
         }
     }
+}
+
+wrap_download_handler! {
+    struct CefDownloadHandler {
+        dir: PathBuf,
+    }
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> i32 {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            browser: Option<&mut Browser>,
+            _item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> i32 {
+            let name = suggested_name
+                .map(ToString::to_string)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "download".to_string());
+            let path = unique_download_path(&self.dir, &name);
+            if let Some(callback) = callback {
+                let path = path.to_str().unwrap_or_default();
+                callback.cont(Some(&CefString::from(path)), 0);
+            }
+            push_event(BrowserEvent::Download(DownloadEvent {
+                tab_id: browser.and_then(tab_for),
+                url: String::new(),
+                file: path.display().to_string(),
+                mime: String::new(),
+                received: 0,
+                total: 0,
+                complete: false,
+                canceled: false,
+                interrupted: false,
+            }));
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            browser: Option<&mut Browser>,
+            item: Option<&mut DownloadItem>,
+            _callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = item else {
+                return;
+            };
+            let file = userfree_string(item.full_path());
+            if file.is_empty() {
+                return;
+            }
+            push_event(BrowserEvent::Download(DownloadEvent {
+                tab_id: browser.and_then(tab_for),
+                url: userfree_string(item.url()),
+                file,
+                mime: userfree_string(item.mime_type()),
+                received: item.received_bytes(),
+                total: item.total_bytes(),
+                complete: item.is_complete() != 0,
+                canceled: item.is_canceled() != 0,
+                interrupted: item.is_interrupted() != 0,
+            }));
+        }
+    }
+}
+
+fn userfree_string(value: CefStringUserfreeUtf16) -> String {
+    CefStringUtf16::from(&value).to_string()
+}
+
+fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
+    let sanitized: String = name
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' => '_',
+            _ => ch,
+        })
+        .collect();
+    let name = sanitized.trim();
+    let name = if name.is_empty() { "download" } else { name };
+    let _ = std::fs::create_dir_all(dir);
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let stem = std::path::Path::new(name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("download");
+    let extension = std::path::Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str());
+    for number in 1..1000 {
+        let candidate = match extension {
+            Some(extension) => dir.join(format!("{stem} ({number}).{extension}")),
+            None => dir.join(format!("{stem} ({number})")),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    first
 }
 
 wrap_life_span_handler! {
@@ -229,6 +346,7 @@ wrap_display_handler! {
 
 pub struct CefEngine {
     cache_dir: PathBuf,
+    download_dir: PathBuf,
     started: bool,
     /// Shared in-memory request context for every private tab of this run.
     private_context: Option<RequestContext>,
@@ -236,9 +354,10 @@ pub struct CefEngine {
 }
 
 impl CefEngine {
-    pub fn new(cache_dir: PathBuf) -> Self {
+    pub fn new(cache_dir: PathBuf, download_dir: PathBuf) -> Self {
         Self {
             cache_dir,
+            download_dir,
             started: false,
             private_context: None,
             _loader: None,
@@ -416,7 +535,7 @@ impl BrowserEngine for CefEngine {
             tracing::info!("cef: in-memory private request context created");
         }
 
-        let mut client = CefClientImpl::new();
+        let mut client = CefClientImpl::new(self.download_dir.clone());
         let url = CefString::from("about:blank");
         let mut private_context = if private {
             self.private_context.as_mut()

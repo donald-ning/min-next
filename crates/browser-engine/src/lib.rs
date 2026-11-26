@@ -73,6 +73,21 @@ pub enum BrowserEvent {
         count: i32,
         active: i32,
     },
+    /// A download started or progressed. `file` is the absolute target path.
+    Download(DownloadEvent),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadEvent {
+    pub tab_id: Option<TabId>,
+    pub url: String,
+    pub file: String,
+    pub mime: String,
+    pub received: i64,
+    pub total: i64,
+    pub complete: bool,
+    pub canceled: bool,
+    pub interrupted: bool,
 }
 
 #[derive(Debug, Error)]
