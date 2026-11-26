@@ -40,8 +40,9 @@ impl Shell {
         {
             return;
         }
+        // An empty list can precede the real icon on the same page; leave the
+        // origin unmarked so the next callback can still load it.
         let Some(icon) = urls.into_iter().find(|url| !url.trim().is_empty()) else {
-            self.favicon_missing.insert(origin);
             return;
         };
         let Some(icon_url) = resolve_icon_url(&page, &icon) else {
