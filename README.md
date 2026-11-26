@@ -40,7 +40,7 @@ You get a 1120×760 window (minimum 560×360) with Min-style chrome in a single 
 - Search mode (Cmd+L, "≡", or a new tab): the address/search field replaces the tabs and a suggestion panel drops below it, listing session URLs, a search row and a preview card.
 - Enter navigates; text with a scheme is used as-is, text containing a dot and no spaces becomes `https://…`, anything else becomes a DuckDuckGo search.
 - Shortcuts mirror Min's key map (`js/util/keyMap.js`): Cmd+T/W, Shift+Cmd+T restore, Cmd+L or Cmd+K location (selects all), Cmd+1–8, Cmd+9 last tab, Shift+Cmd+9 first tab, Ctrl+Tab / Ctrl+Shift+Tab, Option+Cmd+←/→, Cmd+←/→ back/forward, Cmd+R or F5, Esc close-editor-or-stop.
-- Min tab semantics: clicking the active tab opens the editor, middle-click closes a tab, and the close button appears on hover.
+- Min tab semantics: clicking the active tab opens the editor, middle-click or a downward wheel swipe closes a tab, the close button appears on hover, and tabs can be dragged to reorder (Option+Shift+Cmd+←/→ also moves the active tab). Clicking the page area dismisses the editor.
 - The mock engine answers immediately, so tab titles update without any web content.
 
 Logging goes to stdout at `info` level; `RUST_LOG=debug` also logs browser events.
@@ -56,7 +56,7 @@ python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
 
 The bundled app renders real pages in the area below the chrome (verified: `https://example.com/` loads with title "Example Domain"). macOS requires this bundle layout; running the bare binary fails because CEF cannot find `icudtl.dat`. The bundle copies the CEF framework and creates one Helper app per child-process type (~434 MB).
 
-Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page); suggestions only cover pages open in this session; tabs cannot be dragged or closed by wheel swipe; tasks, focus mode and page-click-to-dismiss are not implemented; input/focus/IME/resize/DPI inside the web view are unverified. `docs/MIN-INTERACTION.md` tracks each behaviour against Min's source.
+Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page); suggestions only cover pages open in this session; tasks, focus mode and tab-close animations are not implemented; input/focus/IME/resize/DPI inside the web view are unverified. `docs/MIN-INTERACTION.md` tracks each behaviour against Min's source.
 
 ## Dependencies
 

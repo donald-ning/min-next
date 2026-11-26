@@ -270,8 +270,8 @@ gpui-kit = "0.11"
 
 **当前实现（2026-11-26，第二轮）**
 
-- 已有：单行标题栏；平铺标签（点击激活标签进入编辑、中键关闭、悬停显示关闭按钮、加载态「…」）；后退按钮；地址/搜索栏按需浮现（Cmd+L / Cmd+K，全选当前 URL）；建议面板（空查询列出打开的标签，有查询时匹配 URL/标题 + 搜索行 + 预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；Min 键位表（Cmd+1–9、Shift+Cmd+9、Ctrl+Tab / Ctrl+Shift+Tab、Option+Cmd+←/→、Shift+Cmd+[/]、Shift+Cmd+T、Cmd+←/→、Cmd+R/F5、Esc）。
-- 缺口：标签拖动排序、滚轮关闭、favicon、任务组、命令面板、专注模式、深浅色切换、持久化历史与书签建议、页面点击关闭编辑框（清单见 `docs/MIN-INTERACTION.md`）。
+- 已有：单行标题栏；平铺标签（点击激活标签进入编辑、中键关闭、滚轮关闭、拖动排序、悬停显示关闭按钮、加载态「…」）；后退按钮；地址/搜索栏按需浮现（Cmd+L / Cmd+K，全选当前 URL）；建议面板（空查询列出打开的标签，有查询时匹配 URL/标题 + 搜索行 + 预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；Min 键位表（Cmd+1–9、Shift+Cmd+9、Ctrl+Tab / Ctrl+Shift+Tab、Option+Cmd+←/→、Shift+Cmd+[/]、Shift+Cmd+T、Cmd+←/→、Cmd+R/F5、Esc）。
+- 缺口：favicon、标签关闭动画、任务组、命令面板、专注模式、深浅色切换、持久化历史与书签建议（清单见 `docs/MIN-INTERACTION.md`）。
 - 引擎侧限制：只保留活动标签的 CEF 视图，切换标签会关闭并重建浏览器（页面重新加载）；窗口 resize 未通知引擎。
 
 **视觉 token（当前实现值）**

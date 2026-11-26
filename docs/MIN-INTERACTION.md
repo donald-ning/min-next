@@ -19,6 +19,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 | 跳到第一个标签 | `shift+mod+9` | 已复刻 |
 | 下一个标签 | `ctrl+tab`、`option+mod+right`、`shift+mod+]`、`shift+mod+pagedown` | 已复刻 |
 | 上一个标签 | `ctrl+shift+tab`、`option+mod+left`、`shift+mod+[`、`shift+mod+pageup` | 已复刻 |
+| 标签左移 / 右移 | `option+shift+mod+left` / `option+shift+mod+right` | 已复刻 |
 | 后退 / 前进 | `mod+left` / `mod+right` | 已复刻 |
 | 刷新 | `mod+r`、`f5` | 已复刻 |
 | 停止 / 关闭编辑框 | `esc` | 已复刻（编辑框打开时先关闭，否则停止加载） |
@@ -33,8 +34,8 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 点击非当前标签 → 切换；**点击当前标签 → 打开该标签的编辑框**（源码 98–105 行）。本仓库已复刻。
 - 中键点击标签 → 关闭（`auxclick`，107–112 行）。本仓库已复刻（`on_mouse_down(Middle)`）。
 - 关闭按钮默认隐藏，悬停时才显示（`css/tabBar.css` 的 `.tab-item:hover .tab-close-button`）。本仓库已复刻（hover 状态驱动）。
-- 标签上滚轮上滑（`deltaY > 65`、无修饰键）→ 带动画关闭，900 ms 内去重（113–133 行）。**未做**。
-- 拖动排序基于 dragula（246 行起）。**未做**。
+- 标签上滚轮上滑（`deltaY > 65`、无修饰键）→ 关闭，900 ms 内去重（113–133 行）。已复刻：像素增量 > 65（行增量 > 3），无修饰键才触发，无动画。
+- 拖动排序基于 dragula（246 行起）：拖起标签放到目标标签位置，激活标签保持不变。已复刻（gpui `on_drag` / `on_drop`，拖动时显示标签胶囊预览）。
 - 标签内容：左侧图标/关闭按钮、标题、URL 元素；非激活标签隐藏不安全图标。**部分**（只有标题）。
 - 关闭标签进入任务级“关闭历史”栈，供 `restoreTab` 回退（`defaultKeybindings.js` 89–105 行）。本仓库已复刻为应用级栈。
 
@@ -45,7 +46,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 输入即出建议；**空查询也展示结果**（`showResults('')`，45–51 行）。本仓库**部分**：空查询列出当前打开的标签（没有历史数据库与 top sites）。
 - 建议来自插件流水线：places（历史/书签）、search suggestions、instant answers、bangs、calculator 等（`js/searchbar/*Plugin.js`）。**未做**：本仓库只有“会话内标签 + 单条搜索行 + 预览卡”。
 - 回车打开选中项：优先使用自动补全项的原始文本（114–119 行）。本仓库**部分**：无行内自动补全，直接打开输入内容。
-- 点击网页区域关闭编辑框（132–134 行）。**未做**（CEF 子视图会吞掉点击）。
+- 点击网页区域关闭编辑框（132–134 行）。已复刻：编辑模式下在标题栏以下铺一层透明遮罩，点击即关闭；CEF 页面在编辑模式下不可交互，与 Min 的 placeholder 行为一致。
 - Esc 关闭编辑框（`defaultKeybindings.js` esc 分支）。本仓库已复刻。
 
 ## 4. 新建标签（`js/browserUI.js` 35–62 行）
@@ -67,11 +68,14 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - 查找页面内、缩放、下载、书签、历史查看器、密码管理：`js/findinpage.js`、`js/downloadManager.js`、`js/places/*` 等。
 - 页面占位层与编辑动画（tabEditor 54–71 行）。
 - 标签滚动区域的自适应收缩（`tabBar.handleSizeChange`）。
+- 关闭标签的滑出动画（`translateY(-100%)` + 150 ms 延迟）。
 
 ## 7. 后续优先级建议
 
-1. 拖动排序 + 滚轮关闭（标签栏手势完整性）。
-2. 页面点击关闭编辑框（需要 CEF 侧把点击事件转回宿主，或宿主在编辑模式加透明遮罩层）。
-3. 历史/书签搜索与插件化建议面板（依赖 `storage` 落地）。
-4. 任务模型与 `mod+n` / 任务切换键。
-5. 专注模式与菜单驱动的开关。
+已完成的标签手势（拖动排序、滚轮关闭、编辑模式遮罩）不再列为待办。剩余按依赖顺序：
+
+1. 历史/书签搜索与插件化建议面板（依赖 `storage` 落地；对应 `js/searchbar/*Plugin.js`）。
+2. 任务模型与 `mod+n` / `option+shift+mod+1–9` 任务切换键（`js/tabState/task.js`、`js/taskOverlay/*`）。
+3. 专注模式与菜单驱动的开关（`js/focusMode.js`；菜单本身尚未实现）。
+4. 阅读视图、查找、缩放、下载等页面级能力。
+5. 动画细节：标签关闭滑出、编辑框从标签位置展开。

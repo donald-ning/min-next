@@ -9,7 +9,7 @@ use gpui_kit::point;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Entity, FontWeight, KeyBinding, MouseButton, Render,
-    Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
+    ScrollEvent, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
     WindowOptions, actions, div, open_window, px, rgb, size,
 };
 use std::cell::RefCell;
@@ -41,7 +41,9 @@ actions!([
     SelectTab5,
     SelectTab6,
     SelectTab7,
-    SelectTab8
+    SelectTab8,
+    MoveTabLeft,
+    MoveTabRight
 ]);
 
 /// Min renders the address bar inside the title bar and hides it behind tabs.
@@ -184,6 +186,31 @@ enum Mode {
     Search,
 }
 
+#[derive(Clone)]
+struct DraggedTab {
+    from: usize,
+    title: String,
+}
+
+struct DragGhost {
+    title: String,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(rgb(TAB_ACTIVE_BG))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .text_size(px(12.))
+            .text_color(rgb(TEXT))
+            .child(self.title.clone())
+    }
+}
+
 struct TabInfo {
     id: TabId,
     title: String,
@@ -215,6 +242,7 @@ struct Shell {
     mode: Mode,
     query: String,
     hovered_tab: Option<usize>,
+    last_wheel_close: Option<std::time::Instant>,
     closed: Vec<(String, String)>,
     input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
@@ -254,6 +282,7 @@ impl Shell {
             mode: Mode::Tabs,
             query: String::new(),
             hovered_tab: None,
+            last_wheel_close: None,
             closed: Vec::new(),
             input,
             commands,
@@ -347,6 +376,68 @@ impl Shell {
         let url = self.active_tab().url.clone();
         self.set_input(window, cx, &url);
         cx.notify();
+    }
+
+    /// Reorder tabs (Min dragula drop handler): keeps the active tab selected.
+    fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let active_id = self.active_tab().id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|tab| tab.id == active_id)
+            .unwrap_or(0);
+        cx.notify();
+    }
+
+    fn move_tab_left(&mut self, cx: &mut Context<Self>) {
+        if self.active > 0 {
+            self.move_tab(self.active, self.active - 1, cx);
+        }
+    }
+
+    fn move_tab_right(&mut self, cx: &mut Context<Self>) {
+        if self.active + 1 < self.tabs.len() {
+            self.move_tab(self.active, self.active + 1, cx);
+        }
+    }
+
+    /// Min closes a tab when its wheel scrolls down past ~65 px (no modifiers,
+    /// 900 ms debounce) — `js/navbar/tabBar.js`.
+    fn maybe_wheel_close(
+        &mut self,
+        index: usize,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scrolled = match event.delta {
+            gpui_kit::ScrollDelta::Pixels(delta) => {
+                let y: f32 = delta.y.into();
+                y > 65.
+            }
+            gpui_kit::ScrollDelta::Lines(delta) => delta.y > 3.,
+        };
+        if !scrolled
+            || event.modifiers.alt
+            || event.modifiers.control
+            || event.modifiers.platform
+            || event.modifiers.shift
+        {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if let Some(last) = self.last_wheel_close {
+            if now.duration_since(last).as_millis() < 900 {
+                return;
+            }
+        }
+        self.last_wheel_close = Some(now);
+        self.close_tab(index, window, cx);
     }
 
     fn focus_location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -574,6 +665,26 @@ impl Shell {
                                     cx.notify();
                                 }
                             }))
+                            .on_drag(
+                                DraggedTab {
+                                    from: index,
+                                    title: label.clone(),
+                                },
+                                move |dragged: &DraggedTab, _offset, _window, cx| {
+                                    let title = dragged.title.clone();
+                                    cx.new(|_| DragGhost { title })
+                                },
+                            )
+                            .on_drop(cx.listener(
+                                move |shell, dragged: &DraggedTab, _window, cx| {
+                                    shell.move_tab(dragged.from, index, cx)
+                                },
+                            ))
+                            .on_scroll_wheel(cx.listener(
+                                move |shell, event: &ScrollEvent, window, cx| {
+                                    shell.maybe_wheel_close(index, event, window, cx)
+                                },
+                            ))
                             .child(div().flex_1().overflow_hidden().child(label));
                         if hovered == Some(index) {
                             cell = cell.child(
@@ -809,6 +920,7 @@ impl Shell {
                 .border_color(rgb(BORDER))
                 .pt(px(6.))
                 .pb(px(10.))
+                .occlude()
                 .children(rows)
                 .into_any_element(),
         )
@@ -889,6 +1001,20 @@ impl Render for Shell {
                     },
                 ),
             ))
+            .children(if self.mode == Mode::Search {
+                Some(
+                    div()
+                        .id("edit-mode-catcher")
+                        .absolute()
+                        .top(px(CHROME_HEIGHT))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .on_click(cx.listener(|shell, _, _window, cx| shell.dismiss_search(cx))),
+                )
+            } else {
+                None
+            })
             .children(overlay)
     }
 }
@@ -962,6 +1088,8 @@ fn main() {
             KeyBinding::new("cmd-6", SelectTab6, None),
             KeyBinding::new("cmd-7", SelectTab7, None),
             KeyBinding::new("cmd-8", SelectTab8, None),
+            KeyBinding::new("alt-cmd-shift-left", MoveTabLeft, None),
+            KeyBinding::new("alt-cmd-shift-right", MoveTabRight, None),
         ]);
 
         let commands = run_commands.clone();
