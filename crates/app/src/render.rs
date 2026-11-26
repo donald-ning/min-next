@@ -50,6 +50,7 @@ impl Render for Shell {
             )
             .children(overlay)
             .children(self.menu_panel(cx))
+            .children(self.downloads_panel(cx))
             .children(self.palette_panel(cx))
             .children(self.settings_panel(cx))
             .children(self.focus_warning_modal(cx))
