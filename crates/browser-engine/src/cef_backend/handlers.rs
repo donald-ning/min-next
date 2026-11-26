@@ -315,5 +315,37 @@ wrap_display_handler! {
             let title = title.map(ToString::to_string).unwrap_or_default();
             update_state(tab_id, |state| state.title = title);
         }
+
+        fn on_favicon_urlchange(
+            &self,
+            browser: Option<&mut Browser>,
+            icon_urls: Option<&mut CefStringList>,
+        ) {
+            let Some(tab_id) = browser.and_then(tab_for) else {
+                return;
+            };
+            let mut urls = Vec::new();
+            if let Some(list) = icon_urls {
+                let list: *mut sys::_cef_string_list_t = (&mut *list).into();
+                if !list.is_null() {
+                    let count = unsafe { sys::cef_string_list_size(list) };
+                    for index in 0..count {
+                        let mut raw: sys::cef_string_t = unsafe { std::mem::zeroed() };
+                        if unsafe { sys::cef_string_list_value(list, index, &mut raw) } != 0 {
+                            let value = CefStringUtf16::from(raw).to_string();
+                            // The list copies the string; free that copy.
+                            unsafe { sys::cef_string_utf16_clear(&mut raw) };
+                            if !value.trim().is_empty() {
+                                urls.push(value);
+                            }
+                        }
+                    }
+                }
+            }
+            push_event(BrowserEvent::FaviconUrls {
+                tab_id: Some(tab_id),
+                urls,
+            });
+        }
     }
 }

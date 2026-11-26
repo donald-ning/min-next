@@ -6,7 +6,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, KeyBinding, Render, Subscription, actions, open_window};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 use storage::Storage;
@@ -22,6 +22,7 @@ mod chrome;
 mod devscript;
 mod downloads;
 mod editor;
+mod favicons;
 mod find;
 mod host_keys;
 #[cfg(target_os = "macos")]
@@ -112,6 +113,10 @@ pub(crate) struct Shell {
     history_entries: i64,
     /// Most visited pages shown on the new-tab page.
     new_tab_sites: Vec<storage::HistoryEntry>,
+    /// Page icons by origin, plus in-flight and failed origins.
+    favicons: BTreeMap<String, std::sync::Arc<gpui_kit::Image>>,
+    favicon_pending: BTreeSet<String>,
+    favicon_missing: BTreeSet<String>,
     palette_query: String,
     palette_selected: usize,
     palette_pending: Option<PaletteCommand>,
@@ -607,6 +612,14 @@ fn main() {
                                 let _ = window.update(cx, |_view, window, cx| {
                                     host_keys::dispatch(window, cx, &token);
                                 });
+                            }
+                            BrowserEvent::FaviconUrls { tab_id, urls } => {
+                                if let Some(tab) = tab_id {
+                                    let urls = urls.clone();
+                                    entity.update(cx, |shell, cx| {
+                                        shell.request_favicon(*tab, urls, cx)
+                                    });
+                                }
                             }
                             BrowserEvent::CustomUrl {
                                 tab_id,

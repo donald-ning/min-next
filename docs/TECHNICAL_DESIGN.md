@@ -603,6 +603,7 @@ min-next/                      # 仓库根目录
 │   │       ├── tabs.rs        # 标签生命周期与排序
 │   │       ├── tasks.rs       # 任务创建/切换/重命名/删除
 │   │       ├── newtab.rs      # 新标签页：任务名 + top sites
+│   │       ├── favicons.rs    # 页面图标：CEF URL → 后台下载 → origin 缓存
 │   │       ├── theme.rs       # 浅/深色调色板、系统外观同步
 │   │       ├── view_runtime.rs# 每标签 CEF 视图生命周期（懒创建/显隐/待定 URL/resize/LRU）
 │   │       ├── task_sheet.rs  # 全窗口任务面板

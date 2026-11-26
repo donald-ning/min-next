@@ -7,7 +7,8 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, MouseButton, ScrollEvent, Stateful, WindowControlArea, div, px, rgb,
+    AnyElement, Context, Div, MouseButton, ObjectFit, ScrollEvent, Stateful, WindowControlArea,
+    div, img, px, rgb,
 };
 
 impl Shell {
@@ -108,8 +109,22 @@ impl Shell {
                                 move |shell, event: &ScrollEvent, window, cx| {
                                     shell.maybe_wheel_close(index, event, window, cx)
                                 },
-                            ))
-                            .child(div().flex_1().overflow_hidden().child(label));
+                            ));
+                        let favicon = if tab.private {
+                            None
+                        } else {
+                            self.favicon_for(&tab.url)
+                        };
+                        if let Some(image) = favicon {
+                            cell = cell.child(
+                                img(image)
+                                    .w(px(14.))
+                                    .h(px(14.))
+                                    .flex_none()
+                                    .object_fit(ObjectFit::Contain),
+                            );
+                        }
+                        cell = cell.child(div().flex_1().overflow_hidden().child(label));
                         if hovered == Some(index) {
                             cell = cell.child(
                                 div()

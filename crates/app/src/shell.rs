@@ -9,7 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, App, Context, Window};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use storage::{ClosedTab, WorkspaceTab, WorkspaceTask};
 use storage::{Storage, Workspace};
@@ -234,6 +234,9 @@ impl Shell {
             record_history,
             history_entries,
             new_tab_sites,
+            favicons: BTreeMap::new(),
+            favicon_pending: BTreeSet::new(),
+            favicon_missing: BTreeSet::new(),
             palette_query: String::new(),
             palette_selected: 0,
             palette_pending: None,

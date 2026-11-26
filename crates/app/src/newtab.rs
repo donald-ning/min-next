@@ -3,7 +3,7 @@
 use crate::Shell;
 use crate::types::*;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, div, px, rgb};
+use gpui_kit::{AnyElement, Context, ObjectFit, div, img, px, rgb};
 
 const AVATAR_COLORS: [u32; 6] = [0x7b9acc, 0x8fb98f, 0xcf9b6b, 0xa38bc4, 0x6fb3b8, 0xc98a8a];
 
@@ -28,6 +28,27 @@ impl Shell {
                 .next()
                 .unwrap_or('•');
             let color = site_color(&host);
+            let icon = self.favicon_for(&site.url);
+            let avatar: AnyElement = if let Some(image) = icon {
+                img(image)
+                    .w(px(34.))
+                    .h(px(34.))
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element()
+            } else {
+                div()
+                    .w(px(34.))
+                    .h(px(34.))
+                    .rounded(px(8.))
+                    .bg(rgb(color))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(16.))
+                    .text_color(rgb(0xffffff))
+                    .child(letter.to_string())
+                    .into_any_element()
+            };
             let url = site.url.clone();
             tiles.push(
                 div()
@@ -44,19 +65,7 @@ impl Shell {
                     .on_click(
                         cx.listener(move |shell, _, _window, cx| shell.commit_location(&url, cx)),
                     )
-                    .child(
-                        div()
-                            .w(px(34.))
-                            .h(px(34.))
-                            .rounded(px(8.))
-                            .bg(rgb(color))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(16.))
-                            .text_color(rgb(0xffffff))
-                            .child(letter.to_string()),
-                    )
+                    .child(avatar)
                     .child(
                         div()
                             .text_size(px(13.))

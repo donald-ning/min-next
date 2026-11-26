@@ -88,6 +88,11 @@ pub enum BrowserEvent {
     HostShortcut {
         keystroke: String,
     },
+    /// The page icon URLs changed; empty when the page has no icon.
+    FaviconUrls {
+        tab_id: Option<TabId>,
+        urls: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

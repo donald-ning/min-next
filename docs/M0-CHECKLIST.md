@@ -187,6 +187,8 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (10 + 42 + 18 tests).
 - Dark mode (2026-11-26): all app colors moved from constants to `theme.rs` accessors (`page_bg`, `chrome_bg`, tab/hover/border/text/text_dim, panel greys, selection/track). The palette follows the macOS appearance (`WindowAppearance::Dark`), a window appearance observer re-applies it, `gpui-component::Theme::change` switches inputs/scrollbars, and the CEF backdrop color follows the palette. `MIN_NEXT_APPEARANCE=dark|light` forces a palette for diagnostics. Verified by logs in both modes (`theme: dark (system light, forced true)` / `theme: light …`, no loop, no panic) and a palette unit test; the rendered colors are visually unverified (no screen capture). Web content follows the system `prefers-color-scheme`; tag chips lost their colour tint in favour of neutral surfaces.
 - Verified: `./scripts/verify-m0.sh` passes (10 + 43 + 18 tests).
+- Favicons (2026-11-26): CEF's `DisplayHandler::on_favicon_urlchange` copies the icon URL list into `BrowserEvent::FaviconUrls`; `favicons.rs` resolves relative/data URLs, skips private tabs and non-http pages, fetches the first icon with `ureq` on the background executor (512 KB cap) and stores a GPUI `Image` per origin. Tab cells and new-tab tiles render it with `img(...)` (letter avatar until it arrives); magic bytes decide the format before the content type, because servers often mislabel PNG as `image/x-icon`. Scripted local-page run logged `FaviconUrls { … }` and `favicon: loaded http://127.0.0.1:8808`, the earlier GPUI decoder error disappeared, and no panic occurred. Icons are session-only, no cookies/proxy, and the rendered icon is visually unverified.
+- Verified: `./scripts/verify-m0.sh` passes (10 + 47 + 18 tests).
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 
@@ -216,6 +218,7 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - [x] Focus handoff: GPUI editors and the page swap AppKit first responder, and ⌘ shortcuts dispatch while the page is focused (macOS, 2026-11-26; verified through debug logs, not visual)
 - [x] Forward host shortcuts from the focused page: CEF `KeyboardHandler` whitelist → `HostShortcut` → GPUI keymap (compile/unit-tested; native key delivery not exercised)
 - [x] Follow the macOS light/dark appearance across chrome, panels, new-tab page and gpui-component inputs (2026-11-26; log/unit-verified, colors not visually inspected)
+- [x] Tab favicons via CEF icon URLs + background fetch (2026-11-26; decode path log-verified, icon pixels not inspected; private tabs skip, session-only cache)
 - [ ] Validate typing, IME, scrolling, resize and DPI for the embedded view
 - [x] Keep one persistent CEF view per tab (hide/show instead of close/recreate; 2026-11-26)
 - [x] Wire window resize to the embedded view (polled placement + autoresizing mask; visual/DPI unchecked)
@@ -241,7 +244,8 @@ Windows and Linux have not been built or run on any machine so far. A passing CI
 - New-tab page: blank tabs show the task name plus up to eight top sites (history `visit_count` order, letter avatars, title + host); clicking a tile commits the URL. It is drawn by GPUI above the CEF sibling, so it also works under the `cef` backend.
 - Code layout: `main.rs` keeps startup/pump; per-feature modules are listed in `DEVELOPMENT.md` ("Source layout") and must stay at or below 750 lines.
 - Light/dark palette follows the macOS appearance (no in-app theme setting yet); CEF pages get the system `prefers-color-scheme`.
-- Not present: favicons, in-app theme override, tab close animation, hidden-tab throttling, download manager.
+- Favicons: per-origin in-memory cache filled from CEF's icon URLs; tabs and new-tab tiles show them, private tabs skip the fetch.
+- Not present: in-app theme override, tab close animation, hidden-tab throttling, download manager.
 
 ### Engine contract (`crates/browser-engine`)
 

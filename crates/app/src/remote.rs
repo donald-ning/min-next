@@ -68,6 +68,31 @@ impl Shell {
     }
 }
 
+/// Blocking binary GET on the background executor (favicons). The content type
+/// is returned for image-format detection. `ureq` does not consult the macOS
+/// system proxy or CEF cookies.
+pub(crate) fn get_bytes(url: &str) -> Option<(Vec<u8>, Option<String>)> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(6)))
+        .build()
+        .into();
+    let mut response = agent
+        .get(url)
+        .header("User-Agent", "Min-Next/0.1")
+        .call()
+        .ok()?;
+    let mime = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or(value).trim().to_string());
+    let bytes = response.body_mut().read_to_vec().ok()?;
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return None;
+    }
+    Some((bytes, mime))
+}
+
 /// Blocking JSON GET on the background executor. `ureq` does not consult the
 /// macOS system proxy, so this bypasses CEF's network settings.
 pub(crate) fn get(url: &str) -> Option<String> {
