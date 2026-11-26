@@ -284,7 +284,7 @@ gpui-kit = "0.11"
 
 页面与标题栏 `#ffffff`、激活标签 `#f0f0f0`（白色上 6% 黑）、悬停 `#f8f8f8`（3% 黑）、底边 `#ececec`（7.5% 黑）、正文 `#000000`、次要文字 `#6f6f74`；标题栏 36 px；标签 14 px（激活最小 168、其他 125）；地址编辑器 16 px；建议面板行高 40 px、15 px 文本、左内边距 52 px。调色板已统一收敛到 `app/src/theme.rs`：跟随 macOS 外观实时切换（深色页面 `#1e1e20`、标题栏 `#252527`、正文 `#f2f2f2` 等），gpui-component 通过 `Theme::change` 同步，CEF 预绘制背景同色；未提供应用内 light/dark/auto 开关。
 
-应用图标（C 方案「玻璃」）：Big Sur 网格（1024 画布内 824 px 圆角方形、185 px 圆角），深海军蓝到电光蓝的对角渐变底（`#062a63` → `#0a5fc9` → `#123a9e`），左上有一抹青色辉光；前景是一整块毛玻璃面板即标签带，内含两枚透明度递减的嵌套标签与两条内容占位条，均为半透明白加亮边。母版为 `assets/icons/min-next.svg`，PNG/`.icns` 由 `scripts/generate-icons.sh` 生成；打包写入 `CFBundleIconFile`，未打包运行由 `crates/app/src/icon.rs` 设置 Dock 图标。
+应用图标（C 方案「玻璃」）：Big Sur 网格（1024 画布内 824 px 圆角方形、185 px 圆角），深海军蓝到电光蓝的对角渐变底（`#062a63` → `#0a5fc9` → `#123a9e`），左上有一抹青色辉光；前景是一整块毛玻璃面板即标签带，内含两枚透明度递减的嵌套标签与两条内容占位条，均为半透明白加亮边。母版为 `assets/icons/min-next.svg`（深色）与 `assets/icons/min-next-light.svg`（浅色，同一几何换成浅底），`scripts/generate-icons.sh` 生成两套 PNG（16–1024）、`.icns`，并同步 `assets/icons/AppAssets.xcassets` 里的副本。打包时 `scripts/bundle-macos-app.py` 用 `actool` 把该目录编译为 `Contents/Resources/Assets.car`（另有 `AppIcon.icns`），写入 `CFBundleIconFile = AppIcon` 与 `CFBundleIconName = AppIcon`：`AppIcon` 提供 Finder/Get Info 用的十个经典槽位，`CFBundleIconName` 让 Dock 从 `MinNextIcon*` 图像集中取浅色/深色调色板对应的那套。未打包运行由 `crates/app/src/icon.rs` 按当前 `effectiveAppearance` 设置 Dock 图标并监听外观变化。注意：本机 Xcode 27 的 `actool` 会把「同一 imageset 内、跨多个尺寸」的 appearance 槽位判为 unassigned 并静默丢弃（退出码仍为 0），因此每个尺寸单独一个 imageset，且打包脚本把任何 unassigned 警告视为失败。
 
 ---
 

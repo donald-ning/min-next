@@ -1,0 +1,44 @@
+{
+  "images": [
+    {
+      "filename": "min-next-light-1024.png",
+      "idiom": "mac",
+      "scale": "1x",
+      "size": "1024x1024"
+    },
+    {
+      "filename": "min-next-light-1024.png",
+      "idiom": "mac",
+      "scale": "2x",
+      "size": "1024x1024"
+    },
+    {
+      "filename": "min-next-dark-1024.png",
+      "idiom": "mac",
+      "scale": "1x",
+      "size": "1024x1024",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    },
+    {
+      "filename": "min-next-dark-1024.png",
+      "idiom": "mac",
+      "scale": "2x",
+      "size": "1024x1024",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

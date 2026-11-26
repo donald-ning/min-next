@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Min-Next 图标方案 · Icon Explorer</title>
+<style>
+  :root {
+    --theme-color: #1677FF;
+    --theme-light: #f0f5ff;
+    --bg-color: #f4f5f7;
+    --card-bg: #ffffff;
+    --text-primary: #14161c;
+    --text-secondary: #5f6675;
+    --text-tertiary: #949aa8;
+    --border-color: #e8eaef;
+    --spacing-xs: 4px;
+    --spacing-sm: 8px;
+    --spacing-md: 12px;
+    --spacing-lg: 16px;
+    --spacing-xl: 24px;
+    --spacing-xxl: 40px;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-full: 50%;
+    --hero: 132px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
+                 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    background: var(--bg-color);
+    color: var(--text-primary);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-container {
+    max-width: 1440px;
+    margin: 0 auto;
+    min-height: 100vh;
+    padding: 0 var(--spacing-xxl) var(--spacing-xxl);
+  }
+
+  /* ---------- 顶部 ---------- */
+  .topbar {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--spacing-xl);
+    flex-wrap: wrap;
+    padding: var(--spacing-xxl) 0 var(--spacing-xl);
+  }
+  .topbar h1 {
+    font-size: 26px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .topbar .sub {
+    margin-top: var(--spacing-sm);
+    font-size: 14px;
+    color: var(--text-secondary);
+    max-width: 620px;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xl);
+    flex-wrap: wrap;
+  }
+  .control-group { display: flex; flex-direction: column; gap: var(--spacing-sm); }
+  .control-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+  }
+  .segmented {
+    display: inline-flex;
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 3px;
+    gap: 2px;
+  }
+  .segmented button {
+    border: none;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    color: var(--text-secondary);
+    padding: 6px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.16s, color 0.16s;
+    white-space: nowrap;
+  }
+  .segmented button:hover { color: var(--text-primary); background: #f6f7f9; }
+  .segmented button.on {
+    background: var(--text-primary);
+    color: #ffffff;
+  }
+
+  /* ---------- 网格 ---------- */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: var(--spacing-xl);
+  }
+
+  .card {
+    background: var(--card-bg);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-color);
+    overflow: hidden;
+    cursor: pointer;
+    transition: box-shadow 0.2s, border-color 0.2s, transform 0.2s;
+  }
+  .card:hover {
+    box-shadow: 0 8px 28px rgba(18, 24, 40, 0.10);
+    transform: translateY(-2px);
+  }
+  .card.active {
+    border-color: var(--theme-color);
+    box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.16), 0 8px 28px rgba(18, 24, 40, 0.10);
+  }
+
+  .stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(var(--hero) + 64px);
+    padding: var(--spacing-xl);
+    background:
+      linear-gradient(0deg, rgba(0,0,0,0.02), rgba(0,0,0,0.02)),
+      repeating-conic-gradient(#fbfbfc 0% 25%, #f3f4f6 0% 50%) 50% / 24px 24px;
+    transition: background 0.2s;
+  }
+  .stage.dark {
+    background:
+      repeating-conic-gradient(#1a1c22 0% 25%, #15171c 0% 50%) 50% / 24px 24px;
+  }
+  .stage.frost {
+    background: linear-gradient(135deg, #cfe4ff 0%, #e9d9ff 45%, #ffe8d6 100%);
+  }
+
+  .hero-svg {
+    width: var(--hero);
+    height: var(--hero);
+    display: block;
+    filter: drop-shadow(0 6px 14px rgba(16, 32, 64, 0.18));
+    transition: width 0.18s, height 0.18s;
+  }
+  .stage.dark .hero-svg { filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.55)); }
+
+  .badge {
+    position: absolute;
+    top: var(--spacing-md);
+    left: var(--spacing-md);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.9);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    backdrop-filter: blur(6px);
+  }
+
+  .card-body { padding: var(--spacing-lg); }
+  .card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+  }
+  .card-title { font-size: 16px; font-weight: 620; }
+  .card-en { font-size: 11px; color: var(--text-tertiary); letter-spacing: 0.04em; }
+  .card-desc {
+    margin-top: var(--spacing-sm);
+    font-size: 13px;
+    color: var(--text-secondary);
+    min-height: 38px;
+  }
+
+  /* 多尺寸行 */
+  .sizes {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--spacing-lg);
+    margin-top: var(--spacing-lg);
+    padding-top: var(--spacing-lg);
+    border-top: 1px dashed var(--border-color);
+  }
+  .size-cell { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .size-cell svg { display: block; }
+  .size-cell span { font-size: 10px; color: var(--text-tertiary); }
+
+  /* 提示词：卡片内不展示，交由下方详情区 */
+  .prompt-wrap { display: none; }
+
+  .detail {
+    margin-top: var(--spacing-xl);
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: var(--spacing-xl);
+  }
+  .detail-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-md);
+    margin-bottom: var(--spacing-md);
+  }
+  .detail-title { font-size: 15px; font-weight: 620; }
+  .detail-sub { font-size: 12px; color: var(--text-tertiary); }
+  .detail .prompt-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+    margin-bottom: var(--spacing-sm);
+  }
+  .copy-btn {
+    font: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--theme-color);
+    background: var(--theme-light);
+    border: none;
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: #e3eeff; }
+  .prompt-text {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: #3a4152;
+    background: #f7f8fa;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: var(--spacing-md);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* ---------- Dock 模拟 ---------- */
+  .section-title {
+    margin: var(--spacing-xxl) 0 var(--spacing-lg);
+    font-size: 17px;
+    font-weight: 620;
+  }
+  .section-title small {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-secondary);
+    margin-left: var(--spacing-md);
+  }
+
+  .dock-demo {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--spacing-xl);
+  }
+  @media (max-width: 860px) { .dock-demo { grid-template-columns: 1fr; } }
+
+  .dock-screen {
+    border-radius: var(--radius-lg);
+    padding: var(--spacing-xxl) var(--spacing-xl);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    min-height: 190px;
+    border: 1px solid var(--border-color);
+    background: linear-gradient(160deg, #cfe4ff 0%, #e6d8ff 50%, #ffe4d2 100%);
+  }
+  .dock-screen.night {
+    background: linear-gradient(160deg, #0b1220 0%, #141a2e 55%, #221a33 100%);
+    border-color: #232a3d;
+  }
+  .dock {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    backdrop-filter: blur(18px) saturate(150%);
+    box-shadow: 0 10px 30px rgba(20, 30, 60, 0.16);
+  }
+  .dock-screen.night .dock {
+    background: rgba(40, 44, 60, 0.42);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+  .dock-item {
+    width: 52px;
+    height: 52px;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: transform 0.15s, box-shadow 0.15s;
+    display: block;
+    filter: drop-shadow(0 2px 5px rgba(10, 20, 40, 0.22));
+  }
+  .dock-item:hover { transform: translateY(-6px) scale(1.08); }
+  .dock-item.on { box-shadow: 0 0 0 2px rgba(255,255,255,0.95), 0 0 0 4px rgba(22,119,255,0.55); }
+  .dock-item.filler {
+    background: linear-gradient(160deg, #d7dbe4, #b9bfcc);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    color: #ffffff;
+    cursor: default;
+  }
+  .dock-screen.night .dock-item.filler { background: linear-gradient(160deg, #3a3f52, #262a38); }
+  .dock-item.filler:hover { transform: none; }
+
+  /* ---------- 设计理念 ---------- */
+  .brief {
+    margin-top: var(--spacing-xxl);
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: var(--spacing-xl) var(--spacing-xl) var(--spacing-lg);
+  }
+  .brief h3 { font-size: 15px; font-weight: 620; margin-bottom: var(--spacing-md); }
+  .brief ul { list-style: none; display: grid; gap: var(--spacing-md); }
+  .brief li {
+    font-size: 13px;
+    color: var(--text-secondary);
+    padding-left: var(--spacing-lg);
+    position: relative;
+  }
+  .brief li::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 8px;
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--theme-color);
+  }
+  .brief b { color: var(--text-primary); font-weight: 600; }
+
+  .toast {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    padding: 12px 24px; background: rgba(0,0,0,0.78); color: #fff;
+    border-radius: var(--radius-sm); font-size: 14px; z-index: 9999;
+    opacity: 0; transition: opacity 0.3s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+
+  .svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+</style>
+</head>
+<body>
+
+<!-- ============ SVG 图标定义 ============ -->
+<svg class="svg-defs" aria-hidden="true" focusable="false">
+
+  <!-- A 标签带 -->
+  <symbol id="icA" viewBox="0 0 1024 1024">
+    <defs>
+      <linearGradient id="a_sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#3fc4ff"/><stop offset="0.55" stop-color="#13a4ff"/><stop offset="1" stop-color="#0a71f2"/>
+      </linearGradient>
+      <radialGradient id="a_sheen" cx="0.5" cy="0.14" r="0.8">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.26"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="a_strip" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/>
+        <stop offset="0.6" stop-color="#ffffff" stop-opacity="0.16"/>
+        <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+      </linearGradient>
+      <clipPath id="a_clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    </defs>
+    <g clip-path="url(#a_clip)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#a_sky)"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#a_sheen)"/>
+      <path d="M 180 450 A 58 58 0 0 1 238 392 H 422 A 58 58 0 0 1 480 450 V 590 A 10 10 0 0 1 470 600 H 190 A 10 10 0 0 1 180 590 Z" fill="#ffffff"/>
+      <path d="M 494 482 A 58 58 0 0 1 552 424 H 668 A 58 58 0 0 1 726 482 V 590 A 10 10 0 0 1 716 600 H 504 A 10 10 0 0 1 494 590 Z" fill="#ffffff" fill-opacity="0.62"/>
+      <path d="M 740 502 A 50 50 0 0 1 790 452 H 794 A 50 50 0 0 1 844 502 V 590 A 10 10 0 0 1 834 600 H 750 A 10 10 0 0 1 740 590 Z" fill="#ffffff" fill-opacity="0.32"/>
+    </g>
+    <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="4"/>
+  </symbol>
+
+  <!-- B 窗口 -->
+  <symbol id="icB" viewBox="0 0 1024 1024">
+    <defs>
+      <linearGradient id="b_sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#5ecbff"/><stop offset="0.5" stop-color="#1595ff"/><stop offset="1" stop-color="#0a63e0"/>
+      </linearGradient>
+      <radialGradient id="b_sheen" cx="0.34" cy="0.12" r="0.75">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+      </radialGradient>
+      <clipPath id="b_clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+      <clipPath id="b_win"><rect x="188" y="252" width="648" height="520" rx="56"/></clipPath>
+    </defs>
+    <g clip-path="url(#b_clip)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#b_sky)"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#b_sheen)"/>
+      <rect x="188" y="252" width="648" height="520" rx="56" fill="#ffffff"/>
+      <g clip-path="url(#b_win)">
+        <rect x="188" y="252" width="648" height="142" fill="#e4f2ff"/>
+        <rect x="188" y="394" width="648" height="6" fill="#0a71f2" fill-opacity="0.08"/>
+      </g>
+      <circle cx="262" cy="323" r="19" fill="#7fc0f0"/>
+      <circle cx="320" cy="323" r="19" fill="#9ed2f5"/>
+      <circle cx="378" cy="323" r="19" fill="#bde2fa"/>
+    </g>
+    <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="4"/>
+  </symbol>
+
+  <!-- C 玻璃 -->
+  <symbol id="icC" viewBox="0 0 1024 1024">
+    <defs>
+      <linearGradient id="c_bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#062a63"/><stop offset="0.5" stop-color="#0a5fc9"/><stop offset="1" stop-color="#123a9e"/>
+      </linearGradient>
+      <linearGradient id="c_glass" x1="0" y1="0" x2="0.3" y2="1">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+        <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.08"/>
+        <stop offset="1" stop-color="#ffffff" stop-opacity="0.04"/>
+      </linearGradient>
+      <linearGradient id="c_glass2" x1="0" y1="0" x2="0.6" y2="1">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
+        <stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/>
+      </linearGradient>
+      <linearGradient id="c_glow" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#69d6ff" stop-opacity="0.55"/>
+        <stop offset="1" stop-color="#69d6ff" stop-opacity="0"/>
+      </linearGradient>
+      <clipPath id="c_clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+      <clipPath id="c_panel"><rect x="168" y="300" width="688" height="352" rx="60"/></clipPath>
+    </defs>
+    <g clip-path="url(#c_clip)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#c_bg)"/>
+      <ellipse cx="300" cy="230" rx="360" ry="260" fill="url(#c_glow)"/>
+      <rect x="168" y="300" width="688" height="352" rx="60" fill="url(#c_glass)"
+            stroke="#ffffff" stroke-opacity="0.46" stroke-width="7"/>
+      <g clip-path="url(#c_panel)">
+        <rect x="200" y="316" width="624" height="86" fill="#ffffff" fill-opacity="0.16"/>
+      </g>
+      <rect x="212" y="356" width="286" height="126" rx="40" fill="url(#c_glass2)"
+            stroke="#ffffff" stroke-opacity="0.34" stroke-width="5"/>
+      <rect x="512" y="356" width="196" height="126" rx="40" fill="#ffffff" fill-opacity="0.14"
+            stroke="#ffffff" stroke-opacity="0.22" stroke-width="5"/>
+      <rect x="212" y="520" width="420" height="34" rx="17" fill="#ffffff" fill-opacity="0.28"/>
+      <rect x="212" y="578" width="300" height="34" rx="17" fill="#ffffff" fill-opacity="0.16"/>
+    </g>
+    <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="4"/>
+  </symbol>
+
+  <!-- D 立体 -->
+  <symbol id="icD" viewBox="0 0 1024 1024">
+    <defs>
+      <linearGradient id="d_sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#63ccff"/><stop offset="0.5" stop-color="#1a9bff"/><stop offset="1" stop-color="#0a6ae8"/>
+      </linearGradient>
+      <linearGradient id="d_side" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#0a5cc4"/><stop offset="1" stop-color="#06377a"/>
+      </linearGradient>
+      <radialGradient id="d_spec" cx="0.44" cy="0.06" r="0.72">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.46"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="d_shade" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#002a63" stop-opacity="0"/><stop offset="1" stop-color="#002a63" stop-opacity="0.42"/>
+      </linearGradient>
+      <clipPath id="d_clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    </defs>
+    <rect x="100" y="140" width="824" height="824" rx="185" fill="url(#d_side)"/>
+    <rect x="100" y="128" width="824" height="824" rx="185" fill="#08479a" fill-opacity="0.55"/>
+    <g clip-path="url(#d_clip)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#d_sky)"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#d_spec)"/>
+      <rect x="100" y="560" width="824" height="364" fill="url(#d_shade)"/>
+      <path d="M 176 412 H 800 V 590 A 10 10 0 0 1 790 600 H 186 A 10 10 0 0 1 176 590 Z" fill="#ffffff" fill-opacity="0.20"/>
+      <path d="M 176 468 A 56 56 0 0 1 232 412 H 410 A 56 56 0 0 1 466 468 V 592 A 8 8 0 0 1 458 600 H 184 A 8 8 0 0 1 176 592 Z" fill="#ffffff"/>
+      <path d="M 472 468 A 56 56 0 0 1 528 412 H 616 A 56 56 0 0 1 672 468 V 592 A 8 8 0 0 1 664 600 H 480 A 8 8 0 0 1 472 592 Z" fill="#ffffff" fill-opacity="0.56"/>
+      <path d="M 678 468 A 56 56 0 0 1 734 412 H 744 A 56 56 0 0 1 800 468 V 592 A 8 8 0 0 1 792 600 H 686 A 8 8 0 0 1 678 592 Z" fill="#ffffff" fill-opacity="0.26"/>
+    </g>
+    <rect x="114" y="114" width="796" height="796" rx="173" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="9"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="3"/>
+  </symbol>
+
+  <!-- E 墨线 -->
+  <symbol id="icE" viewBox="0 0 1024 1024">
+    <defs>
+      <clipPath id="e_clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    </defs>
+    <g clip-path="url(#e_clip)">
+      <rect x="100" y="100" width="824" height="824" fill="#111318"/>
+      <rect x="100" y="100" width="824" height="824" fill="none"/>
+    </g>
+    <rect x="238" y="290" width="548" height="444" rx="80" fill="none" stroke="#ffffff" stroke-opacity="0.96" stroke-width="80"/>
+    <path d="M 300 420 H 724" stroke="#ffffff" stroke-opacity="0.96" stroke-width="80" stroke-linecap="round"/>
+    <circle cx="398" cy="350" r="34" fill="#3fc4ff"/>
+    <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="4"/>
+  </symbol>
+
+  <!-- F 字母标 -->
+  <symbol id="icF" viewBox="0 0 1024 1024">
+    <defs>
+      <linearGradient id="f_bg" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef4fc"/>
+      </linearGradient>
+      <linearGradient id="f_blue" x1="0" y1="0" x2="0.2" y2="1">
+        <stop offset="0" stop-color="#45c8ff"/><stop offset="0.5" stop-color="#139cff"/><stop offset="1" stop-color="#0a68ec"/>
+      </linearGradient>
+      <clipPath id="f_clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    </defs>
+    <g clip-path="url(#f_clip)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#f_bg)"/>
+      <path d="M 306 672 V 352 L 512 532 L 718 352 V 672"
+            fill="none" stroke="url(#f_blue)" stroke-width="118"
+            stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#0a4ea8" stroke-opacity="0.10" stroke-width="4"/>
+  </symbol>
+
+</svg>
+
+<div class="app-container">
+
+  <!-- ---------- 顶栏 ---------- -->
+  <div class="topbar">
+    <div>
+      <h1>Min-Next 图标方案</h1>
+      <div class="sub">
+        六种风格差异明显的方向，都是真实矢量（1024 母版，Big Sur 网格 824 圆角方形）。
+        点任意一张卡片看设计说明与可复制的 AI 提示词；下方可在 Dock 里看实际效果。
+      </div>
+    </div>
+    <div class="controls">
+      <div class="control-group">
+        <div class="control-label">预览尺寸</div>
+        <div class="segmented" id="sizeGroup">
+          <button data-hero="220">220</button>
+          <button data-hero="132" class="on">132</button>
+          <button data-hero="72">72</button>
+        </div>
+      </div>
+      <div class="control-group">
+        <div class="control-label">展示背景</div>
+        <div class="segmented" id="bgGroup">
+          <button data-bg="light" class="on">浅色</button>
+          <button data-bg="dark">深色</button>
+          <button data-bg="frost">彩色</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ---------- 方案卡片 ---------- -->
+  <div class="grid" id="grid">
+
+    <div class="card" data-icon="icA" data-name="A 标签带">
+      <div class="stage">
+        <span class="badge">推荐 · 现行方案</span>
+        <svg class="hero-svg"><use href="#icA"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <span class="card-title">A · 标签带</span>
+          <span class="card-en">TAB BAND</span>
+        </div>
+        <div class="card-desc">一条标签带就是整个浏览器。三枚标签依次减弱，暗示「还有下一枚」，留白即页面。</div>
+        <div class="sizes">
+          <div class="size-cell"><svg width="64" height="64"><use href="#icA"/></svg><span>64</span></div>
+          <div class="size-cell"><svg width="32" height="32"><use href="#icA"/></svg><span>32</span></div>
+          <div class="size-cell"><svg width="16" height="16"><use href="#icA"/></svg><span>16</span></div>
+        </div>
+        <div class="prompt-wrap">
+          <div class="prompt-label">AI 提示词 <button class="copy-btn">复制</button></div>
+          <div class="prompt-text">A macOS app icon on the Big Sur grid: an 824 px rounded square (185 px radius) holding a single horizontal tab strip. Three flat tabs sit in the strip, active tab pure white and widest on the left, the next at 60% opacity, the last at 30% fading off the right edge. Rounded-top, flat-bottom tab geometry taken from real browser chrome. Background a vertical sky-blue gradient #3fc4ff to #13a4ff to #0a71f2 with a soft top sheen. Flat vector, no outlines, no text, no gloss. Transparent outside the squircle.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" data-icon="icB" data-name="B 窗口">
+      <div class="stage">
+        <span class="badge">最容易识别</span>
+        <svg class="hero-svg"><use href="#icB"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <span class="card-title">B · 窗口</span>
+          <span class="card-en">WINDOW</span>
+        </div>
+        <div class="card-desc">最直白的浏览器：一个白色窗口浮在蓝天上，顶部极浅标题带加三枚交通灯圆点。</div>
+        <div class="sizes">
+          <div class="size-cell"><svg width="64" height="64"><use href="#icB"/></svg><span>64</span></div>
+          <div class="size-cell"><svg width="32" height="32"><use href="#icB"/></svg><span>32</span></div>
+          <div class="size-cell"><svg width="16" height="16"><use href="#icB"/></svg><span>16</span></div>
+        </div>
+        <div class="prompt-wrap">
+          <div class="prompt-label">AI 提示词 <button class="copy-btn">复制</button></div>
+          <div class="prompt-text">A macOS app icon: an 824 px rounded square with a vertical azure gradient background. Centred inside, a crisp white browser window with a 56 px corner radius, its top title bar filled in pale ice blue #e4f2ff and separated by a hairline. Three soft blue traffic-light dots in the title bar, no glyphs inside the window. Clean flat vector, generous margins, subtle top-left sheen, no text, no reflection, no drop shadow.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" data-icon="icC" data-name="C 玻璃">
+      <div class="stage">
+        <span class="badge">质感方向</span>
+        <svg class="hero-svg"><use href="#icC"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <span class="card-title">C · 玻璃</span>
+          <span class="card-en">GLASS</span>
+        </div>
+        <div class="card-desc">深蓝夜里的一层毛玻璃：半透明面板、亮边和内部叠放的标签，呼应系统的材质语言。</div>
+        <div class="sizes">
+          <div class="size-cell"><svg width="64" height="64"><use href="#icC"/></svg><span>64</span></div>
+          <div class="size-cell"><svg width="32" height="32"><use href="#icC"/></svg><span>32</span></div>
+          <div class="size-cell"><svg width="16" height="16"><use href="#icC"/></svg><span>16</span></div>
+        </div>
+        <div class="prompt-wrap">
+          <div class="prompt-label">AI 提示词 <button class="copy-btn">复制</button></div>
+          <div class="prompt-text">A macOS app icon in glassmorphism: deep navy to electric blue diagonal gradient inside an 824 px rounded square. One large frosted glass panel with a 60 px radius, translucent white fill from 22% to 4%, a 7 px bright rim light along the top edge, and a cyan glow bleeding from the upper left. Inside the glass, two nested translucent tabs and two rounded placeholder bars. Soft top-left key light, one ambient occlusion contact shadow, no text, no lens flare.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" data-icon="icD" data-name="D 立体">
+      <div class="stage">
+        <span class="badge">精致材质</span>
+        <svg class="hero-svg"><use href="#icD"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <span class="card-title">D · 立体</span>
+          <span class="card-en">SQUIRCLE 3D</span>
+        </div>
+        <div class="card-desc">把 A 抬高一层：可见厚度、顶部高光、底部环境阴影和内嵌亮边，像一枚实体方块。</div>
+        <div class="sizes">
+          <div class="size-cell"><svg width="64" height="64"><use href="#icD"/></svg><span>64</span></div>
+          <div class="size-cell"><svg width="32" height="32"><use href="#icD"/></svg><span>32</span></div>
+          <div class="size-cell"><svg width="16" height="16"><use href="#icD"/></svg><span>16</span></div>
+        </div>
+        <div class="prompt-wrap">
+          <div class="prompt-label">AI 提示词 <button class="copy-btn">复制</button></div>
+          <div class="prompt-text">A macOS app icon with real depth: an 824 px squircle extruded about 40 px, visible darker blue side wall, sky-blue front face, a soft specular highlight across the top third, a subtle ambient occlusion shadow at the bottom, and a 9 px inset rim light. On the face, three white tab shapes receding in opacity. Soft top-left key light plus one fill light, matte plastic material, no cast shadow, no text, no bevel noise.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" data-icon="icE" data-name="E 墨线">
+      <div class="stage">
+        <span class="badge">克制 · 高对比</span>
+        <svg class="hero-svg"><use href="#icE"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <span class="card-title">E · 墨线</span>
+          <span class="card-en">INK OUTLINE</span>
+        </div>
+        <div class="card-desc">近乎黑白：炭黑底上一圈白线勾出窗口与标签栏，唯一的颜色是一颗天蓝圆点。</div>
+        <div class="sizes">
+          <div class="size-cell"><svg width="64" height="64"><use href="#icE"/></svg><span>64</span></div>
+          <div class="size-cell"><svg width="32" height="32"><use href="#icE"/></svg><span>32</span></div>
+          <div class="size-cell"><svg width="16" height="16"><use href="#icE"/></svg><span>16</span></div>
+        </div>
+        <div class="prompt-wrap">
+          <div class="prompt-label">AI 提示词 <button class="copy-btn">复制</button></div>
+          <div class="prompt-text">A monochrome macOS app icon: charcoal #111318 rounded square, one continuous 54 px white stroke drawing a browser window outline with a 76 px radius, closed by a horizontal rule for the tab bar, and a single 28 px sky-blue #3fc4ff dot in the top-left. Strictly two-colour plus one accent, uniform stroke weight, no fills, no gradients, no shadows, no text, optically centred with equal margins.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" data-icon="icF" data-name="F 字母标">
+      <div class="stage">
+        <span class="badge">品牌字标</span>
+        <svg class="hero-svg"><use href="#icF"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <span class="card-title">F · 字母标</span>
+          <span class="card-en">MONOGRAM M</span>
+        </div>
+        <div class="card-desc">白底加一枚粗壮的天蓝 M，三个端点圆头像标签的顶。任何尺寸都清楚，适合长期品牌资产。</div>
+        <div class="sizes">
+          <div class="size-cell"><svg width="64" height="64"><use href="#icF"/></svg><span>64</span></div>
+          <div class="size-cell"><svg width="32" height="32"><use href="#icF"/></svg><span>32</span></div>
+          <div class="size-cell"><svg width="16" height="16"><use href="#icF"/></svg><span>16</span></div>
+        </div>
+        <div class="prompt-wrap">
+          <div class="prompt-label">AI 提示词 <button class="copy-btn">复制</button></div>
+          <div class="prompt-text">A macOS app icon built on a monogram: an 824 px rounded square in warm white #ffffff to #eef4fc, holding one immense geometric letter M drawn as a single 118 px round-capped stroke in a sky-blue gradient #45c8ff to #0a68ec. Optical centring, generous padding, terminals rounded so the three peaks read as tab tops. Flat vector, no shadow, no outline, no text besides the letter, crisp down to 16 px.</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ---------- 选中方案详情 ---------- -->
+  <div class="detail" id="detail">
+    <div class="detail-head">
+      <span class="detail-title" id="detailTitle">A · 标签带</span>
+      <span class="detail-sub" id="detailSub">TAB BAND</span>
+    </div>
+    <div class="prompt-label">
+      <span>AI 提示词（可直接粘贴到生图工具）</span>
+      <button class="copy-btn" id="detailCopy">复制</button>
+    </div>
+    <div class="prompt-text" id="detailText"></div>
+  </div>
+  <div class="section-title">在 Dock 里看 <small>点图标切换高亮，检查真实尺寸下的存在感</small></div>
+  <div class="dock-demo">
+    <div class="dock-screen">
+      <div class="dock" id="dockLight">
+        <div class="dock-item filler">◐</div>
+        <svg class="dock-item" data-icon="icA"><use href="#icA"/></svg>
+        <svg class="dock-item" data-icon="icB"><use href="#icB"/></svg>
+        <svg class="dock-item" data-icon="icC"><use href="#icC"/></svg>
+        <svg class="dock-item" data-icon="icD"><use href="#icD"/></svg>
+        <svg class="dock-item" data-icon="icE"><use href="#icE"/></svg>
+        <svg class="dock-item" data-icon="icF"><use href="#icF"/></svg>
+        <div class="dock-item filler">✳</div>
+      </div>
+    </div>
+    <div class="dock-screen night">
+      <div class="dock" id="dockDark">
+        <div class="dock-item filler">◐</div>
+        <svg class="dock-item" data-icon="icA"><use href="#icA"/></svg>
+        <svg class="dock-item" data-icon="icB"><use href="#icB"/></svg>
+        <svg class="dock-item" data-icon="icC"><use href="#icC"/></svg>
+        <svg class="dock-item" data-icon="icD"><use href="#icD"/></svg>
+        <svg class="dock-item" data-icon="icE"><use href="#icE"/></svg>
+        <svg class="dock-item" data-icon="icF"><use href="#icF"/></svg>
+        <div class="dock-item filler">✳</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ---------- 设计理念 ---------- -->
+  <div class="brief">
+    <h3>这六款都守住的四条底线</h3>
+    <ul>
+      <li><b>一条 36 px 标签带就是全部界面。</b>Min-Next 的产品论点不是「一个浏览器」，而是「把浏览器压缩到只剩标签带」。凡有前景图形的方案，都让标签带承担主体，不加额外的装饰元素。</li>
+      <li><b>沿用 Big Sur 网格与既有品牌色。</b>1024 画布内 824 px 圆角方形、185 px 圆角；天蓝渐变仍以 #3fc4ff、#13a4ff、#0a71f2 为基准，与文档里已登记的视觉 token 一脉相承。</li>
+      <li><b>16 px 必须还认得出。</b>每个方案都在 64、32、16 三个尺寸单独出图检查过；灰阶层次靠透明度递减而不是细线，避免小尺寸糊成一团。</li>
+      <li><b>标签几何取自真实界面。</b>圆角在顶部、底部近乎方角，宽度和透明度递减表达「还有下一枚标签」，不是随意排的三个方块。</li>
+    </ul>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  var toastTimer = null;
+  function showToast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+  }
+
+  // 尺寸切换
+  var sizeGroup = document.getElementById('sizeGroup');
+  sizeGroup.addEventListener('click', function (e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    sizeGroup.querySelectorAll('button').forEach(function (b) { b.classList.remove('on'); });
+    btn.classList.add('on');
+    document.documentElement.style.setProperty('--hero', btn.dataset.hero + 'px');
+  });
+
+  // 背景切换
+  var bgGroup = document.getElementById('bgGroup');
+  bgGroup.addEventListener('click', function (e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    bgGroup.querySelectorAll('button').forEach(function (b) { b.classList.remove('on'); });
+    btn.classList.add('on');
+    document.querySelectorAll('.stage').forEach(function (s) {
+      s.classList.remove('dark', 'frost');
+      if (btn.dataset.bg !== 'light') s.classList.add(btn.dataset.bg);
+    });
+  });
+
+  // 卡片选中
+  var grid = document.getElementById('grid');
+  var detailTitle = document.getElementById('detailTitle');
+  var detailSub = document.getElementById('detailSub');
+  var detailText = document.getElementById('detailText');
+
+  function selectIcon(id) {
+    var current = null;
+    document.querySelectorAll('.card').forEach(function (c) {
+      var on = c.dataset.icon === id;
+      c.classList.toggle('active', on);
+      if (on) current = c;
+    });
+    document.querySelectorAll('.dock-item[data-icon]').forEach(function (d) {
+      d.classList.toggle('on', d.dataset.icon === id);
+    });
+    if (!current) return;
+    detailTitle.textContent = current.querySelector('.card-title').textContent;
+    detailSub.textContent = current.querySelector('.card-en').textContent;
+    detailText.textContent = current.querySelector('.prompt-text').textContent.trim();
+  }
+  grid.addEventListener('click', function (e) {
+    var card = e.target.closest('.card');
+    if (card) selectIcon(card.dataset.icon);
+  });
+
+  // Dock 点击
+  document.querySelectorAll('.dock').forEach(function (dock) {
+    dock.addEventListener('click', function (e) {
+      var item = e.target.closest('.dock-item[data-icon]');
+      if (item) selectIcon(item.dataset.icon);
+    });
+  });
+
+  // 复制提示词
+  document.getElementById('detailCopy').addEventListener('click', function () {
+    var text = detailText.textContent.trim();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast('提示词已复制');
+      }).catch(function () {
+        showToast('复制失败，请手动选择文本');
+      });
+    } else {
+      showToast('当前环境不支持自动复制');
+    }
+  });
+
+  // 默认选中 A
+  selectIcon('icA');
+</script>
+</body>
+</html>

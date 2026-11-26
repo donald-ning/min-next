@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Min-Next dark icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#062a63"/><stop offset=".5" stop-color="#0a5fc9"/><stop offset="1" stop-color="#123a9e"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2=".3" y2="1"><stop stop-color="#fff" stop-opacity=".22"/><stop offset=".55" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></linearGradient>
+    <linearGradient id="strong" x1="0" y1="0" x2=".6" y2="1"><stop stop-color="#fff" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#69d6ff" stop-opacity=".55"/><stop offset="1" stop-color="#69d6ff" stop-opacity="0"/></radialGradient>
+    <clipPath id="body"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <g clip-path="url(#body)"><rect x="100" y="100" width="824" height="824" fill="url(#bg)"/><ellipse cx="300" cy="230" rx="360" ry="260" fill="url(#glow)"/>
+    <rect x="168" y="300" width="688" height="352" rx="60" fill="url(#glass)" stroke="#fff" stroke-opacity=".46" stroke-width="7"/>
+    <path d="M228 316h568a28 28 0 0 1 28 28v58H200v-58a28 28 0 0 1 28-28" fill="#fff" fill-opacity=".16"/>
+    <rect x="212" y="356" width="286" height="126" rx="40" fill="url(#strong)" stroke="#fff" stroke-opacity=".34" stroke-width="5"/>
+    <rect x="512" y="356" width="196" height="126" rx="40" fill="#fff" fill-opacity=".14" stroke="#fff" stroke-opacity=".22" stroke-width="5"/>
+    <rect x="212" y="520" width="420" height="34" rx="17" fill="#fff" fill-opacity=".28"/><rect x="212" y="578" width="300" height="34" rx="17" fill="#fff" fill-opacity=".16"/>
+  </g><rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="4"/>
+</svg>
