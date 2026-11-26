@@ -34,6 +34,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | --- | --- |
 | `types.rs` | constants, `Command`, `Mode`, `TabInfo`, `Task`, `DraggedTab`, date helpers |
 | `platform.rs` | window options, engine construction, view placement |
+| `icon.rs` | macOS dock icon for unbundled runs (Info.plist covers bundles) |
 | `shell.rs` | `Shell::new`, state accessors, workspace signature/persistence |
 | `editor.rs` | address/search Enter, bangs, `commit_location`, Esc dispatch |
 | `tabs.rs` / `tasks.rs` | tab lifecycle/reorder and task operations |
@@ -72,6 +73,18 @@ RUST_LOG=debug cargo run -p min-next-app
 ```
 
 Launched bare from `target/debug`, the binary logs `system notifications disabled: not running from an app bundle` on macOS. This is informational; an app bundle is a packaging-stage concern.
+
+## App icon
+
+`assets/icons/min-next.svg` is the 1024 px master: a Big Sur grid (824 px squircle, 185 px radius) filled with Min's azure gradient (`#3fc4ff` → `#13a4ff` → `#0a71f2`), carrying Min's white ring rebuilt as precise vector geometry plus a forward chevron for "next". The PNG set (16–1024) and `min-next.icns` are generated from it and committed, so `cargo build` never needs a rasterizer:
+
+```sh
+./scripts/generate-icons.sh   # rsvg-convert (brew install librsvg) + iconutil
+```
+
+- `scripts/bundle-macos-app.py` copies `min-next.icns` into `Contents/Resources` and sets `CFBundleIconFile` on the main app only; the `LSUIElement` helpers keep the default.
+- Unbundled runs (`cargo run`) set the dock icon at startup from the embedded 1024 px PNG (`crates/app/src/icon.rs`, `NSImage` via `objc2`), so `objc2` is a non-optional macOS dependency of `crates/app`.
+- Verified 2026-11-26 (macOS arm64): icon round-trip through `iconutil`/`sips` and a bundle run against a stub CEF directory produce the icon in `Contents/Resources` with the matching plist key. Visual check in the dock is manual.
 
 ## GPUI dependency policy
 

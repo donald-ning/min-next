@@ -284,6 +284,8 @@ gpui-kit = "0.11"
 
 页面与标题栏 `#ffffff`、激活标签 `#f0f0f0`（白色上 6% 黑）、悬停 `#f8f8f8`（3% 黑）、底边 `#ececec`（7.5% 黑）、正文 `#000000`、次要文字 `#6f6f74`；标题栏 36 px；标签 14 px（激活最小 168、其他 125）；地址编辑器 16 px；建议面板行高 40 px、15 px 文本、左内边距 52 px。深色主题需跟随系统，并统一收敛到主题层而不是散落在组件里。
 
+应用图标：Big Sur 网格（1024 画布内 824 px 圆角方形、185 px 圆角），底色沿用 Min 的天蓝渐变 `#3fc4ff` → `#13a4ff` → `#0a71f2`；前景是 Min 手绘圆环的矢量重建（白色 92 px 圆环）加一枚向前箭头（Next 语义）。母版为 `assets/icons/min-next.svg`，PNG/`.icns` 由 `scripts/generate-icons.sh` 生成；打包写入 `CFBundleIconFile`，未打包运行由 `crates/app/src/icon.rs` 设置 Dock 图标。
+
 ---
 
 ## 5. 浏览器引擎与 CEF 集成
@@ -611,7 +613,8 @@ min-next/                      # 仓库根目录
 │   ├── privacy/               # 规划
 │   ├── downloads/             # 规划
 │   └── platform/              # 规划：平台适配
-├── assets/                    # 规划：图标、主题、过滤规则、本地化等自有资产
+├── assets/
+│   └── icons/                 # 应用图标母版 min-next.svg、PNG 尺寸集与 min-next.icns
 ├── docs/
 │   ├── TECHNICAL_DESIGN.md
 │   ├── DEVELOPMENT.md
@@ -627,7 +630,8 @@ min-next/                      # 仓库根目录
 │   └── linux/
 ├── scripts/
 │   ├── verify-m0.sh           # cargo fmt --check + check + test
-│   └── bundle-macos-app.py    # 生成含 CEF framework 与 Helper 的 .app
+│   ├── generate-icons.sh      # 由 SVG 母版重生成 PNG 与 .icns
+│   └── bundle-macos-app.py    # 生成含 CEF framework、Helper 与 AppIcon 的 .app
 └── tests/                     # 规划
     ├── integration/
     └── fixtures/

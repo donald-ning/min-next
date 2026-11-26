@@ -30,6 +30,7 @@ BUNDLE_ID = "dev.min-next.app"
 VERSION = "0.1.0"
 FRAMEWORK = "Chromium Embedded Framework.framework"
 HELPERS = ["Helper (GPU)", "Helper (Renderer)", "Helper (Plugin)", "Helper (Alerts)", "Helper"]
+ICON = pathlib.Path(__file__).resolve().parent.parent / "assets" / "icons" / "min-next.icns"
 
 
 def info_plist(executable: str, helper: bool) -> dict:
@@ -52,6 +53,9 @@ def info_plist(executable: str, helper: bool) -> dict:
     }
     if helper:
         data["LSUIElement"] = "1"
+    else:
+        # min-next.icns is copied into Contents/Resources by make_app.
+        data["CFBundleIconFile"] = ICON.stem
     return data
 
 
@@ -70,6 +74,8 @@ def make_app(app: pathlib.Path, executable: str, helper: bool, binary: pathlib.P
     with open(contents / "Info.plist", "wb") as handle:
         plistlib.dump(info_plist(executable, helper), handle)
     link_or_copy(binary, contents / "MacOS" / executable)
+    if not helper and ICON.is_file():
+        shutil.copy2(ICON, contents / "Resources" / ICON.name)
 
 
 def main() -> int:

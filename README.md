@@ -1,5 +1,7 @@
 # Min-Next
 
+<img src="assets/icons/min-next-256.png" width="112" align="right" alt="Min-Next icon">
+
 Rust + GPUI Kit + CEF desktop browser, rebuilding the interaction model and visual language of [Min Browser](https://minbrowser.org) on a native macOS shell.
 
 > Status: **M0 + first integration step**. The GPUI shell now has Min-style chrome (tab band + centered address/search field), a platform-neutral `BrowserEngine` contract, and a macOS CEF backend behind an optional feature. Input, focus, IME, resize and DPI on the embedded web view are not validated yet.
@@ -21,6 +23,7 @@ crates/app/                   package `min-next-app`: GPUI shell, Min-style chro
   src/main.rs                 entry, actions, engine pump
   src/types.rs                constants, Command, TabInfo/Task state
   src/platform.rs             window/engine setup and view placement
+  src/icon.rs                 macOS dock icon for unbundled runs
   src/shell.rs                Shell construction, accessors, persistence
   src/editor.rs               address/search Enter, bangs, navigation commits
   src/tabs.rs / tasks.rs      tab lifecycle and task groups
@@ -37,7 +40,9 @@ crates/browser-engine/        package `browser-engine`
 crates/storage/               package `storage`: history + FTS5 + tasks + bookmarks (schema v7)
   src/lib.rs                  Storage API
   src/schema.rs               schema versions, migrations, helpers
+assets/icons/                 app icon: SVG master, PNG sizes, min-next.icns
 scripts/verify-m0.sh          size guard + cargo fmt --check + cargo check + cargo test
+scripts/generate-icons.sh     rebuilds the PNG/.icns set from the SVG master
 scripts/bundle-macos-app.py   assembles the macOS .app bundle with CEF helpers
 docs/                         guides, technical design, M0 checklist, ADRs
 ```
@@ -88,7 +93,7 @@ Limitations today: tabs keep only the active CEF view alive (switching tabs relo
 
 ## Dependencies
 
-Direct dependencies are versioned in `[workspace.dependencies]` (`Cargo.toml`) and inherited with `.workspace = true`; `gpui-kit` is declared in `crates/app/Cargo.toml`, `cef` is an optional dependency of `browser-engine`, and `app` uses `serde`/`serde_json` for the custom-bang and usage-count settings JSON. Refresh everything the requirements allow with `cargo update`, then re-run `./scripts/verify-m0.sh`. Last refreshed 2026-11-26 (`gpui-kit` 0.11.0, `cef` 156.7.0 / CEF 156.0.31).
+Direct dependencies are versioned in `[workspace.dependencies]` (`Cargo.toml`) and inherited with `.workspace = true`; `gpui-kit` is declared in `crates/app/Cargo.toml`, `cef` is an optional dependency of `browser-engine`, `objc2` is a macOS-only dependency of `app` (dock icon and the CEF NSApp patch), and `app` uses `serde`/`serde_json` for the custom-bang and usage-count settings JSON. Refresh everything the requirements allow with `cargo update`, then re-run `./scripts/verify-m0.sh`. Last refreshed 2026-11-26 (`gpui-kit` 0.11.0, `cef` 156.7.0 / CEF 156.0.31).
 
 ## Verification
 

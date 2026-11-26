@@ -7,7 +7,7 @@ license.workspace = true
 [features]
 # Optional CEF backend (macOS only). Requires the CEF binaries at build time;
 # see docs/DEVELOPMENT.md.
-cef = ["browser-engine/cef", "dep:objc2", "dep:raw-window-handle"]
+cef = ["browser-engine/cef", "dep:raw-window-handle"]
 
 [dependencies]
 gpui-kit = "0.11"
@@ -20,4 +20,5 @@ tracing-subscriber.workspace = true
 raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = { version = "0.6.3", optional = true }
+# Non-optional: the dock icon is set through NSApplication even without CEF.
+objc2 = "0.6.3"

@@ -18,6 +18,8 @@ mod appkit;
 mod chrome;
 mod editor;
 mod find;
+#[cfg(target_os = "macos")]
+mod icon;
 mod menu;
 mod navigation;
 mod palette;
@@ -188,6 +190,8 @@ fn main() {
     let run_commands = commands.clone();
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        #[cfg(target_os = "macos")]
+        crate::icon::install();
         cx.set_menus(build_menus(false));
         // Mirrors js/util/keyMap.js in Min Browser (revision ef39979).
         cx.bind_keys([
