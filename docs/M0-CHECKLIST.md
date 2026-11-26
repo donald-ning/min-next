@@ -78,11 +78,11 @@ The spike was moved into the workspace as an optional backend, and the shell got
 
 Reworked the chrome after the Min Browser reference screenshots:
 
-- One 44 px title bar holds the traffic lights, a back chevron, tabs, "+" and "≡"; the 36 px toolbar row is gone and the web view starts directly below the title bar.
+- One 36 px title bar holds the traffic lights, back/forward chevrons, tabs, "+" and "≡"; the separate toolbar row is gone and the web view starts directly below the title bar.
 - Tabs are flat segments sharing the bar evenly (active white, inactive light gray, 1 px separators, loading titles end with "…", close button on the active tab), matching Min's tab bar.
 - The address/search field replaces the tabs (Cmd+L, "≡" or a new tab) and drops a suggestion panel: session URL matches (bold URL + gray title), a search row, and a preview card. Enter navigates and returns to tab mode; Esc dismisses.
 - Shortcuts bound with GPUI actions: Cmd+T, Cmd+W, Cmd+L, Cmd+R, Cmd+[, Esc. Back/reload go through new `Command::Back` / `Command::Reload` paths.
-- Light Min-like palette; pages render below the title bar via the existing CEF child view (its height now starts at 44 px).
+- Light Min-like palette; pages render below the title bar via the existing CEF child view (its height now starts at 36 px).
 - Verified: `./scripts/verify-m0.sh` passes; mock run stable; CEF bundle run stable for 20 s with page load and helpers, `SIGTERM` cleans up all processes.
 - Still open: per-tab persistent CEF views (switching reloads), resize/DPI sync, input/focus/IME inside the page, drag-to-reorder tabs, close-tab undo, favicons, tasks/command palette, history-backed suggestions.
 
@@ -99,6 +99,8 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (2 browser-engine + 4 storage tests); mock and CEF runs recorded `https://example.com/` with title "Example Domain" and accumulating `visit_count`; CEF run stable, `SIGTERM` cleanup clean.
 - Suggestions (same day): storage schema v2 adds `history_fts` (external content + insert/update/delete triggers, rebuilt during migration) and `suggest()` now runs an FTS5 token-prefix query (bm25 with URL-prefix priority) before falling back to LIKE. The app moved suggestions into `app/src/suggestions.rs` with ordered plugins (History → OpenTabs → Search), URL de-duplication across plugins, and a preview card for the first page hit.
 - Verified: `./scripts/verify-m0.sh` passes (2 browser-engine + 3 app suggestions + 6 storage tests); existing v1 databases migrate to v2 and `history_fts MATCH '"example"*'` returns rows; CEF run stable with clean `SIGTERM`.
+- CSS alignment (same day): re-derived the chrome from Min's stylesheets instead of the screenshots — navbar 36 px with a 75 px traffic-light inset, tabs `flex:1` with 125/168 px minimums and no dividers, active tab 6% black over white, hover 3%, 32 px back/forward (forward only when available, disabled chevrons dimmed), borderless 16 px editor, 36 px right buttons, 40 px suggestion rows with 15 px text and a 52 px panel inset.
+- Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 6 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Visual fidelity still needs a human look at the window.
 - Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1

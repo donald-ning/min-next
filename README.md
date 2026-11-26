@@ -36,7 +36,7 @@ docs/                         guides, technical design, M0 checklist, ADRs
 cargo run -p min-next-app
 ```
 
-You get a 1120×760 window (minimum 560×360) with Min-style chrome in a single 44 px title bar:
+You get a 1120×760 window (minimum 560×360) with Min-style chrome in a single 36 px title bar (Min's macOS navbar height):
 
 - Tab mode: traffic lights inset on macOS, a back chevron, flat tabs that share the bar evenly (active tab white, inactive light gray, close button on the active tab), and "+" / "≡" on the right.
 - Search mode (Cmd+L, "≡", or a new tab): the address/search field replaces the tabs and a suggestion panel drops below it, listing session URLs, a search row and a preview card.

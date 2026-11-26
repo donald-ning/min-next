@@ -4,6 +4,7 @@ use browser_engine::CefEngine;
 use browser_engine::MockBrowserEngine;
 use browser_engine::{BrowserEngine, BrowserError, BrowserEvent, ParentView, TabId, ViewRect};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Sizable, Size};
 #[cfg(target_os = "macos")]
 use gpui_kit::point;
 use gpui_kit::prelude::*;
@@ -52,15 +53,15 @@ actions!([
     MoveTabRight
 ]);
 
-/// Min renders the address bar inside the title bar and hides it behind tabs.
-const TITLEBAR_HEIGHT: f32 = 44.;
+/// Min's navbar is 36 px tall on macOS (36 + control-space-top elsewhere).
+const TITLEBAR_HEIGHT: f32 = 36.;
 /// Web content starts right below the single title bar row.
 const CHROME_HEIGHT: f32 = TITLEBAR_HEIGHT;
 
 #[cfg(target_os = "macos")]
-const TITLEBAR_LEFT_INSET: f32 = 84.;
+const TITLEBAR_LEFT_INSET: f32 = 75.;
 #[cfg(not(target_os = "macos"))]
-const TITLEBAR_LEFT_INSET: f32 = 12.;
+const TITLEBAR_LEFT_INSET: f32 = 5.;
 
 const HOME_URL: &str = "https://example.com/";
 
@@ -70,15 +71,16 @@ const ENGINE_NAME: &str = if cfg!(all(feature = "cef", target_os = "macos")) {
     "mock"
 };
 
-// Min-like light chrome.
+// Min's light theme: white navbar/web area, black text, subtle black overlays.
+// Active tab = rgba(0,0,0,0.06) over white; hover = 0.03; separator = 0.075.
 const PAGE_BG: u32 = 0xffffff;
-const CHROME_BG: u32 = 0xf4f4f5;
-const TAB_ACTIVE_BG: u32 = 0xffffff;
-const TAB_INACTIVE_BG: u32 = 0xebebec;
-const HOVER_BG: u32 = 0xf0f0f1;
-const BORDER: u32 = 0xe1e1e3;
-const TEXT: u32 = 0x24292f;
-const TEXT_DIM: u32 = 0x8b8f96;
+const CHROME_BG: u32 = 0xffffff;
+const TAB_ACTIVE_BG: u32 = 0xf0f0f0;
+const TAB_HOVER_BG: u32 = 0xf8f8f8;
+const HOVER_BG: u32 = 0xf0f0f0;
+const BORDER: u32 = 0xececec;
+const TEXT: u32 = 0x000000;
+const TEXT_DIM: u32 = 0x6f6f74;
 
 fn window_options(cx: &mut App) -> WindowOptions {
     WindowOptions {
@@ -98,8 +100,8 @@ fn titlebar_options() -> TitlebarOptions {
     TitlebarOptions {
         title: Some("Min-Next".into()),
         appears_transparent: true,
-        // 44 px row: (44 - 14) / 2 = 15 keeps the buttons centered.
-        traffic_light_position: Some(point(px(14.), px(15.))),
+        // 36 px row: (36 - 14) / 2 = 11 keeps the buttons centered.
+        traffic_light_position: Some(point(px(14.), px(11.))),
     }
 }
 
@@ -225,6 +227,7 @@ struct TabInfo {
     url: String,
     is_loading: bool,
     can_go_back: bool,
+    can_go_forward: bool,
 }
 
 impl TabInfo {
@@ -239,6 +242,7 @@ impl TabInfo {
             url: url.into(),
             is_loading: false,
             can_go_back: false,
+            can_go_forward: false,
         }
     }
 }
@@ -569,6 +573,7 @@ impl Shell {
             }
             tab.is_loading = state.is_loading;
             tab.can_go_back = state.can_go_back;
+            tab.can_go_forward = state.can_go_forward;
         } else {
             tab.is_loading = false;
             if let Some(storage) = &self.storage {
@@ -587,7 +592,7 @@ fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .size(px(28.))
+        .size(px(36.))
         .rounded(px(6.))
         .text_color(rgb(TEXT))
         .text_size(px(16.))
@@ -620,21 +625,20 @@ impl Shell {
                             .id(("tab", index))
                             .flex()
                             .flex_1()
-                            .min_w(px(72.))
-                            .max_w(px(280.))
+                            .min_w(px(if is_active { 168. } else { 125. }))
                             .h_full()
                             .items_center()
                             .gap(px(6.))
-                            .px(px(12.))
-                            .border_r_1()
-                            .border_color(rgb(BORDER))
+                            .px(px(8.))
                             .bg(rgb(if is_active {
                                 TAB_ACTIVE_BG
+                            } else if hovered == Some(index) {
+                                TAB_HOVER_BG
                             } else {
-                                TAB_INACTIVE_BG
+                                CHROME_BG
                             }))
-                            .text_size(px(13.))
-                            .text_color(rgb(if is_active { TEXT } else { TEXT_DIM }))
+                            .text_size(px(14.))
+                            .text_color(rgb(TEXT))
                             .cursor_pointer()
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 if index == shell.active {
@@ -671,7 +675,7 @@ impl Shell {
                                     shell.move_tab(dragged.from, index, cx)
                                 },
                             ))
-                            .on_scroll_wheel(cx.listener(
+                            .on_scroll(cx.listener(
                                 move |shell, event: &ScrollEvent, window, cx| {
                                     shell.maybe_wheel_close(index, event, window, cx)
                                 },
@@ -705,45 +709,60 @@ impl Shell {
                     .flex_1()
                     .h_full()
                     .items_center()
-                    .child(
-                        div()
-                            .id("back")
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(28.))
-                            .h_full()
-                            .text_color(rgb(if self.active_tab().can_go_back {
-                                TEXT
-                            } else {
-                                TEXT_DIM
-                            }))
-                            .text_size(px(18.))
-                            .on_click(cx.listener(|shell, _, _window, cx| shell.go_back(cx)))
-                            .child("‹"),
-                    )
+                    .child({
+                        let mut nav = div().flex().items_center().h_full().child(
+                            div()
+                                .id("back")
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w(px(32.))
+                                .h_full()
+                                .text_color(rgb(if self.active_tab().can_go_back {
+                                    TEXT
+                                } else {
+                                    0xd6d6d6
+                                }))
+                                .text_size(px(20.))
+                                .on_click(cx.listener(|shell, _, _window, cx| shell.go_back(cx)))
+                                .child("‹"),
+                        );
+                        if self.active_tab().can_go_forward {
+                            nav = nav.child(
+                                div()
+                                    .id("forward")
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(32.))
+                                    .h_full()
+                                    .text_size(px(20.))
+                                    .on_click(
+                                        cx.listener(|shell, _, _window, cx| shell.go_forward(cx)),
+                                    )
+                                    .child("›"),
+                            );
+                        }
+                        nav
+                    })
                     .children(tabs)
             }
-            Mode::Search => div()
-                .flex()
-                .flex_1()
-                .h_full()
-                .items_center()
-                .pr(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .h(px(30.))
-                        .items_center()
-                        .rounded(px(7.))
-                        .bg(rgb(PAGE_BG))
-                        .border_1()
-                        .border_color(rgb(BORDER))
-                        .px(px(10.))
-                        .child(Input::new(&self.input).appearance(false).bordered(false)),
-                ),
+            Mode::Search => div().flex().flex_1().h_full().items_center().child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .px(px(8.))
+                    .child(
+                        Input::new(&self.input)
+                            .appearance(false)
+                            .bordered(false)
+                            .with_size(Size::Large),
+                    ),
+            ),
         };
 
         div()
@@ -811,8 +830,8 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .h(px(34.))
-                    .px(px(24.))
+                    .h(px(40.))
+                    .px(px(9.))
                     .hover(|style| style.bg(rgb(HOVER_BG)))
                     .on_click(cx.listener({
                         let url = suggestion.url.clone();
@@ -825,7 +844,7 @@ impl Shell {
                             .text_color(rgb(TEXT_DIM))
                             .child("⌕"),
                     )
-                    .child(div().text_size(px(14.)).child(suggestion.title.clone()))
+                    .child(div().text_size(px(15.)).child(suggestion.title.clone()))
             } else {
                 div()
                     .id(("suggest-place", index))
@@ -833,8 +852,8 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(16.))
-                    .h(px(34.))
-                    .px(px(24.))
+                    .h(px(40.))
+                    .px(px(9.))
                     .hover(|style| style.bg(rgb(HOVER_BG)))
                     .on_click(cx.listener({
                         let url = suggestion.url.clone();
@@ -842,7 +861,7 @@ impl Shell {
                     }))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(suggestion.url.clone()),
                     )
@@ -850,7 +869,7 @@ impl Shell {
                         div()
                             .flex_1()
                             .overflow_hidden()
-                            .text_size(px(13.))
+                            .text_size(px(15.))
                             .text_color(rgb(TEXT_DIM))
                             .child(suggestion.title.clone()),
                     )
@@ -873,8 +892,8 @@ impl Shell {
                     .cursor_pointer()
                     .flex()
                     .gap(px(12.))
-                    .px(px(24.))
-                    .py(px(10.))
+                    .px(px(9.))
+                    .py(px(8.))
                     .hover(|style| style.bg(rgb(HOVER_BG)))
                     .on_click(cx.listener({
                         let url = first.url.clone();
@@ -883,7 +902,7 @@ impl Shell {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(56.))
+                            .w(px(60.))
                             .h(px(40.))
                             .rounded(px(4.))
                             .bg(rgb(0xdfe3e8)),
@@ -893,10 +912,10 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(div().text_size(px(14.)).child(title))
+                            .child(div().text_size(px(15.)).child(title))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(px(13.))
                                     .text_color(rgb(TEXT_DIM))
                                     .child(first.url.clone()),
                             ),
@@ -914,8 +933,10 @@ impl Shell {
                 .bg(rgb(PAGE_BG))
                 .border_b_1()
                 .border_color(rgb(BORDER))
-                .pt(px(6.))
-                .pb(px(10.))
+                .pt(px(4.))
+                .pb(px(8.))
+                .pl(px(52.))
+                .pr(px(16.))
                 .occlude()
                 .children(rows)
                 .into_any_element(),
@@ -987,6 +1008,8 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|shell, _: &SelectTab8, window, cx| shell.activate(7, window, cx)),
             )
+            .on_action(cx.listener(|shell, _: &MoveTabLeft, _window, cx| shell.move_tab_left(cx)))
+            .on_action(cx.listener(|shell, _: &MoveTabRight, _window, cx| shell.move_tab_right(cx)))
             .child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(

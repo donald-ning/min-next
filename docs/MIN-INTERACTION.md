@@ -29,19 +29,21 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 
 实现位置：`crates/app/src/main.rs` 的 `actions!` / `cx.bind_keys`。
 
-## 2. 标签栏（`js/navbar/tabBar.js`）
+## 2. 标签栏（`js/navbar/tabBar.js`，视觉度量见 `css/tabBar.css`）
 
 - 点击非当前标签 → 切换；**点击当前标签 → 打开该标签的编辑框**（源码 98–105 行）。本仓库已复刻。
 - 中键点击标签 → 关闭（`auxclick`，107–112 行）。本仓库已复刻（`on_mouse_down(Middle)`）。
 - 关闭按钮默认隐藏，悬停时才显示（`css/tabBar.css` 的 `.tab-item:hover .tab-close-button`）。本仓库已复刻（hover 状态驱动）。
 - 标签上滚轮上滑（`deltaY > 65`、无修饰键）→ 关闭，900 ms 内去重（113–133 行）。已复刻：像素增量 > 65（行增量 > 3），无修饰键才触发，无动画。
 - 拖动排序基于 dragula（246 行起）：拖起标签放到目标标签位置，激活标签保持不变。已复刻（gpui `on_drag` / `on_drop`，拖动时显示标签胶囊预览）。
-- 标签内容：左侧图标/关闭按钮、标题、URL 元素；非激活标签隐藏不安全图标。**部分**（只有标题）。
+- 标签内容：左侧图标/关闭按钮、标题（15 px，紧凑模式 14 px）、URL 元素（13 px，仅激活标签 hover 时显示）；非激活标签隐藏不安全图标。**部分**（标题只有 14 px，没有 favicon/URL 切换）。
+- 标签视觉：`flex: 1`，最小 125 px（激活 168 px），无最大宽度；激活标签背景 `rgba(0,0,0,.06)`，非激活透明，hover `rgba(0,0,0,.03)`；默认不显示标签分隔线（`show-dividers` 才画）。本仓库已按此实现。
 - 关闭标签进入任务级“关闭历史”栈，供 `restoreTab` 回退（`defaultKeybindings.js` 89–105 行）。本仓库已复刻为应用级栈。
 
 ## 3. 编辑框 / 地址栏（`js/navbar/tabEditor.js` + `js/searchbar/*`）
 
 - 打开时用当前 URL 填充（`min://newtab` 视为空），并**全选**文本（14–39 行）。本仓库已复刻（`select_all`）。
+- 编辑器样式：覆盖整个导航栏（`#tab-editor` 绝对定位，padding 0 .55em），输入框透明、无边框、字号 1.1em（约 17.6 px）；打开时隐藏前进/后退按钮、标签淡出到 opacity 0（`css/tabEditor.css`、`css/tabBar.css`）。本仓库已按此实现（36 px 行内无框输入，无边框、16 px）。
 - 打开期间标签淡出（`.is-edit-mode .tab-item { opacity: 0 }`），页面显示占位层（`requestPlaceholder('editMode')`）。本仓库**部分**：编辑框直接替换标签区（等效视觉），没有页面占位层。
 - 输入即出建议；**空查询也展示结果**（`showResults('')`，45–51 行）。本仓库**部分**：空查询列出当前打开的标签（没有历史数据库与 top sites）。
 - 建议来自插件流水线：places（历史/书签）、search suggestions、instant answers、bangs、calculator 等（`js/searchbar/*Plugin.js`）。**部分**：本仓库已有插件结构（`app/src/suggestions.rs`：History → OpenTabs → Search，按序合并去重），历史走 FTS5 前缀查询（bm25 排序，URL 前缀优先，无命中回退 LIKE）；书签、即时答案、bangs 插件未做。
