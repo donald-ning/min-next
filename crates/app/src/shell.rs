@@ -36,7 +36,6 @@ impl Shell {
             }
             _ => {}
         });
-        input.update(cx, |state, cx| state.focus(window, cx));
 
         let task_search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search tasks and tabs"));
@@ -157,7 +156,7 @@ impl Shell {
                 (tasks, selected, max_tab + 1, max_task + 1)
             }
             _ => (
-                vec![Task::new(1, "Task 1".into(), TabInfo::new(1, HOME_URL))],
+                vec![Task::new(1, "Task 1".into(), TabInfo::new(1, ""))],
                 0,
                 2,
                 2,
@@ -186,6 +185,8 @@ impl Shell {
 
         let initial_tab = tasks[selected].tabs[tasks[selected].active].id;
         let initial_url = tasks[selected].tabs[tasks[selected].active].url.clone();
+        // A blank tab opens straight into the address editor, like Min's new tab.
+        let start_in_editor = initial_url.is_empty() || initial_url == "about:blank";
         commands
             .borrow_mut()
             .push(Command::Activate { tab: initial_tab });
@@ -194,11 +195,11 @@ impl Shell {
             url: if initial_url.is_empty() {
                 "about:blank".into()
             } else {
-                initial_url
+                initial_url.clone()
             },
         });
 
-        Self {
+        let shell = Self {
             tasks,
             selected,
             next_task_id,
@@ -216,8 +217,16 @@ impl Shell {
             focus_warning: false,
             task_query: String::new(),
             renaming: None,
-            mode: Mode::Tabs,
-            query: String::new(),
+            mode: if start_in_editor {
+                Mode::Search
+            } else {
+                Mode::Tabs
+            },
+            query: if start_in_editor {
+                initial_url
+            } else {
+                String::new()
+            },
             hovered_tab: None,
             hovered_place: None,
             find_open: false,
@@ -247,7 +256,20 @@ impl Shell {
             _palette_subscription: palette_subscription,
             _bang_subscription: bang_subscription,
             _find_subscription: find_subscription,
+        };
+        if start_in_editor {
+            shell.input.update(cx, |state, cx| state.focus(window, cx));
         }
+        shell
+    }
+
+    /// Hands keyboard focus to the page or to a GPUI editor. CEF keeps the
+    /// native view as first responder, so GPUI text fields must take it away.
+    pub(crate) fn set_page_focus(&mut self, focused: bool) {
+        let tab = self.active_tab().id;
+        self.commands
+            .borrow_mut()
+            .push(Command::SetPageFocus { tab, focused });
     }
 
     pub(crate) fn task(&self) -> &Task {

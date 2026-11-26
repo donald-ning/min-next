@@ -23,7 +23,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 ./scripts/build-macos-app.sh [--cef] [--release] [--run] [--verify]
 ```
 
-`build-macos-app.sh` is the one-stop build: mock binary by default, `--cef` adds the CEF feature and assembles `target/bundle/min-next-app.app`, `--release` switches the profile, `--run` launches (mock: `exec` the binary, CEF: `open` the bundle), and `--verify` runs `verify-m0.sh` first.
+`build-macos-app.sh` is the one-stop build: mock binary by default, `--cef` adds the CEF feature and assembles `target/bundle/Min Next.app`, `--release` switches the profile, `--run` launches (mock: `exec` the binary, CEF: `open` the bundle), and `--verify` runs `verify-m0.sh` first.
 
 `verify-m0.sh` first rejects any `crates/**/*.rs` file above 750 lines, then runs fmt, check and test. Keep features in their own modules instead of growing a file past the limit.
 
@@ -49,7 +49,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
-Tests live in all three crates: 4 in `browser-engine` (mock contract incl. synthetic find and zoom storage), 14 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution; plus zoom step/level math) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
+Tests live in all three crates: 5 in `browser-engine` (mock contract incl. synthetic find, zoom storage and page focus), 15 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution; zoom step/level math; script parsing) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
 
 ## Updating dependencies
 
@@ -76,6 +76,26 @@ RUST_LOG=debug cargo run -p min-next-app
 ```
 
 Launched bare from `target/debug`, the binary logs `system notifications disabled: not running from an app bundle` on macOS. This is informational; an app bundle is a packaging-stage concern.
+
+## Scripted verification
+
+Debug builds accept `MIN_NEXT_SCRIPT`, a `;`-separated step list executed ~240 ms apart through the real window (release builds ignore it):
+
+| Step | Meaning |
+| --- | --- |
+| `cmd-l`, `cmd-shift-p b`, `enter` | bare tokens are dispatched as keystrokes |
+| `type:niagara` | inserts text one character at a time |
+| `focus-location` | runs the same code path as clicking the active tab |
+| `sleep:1500` | waits before the next step |
+| `quit` | closes the app |
+
+```sh
+MIN_NEXT_SCRIPT="type:niagara;enter;sleep:4000;quit" RUST_LOG=debug cargo run -p min-next-app
+MIN_NEXT_SCRIPT="focus-location;type:niagara;enter;sleep:4000;quit" \
+    RUST_LOG=debug "./target/bundle/Min Next.app/Contents/MacOS/min-next-app"
+```
+
+Each step is logged as `[script] …`; the Type step also reports the address field value and the current mode. This is how the address-editor path is verified without macOS accessibility permissions.
 
 ## App icon
 
@@ -126,7 +146,7 @@ Build, bundle and run:
 # equivalent to:
 # cargo build -p min-next-app --features cef
 # python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
-# ./target/bundle/min-next-app.app/Contents/MacOS/min-next-app
+# ./target/bundle/Min Next.app/Contents/MacOS/min-next-app
 ```
 
 `CEF_PATH` is needed at build time (`cef-dll-sys`); `bundle-macos-app.py` then copies the framework into `Contents/Frameworks` and creates one `<name> Helper*.app` per CEF child type — the bundle is ~434 MB. Copy, not symlink: the Chromium sandbox in helper processes cannot read a framework that resolves outside the bundle.

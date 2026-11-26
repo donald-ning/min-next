@@ -351,6 +351,7 @@ pub trait BrowserEngine {
         -> Result<(), BrowserError>;
     fn stop_finding(&mut self, tab_id: TabId, keep_selection: bool) -> Result<(), BrowserError>;
     fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError>;
+    fn set_focus(&mut self, tab_id: TabId, focused: bool) -> Result<(), BrowserError>;
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     fn resize(&mut self, tab_id: TabId, bounds: ViewRect) -> Result<(), BrowserError>;
     fn take_events(&mut self) -> Vec<BrowserEvent>;
@@ -366,7 +367,7 @@ pub trait BrowserEngine {
 - `initialize` / `shutdown` / `is_ready` / `pump` 生命周期；`pump` 由宿主在 UI 线程调用（CEF：`do_message_loop_work()`）。
 - `create_browser(tab_id, parent, bounds, private)`：把浏览器挂到宿主视图；`private` 要求后端使用隔离的临时 profile（CEF：内存 request context）；`resize` 只通知引擎（调整平台视图由宿主负责）。
 - `take_events` 同步取事件队列（`NavigationChanged` / `LoadFinished` / `LoadFailed` / `FindResult`），不在 CEF 回调里直接触碰 UI。
-- `find` / `stop_finding`（CEF `FindHandler`，只转发 final update）与 `set_zoom_level`（线性 factor 由 UI 保存，引擎接收 Chromium 的对数 level）。
+- `find` / `stop_finding`（CEF `FindHandler`，只转发 final update）、`set_zoom_level`（线性 factor 由 UI 保存，引擎接收 Chromium 的对数 level）与 `set_focus`（GPUI 输入框与页面之间交接键盘焦点）。
 - `MockBrowserEngine`（默认后端）与 `CefEngine`（`--features cef`，macOS）两套实现；CEF 后端包含 URL/标题/加载状态回调、前进后退刷新停止、关闭、退出清理。
 - CEF 初始化约束：先加载 libcef（其内部注册 `Cr*` 协议）→ 给 GPUI 的 `GPUIApplication` 运行时补 CEF 协议与方法 → 通过它创建 NSApp → `cef::initialize`（`external_message_pump`）。helper 子进程在 `main` 最前面走 `helper_process()` 并立即退出，不初始化 NSApp/GPUI。
 

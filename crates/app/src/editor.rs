@@ -106,6 +106,8 @@ impl Shell {
     pub(crate) fn apply_fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = false;
         self.mode = Mode::Search;
+        self.set_page_focus(false);
+        window.blur(cx);
         self.query = text.to_string();
         self.hovered_place = None;
         self.set_input(window, cx, text);
@@ -224,11 +226,15 @@ impl Shell {
         self.query.clear();
         self.calculator_copied = false;
         self.hovered_place = None;
+        self.set_page_focus(true);
         cx.notify();
     }
 
     pub(crate) fn focus_location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::debug!("editor: open location");
         self.close_find(cx);
+        self.set_page_focus(false);
+        window.blur(cx);
         let url = self.active_tab().url.clone();
         self.overlay = false;
         self.mode = Mode::Search;
@@ -245,6 +251,7 @@ impl Shell {
         if self.mode == Mode::Search {
             self.mode = Mode::Tabs;
             self.query.clear();
+            self.set_page_focus(true);
             cx.notify();
         }
     }

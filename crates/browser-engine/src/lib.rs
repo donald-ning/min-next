@@ -130,6 +130,8 @@ pub trait BrowserEngine {
     /// Sets the page zoom. `level` is Chromium's logarithmic zoom level
     /// (`log(factor) / log(1.2)`); callers keep the linear factor.
     fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError>;
+    /// Gives keyboard focus to the page, or releases it so host UI fields can type.
+    fn set_focus(&mut self, tab_id: TabId, focused: bool) -> Result<(), BrowserError>;
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
 
     /// Tell the engine the host view changed size. Resizing the platform view is
@@ -291,6 +293,13 @@ impl BrowserEngine for MockBrowserEngine {
         Ok(())
     }
 
+    fn set_focus(&mut self, tab_id: TabId, _focused: bool) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Ok(())
+    }
+
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
         self.tabs
             .remove(&tab_id)
@@ -401,5 +410,18 @@ mod tests {
         ));
         engine.close_browser(1).unwrap();
         assert_eq!(engine.zoom_level(1), None);
+    }
+
+    #[test]
+    fn mock_set_focus_validates_tab() {
+        let mut engine = MockBrowserEngine::default();
+        engine
+            .create_browser(1, ParentView::NONE, ViewRect::default(), false)
+            .unwrap();
+        engine.set_focus(1, false).unwrap();
+        assert!(matches!(
+            engine.set_focus(9, true),
+            Err(BrowserError::UnknownTab(9))
+        ));
     }
 }

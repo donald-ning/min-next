@@ -28,7 +28,7 @@ pub(crate) fn window_options(cx: &mut App) -> WindowOptions {
 #[cfg(target_os = "macos")]
 pub(crate) fn titlebar_options() -> TitlebarOptions {
     TitlebarOptions {
-        title: Some("Min-Next".into()),
+        title: Some("Min Next".into()),
         appears_transparent: true,
         // 36 px row: (36 - 14) / 2 = 11 keeps the buttons centered.
         traffic_light_position: Some(point(px(14.), px(11.))),
@@ -38,7 +38,7 @@ pub(crate) fn titlebar_options() -> TitlebarOptions {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn titlebar_options() -> TitlebarOptions {
     TitlebarOptions {
-        title: Some("Min-Next".into()),
+        title: Some("Min Next".into()),
         appears_transparent: false,
         traffic_light_position: None,
     }

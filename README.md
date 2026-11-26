@@ -68,12 +68,13 @@ You get a 1120×760 window (minimum 560×360) with Min-style chrome in a single 
 - History and bookmark views: type `!history` in the address field to list recent pages and `!bookmarks` for the bookmark list — newest first under relative-date headings ("Just now" … "Today" … "Month YYYY"), title + URL rows, ★ on bookmarked history rows, a hover "×" that deletes that entry, and Enter opens the first match once a filter is typed. Shift+Cmd+H / Shift+Cmd+B (or the File menu) open the same views with the phrase pre-filled.
 - Private tabs: Shift+Cmd+P (or the menu) opens a tab marked "⊘" that never enters history or suggestions; per-task closed-tab history is restored with Shift+Cmd+T, and tab rows in the task sheet can be dragged onto another task (drop on a row to insert there, on the background to append); closed-tab stacks are saved per task.
 - Bookmarks: Cmd+D (or the menu's Bookmark This Page / Remove Bookmark) toggles a bookmark for the active page; bookmarked pages get a ★ in the tab title and appear in the suggestion panel between history and open tabs.
-- Native menu bar: Min-Next (Settings…, Quit), File (tabs/tasks/bookmark, Bookmarks, History, reload/close, palette, settings), Edit (Find) and View (task sheet, Zoom In/Out/Actual Size, Focus Mode with a live checkmark).
+- Native menu bar: Min Next (Settings…, Quit), File (tabs/tasks/bookmark, Bookmarks, History, reload/close, palette, settings), Edit (Find) and View (task sheet, Zoom In/Out/Actual Size, Focus Mode with a live checkmark).
 - Settings: Cmd+, opens a small sheet with a "Record browsing history" switch (stored in the database), a history count with Clear History, and a custom-bang editor (add/remove `!phrase` → URL, `%s` required).
 - Command palette: Cmd+E (or the menu) opens a centered palette that filters commands as you type and runs the first match with Enter; rows also run on click and show their shortcuts.
 - Menu: the "⋯" button (always visible) opens New Tab, New Task, Reload, Bookmark This Page, Focus Mode and Quit; Focus Mode hides the back/forward, "+" and task buttons, keeps tabs, and shows a notice when you try to open tabs, tasks or switch tasks while it is on.
 - Tasks: Shift+Cmd+E (or "≡") opens the full-window task sheet with a centered search field, per-task collapse, inline rename (Enter commits, Esc cancels), creation date, trash button and a New Task bar; tab rows show title left and URL right. Cmd+N creates a task and enters edit mode, Cmd+] / Cmd+[ switch tasks, and clicking a row jumps to that task and tab.
 - Min tab semantics: clicking the active tab opens the editor, middle-click or a downward wheel swipe closes a tab, the close button appears on hover, and tabs can be dragged to reorder (Option+Shift+Cmd+←/→ also moves the active tab). Clicking the page area dismisses the editor.
+- Blank tabs start in the address editor (no default home page); Enter navigates, Esc returns to the page.
 - The mock engine answers immediately, so tab titles update without any web content.
 
 Logging goes to stdout at `info` level; `RUST_LOG=debug` also logs browser events.
@@ -85,7 +86,7 @@ export CEF_PATH="$HOME/.local/share/cef"    # one-time, see docs/DEVELOPMENT.md
 ./scripts/build-macos-app.sh --cef --run    # build + bundle + open
 ```
 
-`scripts/build-macos-app.sh` builds the mock binary by default (`--release` for release, `--run` to launch); with `--cef` it builds the CEF feature and assembles `target/bundle/min-next-app.app`.
+`scripts/build-macos-app.sh` builds the mock binary by default (`--release` for release, `--run` to launch); with `--cef` it builds the CEF feature and assembles `target/bundle/Min Next.app`.
 
 The bundled app renders real pages in the area below the chrome (verified: `https://example.com/` loads with title "Example Domain"). macOS requires this bundle layout; running the bare binary fails because CEF cannot find `icudtl.dat`. The bundle copies the CEF framework and creates one Helper app per child-process type (~434 MB).
 

@@ -54,7 +54,7 @@ if [ "$engine" = cef ]; then
     fi
     cargo build "${cargo_args[@]}" --features cef
     python3 scripts/bundle-macos-app.py --binary "target/$profile/min-next-app"
-    app="target/bundle/min-next-app.app"
+    app="target/bundle/Min Next.app"
     echo "built $app (CEF, $profile)"
     if [ "$run" -eq 1 ]; then
         open "$app"

@@ -50,7 +50,7 @@ const PALETTE: &[(PaletteCommand, &str, &str)] = &[
     (PaletteCommand::PrevTask, "Previous Task", "⌘["),
     (PaletteCommand::NextTab, "Next Tab", "⌃⇥"),
     (PaletteCommand::PrevTab, "Previous Tab", "⌃⇧⇥"),
-    (PaletteCommand::Quit, "Quit Min-Next", "⌘Q"),
+    (PaletteCommand::Quit, "Quit Min Next", "⌘Q"),
 ];
 
 pub(crate) fn palette_matches(query: &str) -> Vec<(PaletteCommand, &'static str, &'static str)> {
@@ -70,6 +70,7 @@ impl Shell {
             return;
         }
         self.palette_open = true;
+        self.set_page_focus(false);
         self.palette_query.clear();
         self.palette_input
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -86,6 +87,7 @@ impl Shell {
         if self.palette_open {
             self.palette_open = false;
             self.palette_query.clear();
+            self.set_page_focus(true);
             cx.notify();
         }
     }

@@ -13,7 +13,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 | 新建标签 | `mod+t` | 已复刻（新标签进入编辑模式） |
 | 关闭标签 | `mod+w` | 已复刻 |
 | 恢复关闭的标签 | `shift+mod+t` | 已复刻（按关闭顺序回栈） |
-| 打开地址/搜索编辑框 | `mod+l`、`mod+k` | 已复刻 |
+| 打开地址/搜索编辑框 | `mod+l`、`mod+k` | 已复刻（File → Open Location 提供页面聚焦时的原生 ⌘L） |
 | 切换到第 1–8 个标签 | `mod+1` … `mod+8` | 已复刻 |
 | 跳到最后一个标签 | `mod+9` | 已复刻 |
 | 跳到第一个标签 | `shift+mod+9` | 已复刻 |
@@ -55,7 +55,7 @@ Min 的默认键位集中在一个表里，`mod` 在 macOS 上等于 Cmd：
 - Bang 自动补全与自定义 bang（`bangsPlugin.js`、`customBangs.js`）：输入 `!` 或 `!前缀` 时列出内置搜索 bang、命令 bang 与自定义 bang，按使用次数排序（超过 100 时按 0.8 衰减，同 Min），最多 8 条；点击/回车执行命令 bang（`!settings`/`!back`/`!forward`/`!newtask`/`!addbookmark`/`!clearhistory`/`!history`/`!bookmarks`），搜索/自定义 bang 补 `!phrase ` 空格后继续编辑，带参数回车直接打开 bang URL（Min 依赖 DuckDuckGo 服务端重定向，本仓库直接构造目标 URL）。自定义 bang 存于 meta 表 `custom_bangs`（Min 设置格式去掉前导 `!`，必须含 `%s`，无效项忽略），在设置面板增删；使用次数存 `bang_counts`。**部分**：未接入 DuckDuckGo 远程自动补全与网络即时答案；命令 bang 仅上述 8 个（任务类、截图、书签导入导出、内容拦截未移植）；自定义 bang 以短语作为 snippet，无标签编辑，设置列表最多显示 8 条。
 - 回车打开选中项：优先使用自动补全项的原始文本（114–119 行）。本仓库**部分**：无行内自动补全，直接打开输入内容。
 - 点击网页区域关闭编辑框（132–134 行）。已复刻：编辑模式下在标题栏以下铺一层透明遮罩，点击即关闭；CEF 页面在编辑模式下不可交互，与 Min 的 placeholder 行为一致。
-- Esc 关闭编辑框（`defaultKeybindings.js` esc 分支）。本仓库已复刻。
+- Esc 关闭编辑框（`defaultKeybindings.js` esc 分支）。本仓库已复刻；空白标签启动时直接进入编辑模式，编辑期间页面释放键盘焦点（CEF `SetFocus(false)`），提交/关闭后归还。
 
 ## 4. 新建标签（`js/browserUI.js` 35–62 行）
 

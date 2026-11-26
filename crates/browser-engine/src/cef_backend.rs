@@ -492,6 +492,14 @@ impl BrowserEngine for CefEngine {
         })
     }
 
+    fn set_focus(&mut self, tab_id: TabId, focused: bool) -> Result<(), BrowserError> {
+        Self::with_browser(tab_id, |browser| {
+            if let Some(host) = browser.host() {
+                host.set_focus(i32::from(focused));
+            }
+        })
+    }
+
     fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
         let browser = BROWSERS
             .with(|browsers| browsers.borrow_mut().remove(&tab_id))

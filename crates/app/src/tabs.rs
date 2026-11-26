@@ -23,6 +23,7 @@ impl Shell {
             return;
         }
         self.close_find(cx);
+        self.set_page_focus(false);
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let task = self.task_mut();
@@ -62,6 +63,7 @@ impl Shell {
         self.set_input(window, cx, &url);
         self.mode = Mode::Tabs;
         self.query.clear();
+        self.set_page_focus(true);
         cx.notify();
     }
 

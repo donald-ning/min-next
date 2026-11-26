@@ -8,6 +8,7 @@ use gpui_kit::Context;
 impl Shell {
     pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
         self.close_find(cx);
+        self.set_page_focus(true);
         let tab = self.active_tab().id;
         self.commands.borrow_mut().push(Command::Back { tab });
         cx.notify();
@@ -15,6 +16,7 @@ impl Shell {
 
     pub(crate) fn go_forward(&mut self, cx: &mut Context<Self>) {
         self.close_find(cx);
+        self.set_page_focus(true);
         let tab = self.active_tab().id;
         self.commands.borrow_mut().push(Command::Forward { tab });
         cx.notify();
@@ -47,6 +49,7 @@ impl Shell {
 
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         self.close_find(cx);
+        self.set_page_focus(true);
         let index = self.active_index();
         let tab = self.tabs()[index].id;
         self.task_mut().tabs[index].is_loading = true;

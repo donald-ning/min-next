@@ -16,6 +16,8 @@ use tracing_subscriber::EnvFilter;
 #[cfg(all(feature = "cef", target_os = "macos"))]
 mod appkit;
 mod chrome;
+#[cfg(debug_assertions)]
+mod devscript;
 mod editor;
 mod find;
 #[cfg(target_os = "macos")]
@@ -263,6 +265,8 @@ fn main() {
                 std::collections::BTreeMap::new();
 
             let mut tick: u32 = 0;
+            #[cfg(debug_assertions)]
+            let mut script = devscript::Script::from_env();
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(8))
@@ -295,6 +299,56 @@ fn main() {
                     let _ = window.update(cx, |_view, window, cx| {
                         entity.update(cx, |shell, cx| shell.add_custom_bang(window, cx));
                     });
+                }
+                #[cfg(debug_assertions)]
+                if let Some(step) = script.as_mut().and_then(|script| script.poll(tick)) {
+                    match step {
+                        devscript::Step::Keys(keys) => {
+                            info!("[script] keys {keys:?}");
+                            let _ = window.update(cx, |_view, window, cx| {
+                                let os = cx.platform_info().os;
+                                for key in keys {
+                                    match gpui_kit::Keystroke::parse_with_os(&key, os) {
+                                        Ok(keystroke) => {
+                                            window.dispatch_keystroke(keystroke, cx);
+                                        }
+                                        Err(error) => {
+                                            info!("[script] bad keystroke {key:?}: {error}")
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        devscript::Step::Type(text) => {
+                            let _ = window.update(cx, |_view, window, cx| {
+                                let os = cx.platform_info().os;
+                                for ch in text.chars() {
+                                    if let Ok(keystroke) =
+                                        gpui_kit::Keystroke::parse_with_os(&ch.to_string(), os)
+                                    {
+                                        window.dispatch_keystroke(keystroke, cx);
+                                    }
+                                }
+                            });
+                            let (value, mode) = entity.update(cx, |shell, cx| {
+                                (shell.input.read(cx).value().to_string(), shell.mode)
+                            });
+                            info!(
+                                "[script] typed {text:?}; address value {value:?}; mode {mode:?}"
+                            );
+                        }
+                        devscript::Step::FocusLocation => {
+                            info!("[script] focus-location");
+                            let _ = window.update(cx, |_view, window, cx| {
+                                entity.update(cx, |shell, cx| shell.focus_location(window, cx));
+                            });
+                        }
+                        devscript::Step::Sleep(ms) => info!("[script] sleep {ms} ms"),
+                        devscript::Step::Quit => {
+                            info!("[script] quit");
+                            let _ = window.update(cx, |_view, _window, cx| cx.quit());
+                        }
+                    }
                 }
                 // Give focus back to the page once the find bar closes (Min's
                 // `findinpage.end()` refocuses the web view).
@@ -366,6 +420,9 @@ fn main() {
                                 tracing::debug!("zoom: {error}");
                             }
                         }
+                        Command::SetPageFocus { tab, focused } => {
+                            let _ = task_engine.borrow_mut().set_focus(tab, focused);
+                        }
                         Command::Close { tab } => {
                             let _ = task_engine.borrow_mut().close_browser(tab);
                             urls.remove(&tab);
@@ -398,10 +455,13 @@ fn main() {
                                     let _ = task_engine
                                         .borrow_mut()
                                         .set_zoom_level(tab, zoom_level(factor));
+                                    let editor_open =
+                                        entity.update(cx, |shell, _cx| shell.mode == Mode::Search);
+                                    let _ = task_engine.borrow_mut().set_focus(tab, !editor_open);
                                     let url = urls
                                         .get(&tab)
                                         .cloned()
-                                        .unwrap_or_else(|| HOME_URL.to_string());
+                                        .unwrap_or_else(|| "about:blank".to_string());
                                     info!("tab {tab}: view attached; navigating to {url}");
                                     if let Err(error) = task_engine.borrow_mut().navigate(tab, &url)
                                     {

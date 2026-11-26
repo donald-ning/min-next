@@ -4,9 +4,9 @@ use crate::Shell;
 use crate::chrome::menu_row;
 use crate::types::*;
 use crate::{
-    CloseTab, FindInPage, NewPrivateTab, NewTab, NewTask, OpenPalette, OpenSettings, QuitApp,
-    ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode, ToggleTasks, ZoomIn,
-    ZoomOut, ZoomReset,
+    CloseTab, FindInPage, FocusLocation, NewPrivateTab, NewTab, NewTask, OpenPalette, OpenSettings,
+    QuitApp, ReloadPage, ShowBookmarks, ShowHistory, ToggleBookmark, ToggleFocusMode, ToggleTasks,
+    ZoomIn, ZoomOut, ZoomReset,
 };
 use gpui_kit::FontWeight;
 use gpui_kit::prelude::*;
@@ -15,15 +15,16 @@ use gpui_kit::{AnyElement, Context, Menu, MenuItem, div, px, rgb, rgba};
 /// Native macOS menu bar (dispatched through the same actions as key bindings).
 pub(crate) fn build_menus(focus_mode: bool) -> Vec<Menu> {
     vec![
-        Menu::new("Min-Next").items([
+        Menu::new("Min Next").items([
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
-            MenuItem::action("Quit Min-Next", QuitApp),
+            MenuItem::action("Quit Min Next", QuitApp),
         ]),
         Menu::new("File").items([
             MenuItem::action("New Tab", NewTab),
             MenuItem::action("New Private Tab", NewPrivateTab),
             MenuItem::action("New Task", NewTask),
+            MenuItem::action("Open Location", FocusLocation),
             MenuItem::separator(),
             MenuItem::action("Bookmark This Page", ToggleBookmark),
             MenuItem::action("Bookmarks", ShowBookmarks),

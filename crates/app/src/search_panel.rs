@@ -49,6 +49,8 @@ impl Shell {
         self.mode = Mode::Search;
         self.query = phrase.to_string();
         self.hovered_place = None;
+        self.set_page_focus(false);
+        window.blur(cx);
         self.set_input(window, cx, phrase);
         self.input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();

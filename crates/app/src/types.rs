@@ -14,8 +14,6 @@ pub(crate) const TITLEBAR_LEFT_INSET: f32 = 75.;
 #[cfg(not(target_os = "macos"))]
 pub(crate) const TITLEBAR_LEFT_INSET: f32 = 5.;
 
-pub(crate) const HOME_URL: &str = "https://example.com/";
-
 /// Entries listed by the `!history` / `!bookmarks` views. Min lazily renders up
 /// to 1000; this panel has no scrolling yet, so it shows the newest few.
 pub(crate) const PLACE_VIEW_LIMIT: usize = 10;
@@ -71,6 +69,10 @@ pub(crate) enum Command {
     Zoom {
         tab: TabId,
         level: f64,
+    },
+    SetPageFocus {
+        tab: TabId,
+        focused: bool,
     },
     Close {
         tab: TabId,
@@ -204,7 +206,7 @@ pub(crate) fn format_epoch(epoch: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     /// Min's default: tabs fill the title bar.
     Tabs,

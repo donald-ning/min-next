@@ -10,6 +10,7 @@ use gpui_kit::{AnyElement, Context, FontWeight, div, px, rgb, rgba};
 impl Shell {
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.close_find(cx);
+        self.set_page_focus(false);
         self.settings_open = true;
         self.menu_open = false;
         self.palette_open = false;
@@ -27,6 +28,7 @@ impl Shell {
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_open {
             self.settings_open = false;
+            self.set_page_focus(true);
             cx.notify();
         }
     }

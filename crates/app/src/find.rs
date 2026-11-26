@@ -28,6 +28,8 @@ impl Shell {
         self.find_matches = 0;
         self.find_active = 0;
         self.find_open = true;
+        self.set_page_focus(false);
+        window.blur(cx);
         self.find_input.update(cx, |state, cx| {
             state.focus(window, cx);
             state.select_all(window, cx);
@@ -43,6 +45,7 @@ impl Shell {
             return;
         }
         self.push_stop_find(true);
+        self.set_page_focus(true);
         self.find_open = false;
         self.find_tab = None;
         self.find_matches = 0;

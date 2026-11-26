@@ -27,6 +27,7 @@ import shutil
 import sys
 
 BUNDLE_ID = "dev.min-next.app"
+DISPLAY_NAME = "Min Next"
 VERSION = "0.1.0"
 FRAMEWORK = "Chromium Embedded Framework.framework"
 HELPERS = ["Helper (GPU)", "Helper (Renderer)", "Helper (Plugin)", "Helper (Alerts)", "Helper"]
@@ -34,9 +35,10 @@ ICON = pathlib.Path(__file__).resolve().parent.parent / "assets" / "icons" / "mi
 
 
 def info_plist(executable: str, helper: bool) -> dict:
+    display_name = executable if helper else DISPLAY_NAME
     data = {
-        "CFBundleName": executable,
-        "CFBundleDisplayName": executable,
+        "CFBundleName": display_name,
+        "CFBundleDisplayName": display_name,
         "CFBundleIdentifier": BUNDLE_ID,
         "CFBundleExecutable": executable,
         "CFBundleInfoDictionaryVersion": "6.0",
@@ -103,7 +105,7 @@ def main() -> int:
         return 1
 
     name = binary.name
-    app = args.output.resolve() / f"{name}.app"
+    app = args.output.resolve() / f"{DISPLAY_NAME}.app"
     if app.exists():
         shutil.rmtree(app)
 

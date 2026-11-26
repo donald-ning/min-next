@@ -32,6 +32,7 @@ impl Shell {
         self.overlay = false;
         self.mode = Mode::Search;
         self.query.clear();
+        self.set_page_focus(false);
         self.set_input(window, cx, "");
         self.input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
@@ -209,6 +210,7 @@ impl Shell {
             self.close_find(cx);
         }
         self.overlay = !self.overlay;
+        self.set_page_focus(!self.overlay);
         self.renaming = None;
         self.task_query.clear();
         self.task_search
