@@ -18,7 +18,7 @@ use gpui_kit::{ClipboardItem, SharedString};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
-use storage::{Storage, Workspace, WorkspaceTab, WorkspaceTask};
+use storage::{ClosedTab, Storage, Workspace, WorkspaceTab, WorkspaceTask};
 use suggestions::{
     BangPlugin, BookmarkPlugin, CalculatorPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin,
     Suggestion, SuggestionKind, SuggestionPlugin, collect, normalize_location,
@@ -414,7 +414,11 @@ impl Shell {
                         active,
                         collapsed: stored.collapsed,
                         created_at: stored.created_at,
-                        closed: Vec::new(),
+                        closed: stored
+                            .closed
+                            .into_iter()
+                            .map(|closed| (closed.url, closed.title))
+                            .collect(),
                     });
                 }
                 let selected = workspace
@@ -521,6 +525,9 @@ impl Shell {
                     tab.id, tab.url, tab.title, tab.private
                 ));
             }
+            for (url, title) in &task.closed {
+                signature.push_str(&format!("closed:{url}:{title}|"));
+            }
             signature.push('#');
         }
         signature
@@ -559,6 +566,14 @@ impl Shell {
                     active_tab_id: Some(task.tabs[task.active].id),
                     collapsed: task.collapsed,
                     created_at: task.created_at,
+                    closed: task
+                        .closed
+                        .iter()
+                        .map(|(url, title)| ClosedTab {
+                            url: url.clone(),
+                            title: title.clone(),
+                        })
+                        .collect(),
                 })
                 .collect(),
             selected_task_id: Some(self.tasks[self.selected].id),
@@ -654,6 +669,9 @@ impl Shell {
             let task = self.task_mut();
             task.closed
                 .push((removed.url.clone(), removed.title.clone()));
+            if task.closed.len() > 25 {
+                task.closed.remove(0);
+            }
         }
         self.commands.borrow_mut().push(Command::Close { tab });
         if self.tabs().is_empty() {
@@ -725,9 +743,17 @@ impl Shell {
         from_task_id: TaskId,
         from_index: usize,
         to_task_id: TaskId,
+        to_index: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         if from_task_id == to_task_id {
+            if let Some(target) = to_index {
+                self.move_tab(
+                    from_index,
+                    target.min(self.tabs().len().saturating_sub(1)),
+                    cx,
+                );
+            }
             return;
         }
         let Some(from_pos) = self.tasks.iter().position(|task| task.id == from_task_id) else {
@@ -756,7 +782,11 @@ impl Shell {
             source.active = source.tabs.len() - 1;
         }
 
-        self.tasks[to_pos].tabs.push(tab);
+        let destination = &mut self.tasks[to_pos];
+        let insert_at = to_index
+            .map(|index| index.min(destination.tabs.len()))
+            .unwrap_or(destination.tabs.len());
+        destination.tabs.insert(insert_at, tab);
 
         if was_selected && from_index == old_active {
             let source = &self.tasks[from_pos];
@@ -1820,6 +1850,7 @@ impl Shell {
                         ),
                 );
 
+            let task_id = task.id;
             let mut rows: Vec<AnyElement> = Vec::new();
             if !task.collapsed {
                 for (tab_index, tab) in visible_tabs {
@@ -1875,12 +1906,22 @@ impl Shell {
                                         .child(tab.url.clone()),
                                 ),
                             )
+                            .on_drop(cx.listener(
+                                move |shell, dragged: &DraggedTab, _window, cx| {
+                                    shell.move_tab_across(
+                                        dragged.task,
+                                        dragged.from,
+                                        task_id,
+                                        Some(tab_index),
+                                        cx,
+                                    )
+                                },
+                            ))
                             .into_any_element(),
                     );
                 }
             }
 
-            let task_id = task.id;
             sections.push(
                 div()
                     .flex()
@@ -1890,7 +1931,7 @@ impl Shell {
                     .children(rows)
                     .on_drop(
                         cx.listener(move |shell, dragged: &DraggedTab, _window, cx| {
-                            shell.move_tab_across(dragged.task, dragged.from, task_id, cx)
+                            shell.move_tab_across(dragged.task, dragged.from, task_id, None, cx)
                         }),
                     )
                     .into_any_element(),

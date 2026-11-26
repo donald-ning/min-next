@@ -11,7 +11,7 @@ use thiserror::Error;
 use tracing::debug;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 6;
+pub const SCHEMA_VERSION: i32 = 7;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -47,6 +47,12 @@ pub struct WorkspaceTab {
 
 /// Min-style task group: named tabs with a selected tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedTab {
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceTask {
     pub id: u64,
     pub name: String,
@@ -55,6 +61,8 @@ pub struct WorkspaceTask {
     pub collapsed: bool,
     /// Unix timestamp (seconds) of task creation; 0 when unknown.
     pub created_at: i64,
+    /// Closed-tab restore stack, oldest first.
+    pub closed: Vec<ClosedTab>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -62,6 +70,17 @@ pub struct Workspace {
     pub tasks: Vec<WorkspaceTask>,
     pub selected_task_id: Option<u64>,
 }
+
+const SCHEMA_V7: &str = r#"
+CREATE TABLE IF NOT EXISTS closed_tabs (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_closed_tabs_task ON closed_tabs(task_id, position);
+"#;
 
 const SCHEMA_V6: &str = r#"
 ALTER TABLE tabs ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
@@ -260,6 +279,7 @@ impl Storage {
     /// Replaces the persisted task workspace (tasks, ordered tabs, selection).
     pub fn save_workspace(&mut self, workspace: &Workspace) -> Result<(), StorageError> {
         let transaction = self.conn.transaction()?;
+        transaction.execute("DELETE FROM closed_tabs", [])?;
         transaction.execute("DELETE FROM tabs", [])?;
         transaction.execute("DELETE FROM tasks", [])?;
         for (position, task) in workspace.tasks.iter().enumerate() {
@@ -286,6 +306,12 @@ impl Storage {
                         tab_position as i64,
                         tab.private as i64
                     ],
+                )?;
+            }
+            for (position, closed) in task.closed.iter().enumerate() {
+                transaction.execute(
+                    "INSERT INTO closed_tabs (task_id, url, title, position) VALUES (?1, ?2, ?3, ?4)",
+                    params![task.id as i64, closed.url, closed.title, position as i64],
                 )?;
             }
         }
@@ -346,7 +372,20 @@ impl Storage {
                 active_tab_id: active_tab_id.map(|value| value as u64),
                 collapsed,
                 created_at,
+                closed: Vec::new(),
             });
+        }
+
+        let mut closed_statement = self.conn.prepare(
+            "SELECT task_id, url, title FROM closed_tabs ORDER BY task_id ASC, position ASC",
+        )?;
+        let closed_rows: Vec<(i64, String, String)> = closed_statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (task_id, url, title) in closed_rows {
+            if let Some(task) = tasks.iter_mut().find(|task| task.id as i64 == task_id) {
+                task.closed.push(ClosedTab { url, title });
+            }
         }
 
         let selected_task_id = self
@@ -512,6 +551,14 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         transaction.commit()?;
         current = 6;
         debug!("storage: migrated schema to v6 (private tabs)");
+    }
+    if current < 7 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V7)?;
+        transaction.pragma_update(None, "user_version", 7)?;
+        transaction.commit()?;
+        current = 7;
+        debug!("storage: migrated schema to v7 (closed-tab stacks)");
     }
     let _ = current;
     Ok(())
@@ -695,6 +742,10 @@ mod tests {
                     active_tab_id: Some(2),
                     collapsed: false,
                     created_at: 1_700_000_000,
+                    closed: vec![ClosedTab {
+                        url: "https://closed.example/".into(),
+                        title: "Closed".into(),
+                    }],
                 },
                 WorkspaceTask {
                     id: 2,
@@ -708,6 +759,7 @@ mod tests {
                     active_tab_id: None,
                     collapsed: true,
                     created_at: 1_700_000_100,
+                    closed: Vec::new(),
                 },
             ],
             selected_task_id: Some(2),
@@ -734,6 +786,7 @@ mod tests {
             active_tab_id: Some(1),
             collapsed: false,
             created_at: 0,
+            closed: Vec::new(),
         });
         workspace.selected_task_id = Some(1);
         storage.save_workspace(&workspace).unwrap();
