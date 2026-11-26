@@ -2,7 +2,7 @@
 
 use crate::types::*;
 use crate::*;
-use gpui_kit::{Context, Window, div, px, rgb};
+use gpui_kit::{AnyElement, Context, Window, div, px, rgb};
 
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -25,15 +25,13 @@ impl Render for Shell {
         #[cfg(not(all(feature = "cef", target_os = "macos")))]
         let root = root.bg(rgb(PAGE_BG));
         root.child(titlebar)
-            .child(div().flex_1().flex().items_center().justify_center().child(
-                div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
-                    if ENGINE_NAME == "mock" {
-                        "mock engine · build with --features cef for web content"
-                    } else {
-                        ""
-                    },
-                ),
-            ))
+            .child(
+                div()
+                    .id("page-area")
+                    .flex_1()
+                    .relative()
+                    .children(self.page_content(cx)),
+            )
             .children(self.task_overlay(cx))
             .children(self.find_bar(cx))
             .children(
@@ -65,7 +63,29 @@ impl Render for Shell {
 }
 
 impl Shell {
-    /// Page-area clicks belong to CEF unless the editor or an overlay is up.
+    /// Blank tabs show the GPUI new-tab page; loaded pages leave the area to CEF.
+    fn page_content(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.active_tab_is_blank() {
+            return Some(self.new_tab_page(cx));
+        }
+        if ENGINE_NAME == "mock" {
+            return Some(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .text_color(rgb(0xc7c9cc))
+                    .child("mock engine · build with --features cef for web content")
+                    .into_any_element(),
+            );
+        }
+        None
+    }
+
+    /// Page-area clicks belong to CEF unless the editor, an overlay or the
+    /// GPUI new-tab page is up.
     #[cfg(all(feature = "cef", target_os = "macos"))]
     fn page_captures_input(&self) -> bool {
         self.mode == Mode::Search
@@ -77,5 +97,6 @@ impl Shell {
             || self.downloads_open
             || self.passwords_open
             || self.focus_warning
+            || self.active_tab_is_blank()
     }
 }

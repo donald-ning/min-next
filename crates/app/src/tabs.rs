@@ -41,6 +41,7 @@ impl Shell {
             tab: id,
             url: "about:blank".into(),
         });
+        self.refresh_top_sites();
         self.mode = Mode::Search;
         self.query.clear();
         self.set_input(window, cx, "");
@@ -60,6 +61,9 @@ impl Shell {
             self.commands.borrow_mut().push(Command::Activate { tab });
         }
         let url = self.active_tab().url.clone();
+        if url.is_empty() || url == "about:blank" {
+            self.refresh_top_sites();
+        }
         self.set_input(window, cx, &url);
         self.mode = Mode::Tabs;
         self.query.clear();

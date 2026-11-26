@@ -29,6 +29,7 @@ mod icon;
 mod instant;
 mod menu;
 mod navigation;
+mod newtab;
 mod palette;
 mod password;
 mod platform;
@@ -108,6 +109,8 @@ pub(crate) struct Shell {
     settings_open: bool,
     record_history: bool,
     history_entries: i64,
+    /// Most visited pages shown on the new-tab page.
+    new_tab_sites: Vec<storage::HistoryEntry>,
     palette_query: String,
     palette_selected: usize,
     palette_pending: Option<PaletteCommand>,

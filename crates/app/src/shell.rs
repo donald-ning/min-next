@@ -185,6 +185,10 @@ impl Shell {
             .as_ref()
             .and_then(|storage| storage.visit_count().ok())
             .unwrap_or(0);
+        let new_tab_sites = storage
+            .as_ref()
+            .and_then(|storage| storage.top_sites(8).ok())
+            .unwrap_or_default();
         let custom_bangs = storage
             .as_ref()
             .and_then(|storage| storage.get_setting("custom_bangs").ok().flatten())
@@ -225,6 +229,7 @@ impl Shell {
             settings_open: false,
             record_history,
             history_entries,
+            new_tab_sites,
             palette_query: String::new(),
             palette_selected: 0,
             palette_pending: None,

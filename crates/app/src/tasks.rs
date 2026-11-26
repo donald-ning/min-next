@@ -26,6 +26,7 @@ impl Shell {
             tab: tab_id,
             url: "about:blank".into(),
         });
+        self.refresh_top_sites();
         self.overlay = false;
         self.mode = Mode::Search;
         self.query.clear();
@@ -54,6 +55,9 @@ impl Shell {
                 .borrow_mut()
                 .push(Command::Activate { tab: active });
             let url = self.active_tab().url.clone();
+            if url.is_empty() || url == "about:blank" {
+                self.refresh_top_sites();
+            }
             self.set_input(window, cx, &url);
         }
         self.mode = Mode::Tabs;
@@ -125,6 +129,9 @@ impl Shell {
                 .borrow_mut()
                 .push(Command::Activate { tab: active });
             let url = self.active_tab().url.clone();
+            if url.is_empty() || url == "about:blank" {
+                self.refresh_top_sites();
+            }
             self.set_input(window, cx, &url);
         } else if index < self.selected {
             self.selected -= 1;
@@ -284,6 +291,9 @@ impl Shell {
         let url = destination.tabs[destination.active].url.clone();
 
         self.selected = target;
+        if self.active_tab_is_blank() {
+            self.refresh_top_sites();
+        }
         self.mode = Mode::Tabs;
         self.overlay = false;
         self.query.clear();
@@ -327,6 +337,9 @@ impl Shell {
         let url = self.tasks[position].tabs[0].url.clone();
 
         self.selected = position;
+        if self.active_tab_is_blank() {
+            self.refresh_top_sites();
+        }
         self.mode = Mode::Tabs;
         self.overlay = false;
         self.query.clear();

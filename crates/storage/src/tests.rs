@@ -25,6 +25,21 @@ fn records_and_upserts_visits() {
 }
 
 #[test]
+fn top_sites_rank_by_visit_count() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.record_visit("https://a.example/", "A").unwrap();
+    storage.record_visit("https://b.example/", "B").unwrap();
+    storage.record_visit("https://b.example/", "B").unwrap();
+    storage.record_visit("https://c.example/", "C").unwrap();
+
+    let sites = storage.top_sites(2).unwrap();
+    assert_eq!(sites.len(), 2);
+    assert_eq!(sites[0].url, "https://b.example/");
+    // One visit each for a and c; the newer row wins the tie.
+    assert_eq!(sites[1].title, "C");
+}
+
+#[test]
 fn suggests_prefix_before_contains() {
     let storage = Storage::open_in_memory().unwrap();
     storage

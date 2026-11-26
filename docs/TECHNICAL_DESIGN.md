@@ -602,7 +602,8 @@ min-next/                      # 仓库根目录
 │   │       ├── editor.rs      # 地址栏回车、bang、导航提交、Esc 分发
 │   │       ├── tabs.rs        # 标签生命周期与排序
 │   │       ├── tasks.rs       # 任务创建/切换/重命名/删除
-│   │       ├── view_runtime.rs# 每标签 CEF 视图生命周期（懒创建/显隐/待定 URL/resize）
+│   │       ├── newtab.rs      # 新标签页：任务名 + top sites
+│   │       ├── view_runtime.rs# 每标签 CEF 视图生命周期（懒创建/显隐/待定 URL/resize/LRU）
 │   │       ├── task_sheet.rs  # 全窗口任务面板
 │   │       ├── chrome.rs      # 标题栏与紧凑按钮
 │   │       ├── render.rs      # 根视图层级

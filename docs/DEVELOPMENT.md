@@ -49,6 +49,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `shell.rs` | `Shell::new`, global action listeners (`register_actions`), state accessors, workspace signature/persistence |
 | `editor.rs` | address/search Enter, bangs, `commit_location`, Esc dispatch |
 | `tabs.rs` / `tasks.rs` | tab lifecycle/reorder and task operations |
+| `newtab.rs` | new-tab page: task name and top sites from history |
 | `view_runtime.rs` | per-tab CEF view lifetime: lazy create, `set_visible` switching, pending URLs, resize |
 | `chrome.rs` / `render.rs` | title bar and the root view layout |
 | `search_panel.rs` | suggestion panel, bang autocomplete, `!history`/`!bookmarks` |
@@ -65,7 +66,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` keeps the contract/mock in `lib.rs` and the CEF-to-GPUI key whitelist in `shortcut.rs`; the CEF backend is `cef_backend/{mod,handlers,platform_view}.rs` (`mod` = engine/client/lifecycle, `handlers` = CEF callbacks, `platform_view` = NSView hide/show/frame via objc2).
 
-Tests live in all three crates: 10 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording; shortcut whitelist mapping, repeat/page-key rejection and unique tokens), 40 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close, resize and LRU eviction; every forwarded host token parsed by GPUI) and 17 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, tag merge/filter/ranking, password metadata).
+Tests live in all three crates: 10 in `browser-engine` (mock contract incl. synthetic find, zoom/visibility/navigation counters, page focus and script recording; shortcut whitelist mapping, repeat/page-key rejection and unique tokens), 42 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection; password origins/query/script; `ViewRuntime` lazy create, hidden-tab navigation, single pending URL, close, resize and LRU eviction; new-tab host/color helpers; every forwarded host token parsed by GPUI) and 18 in `storage` (schema migrations incl. v7→v8 and v8→v9, workspace round-trip, history/bookmark listing, top-site ranking, tag merge/filter/ranking, password metadata).
 
 ## Updating dependencies
 

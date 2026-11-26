@@ -210,6 +210,27 @@ impl Storage {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Most visited http(s) pages, for the new-tab page. Ties go to the most
+    /// recent visit.
+    pub fn top_sites(&self, limit: usize) -> Result<Vec<HistoryEntry>, StorageError> {
+        let mut statement = self.conn.prepare(
+            r#"
+            SELECT url, title, visited_at FROM history
+            WHERE url LIKE 'http%'
+            ORDER BY visit_count DESC, visited_at DESC, id DESC
+            LIMIT ?1
+            "#,
+        )?;
+        let rows = statement.query_map(params![limit as i64], |row| {
+            Ok(HistoryEntry {
+                url: row.get(0)?,
+                title: row.get(1)?,
+                visited_at: row.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     /// Min's `!history` view: recent history, optionally filtered by a URL/title
     /// substring. Newest visit first.
     pub fn list_history(
