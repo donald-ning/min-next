@@ -184,6 +184,8 @@ wrap_display_handler! {
 pub struct CefEngine {
     cache_dir: PathBuf,
     started: bool,
+    /// Shared in-memory request context for every private tab of this run.
+    private_context: Option<RequestContext>,
     _loader: Option<library_loader::LibraryLoader>,
 }
 
@@ -192,6 +194,7 @@ impl CefEngine {
         Self {
             cache_dir,
             started: false,
+            private_context: None,
             _loader: None,
         }
     }
@@ -326,6 +329,7 @@ impl BrowserEngine for CefEngine {
         tab_id: TabId,
         parent: ParentView,
         bounds: ViewRect,
+        private: bool,
     ) -> Result<(), BrowserError> {
         if !self.is_ready() {
             return Err(BrowserError::NotInitialized);
@@ -351,15 +355,35 @@ impl BrowserEngine for CefEngine {
             },
         );
 
+        if private && self.private_context.is_none() {
+            let settings = RequestContextSettings {
+                cache_path: CefString::from(""),
+                persist_session_cookies: 0,
+                ..Default::default()
+            };
+            self.private_context = request_context_create_context(Some(&settings), None);
+            if self.private_context.is_none() {
+                return Err(BrowserError::Startup(
+                    "failed to create the private request context".into(),
+                ));
+            }
+            tracing::info!("cef: in-memory private request context created");
+        }
+
         let mut client = CefClientImpl::new();
         let url = CefString::from("about:blank");
+        let mut private_context = if private {
+            self.private_context.as_mut()
+        } else {
+            None
+        };
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut client),
             Some(&url),
             Some(&BrowserSettings::default()),
             None,
-            None,
+            private_context,
         )
         .ok_or_else(|| BrowserError::Startup("browser creation returned null".into()))?;
 

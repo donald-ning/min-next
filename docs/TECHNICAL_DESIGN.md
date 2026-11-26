@@ -2,10 +2,10 @@
 
 > **文档路径：** `docs/TECHNICAL_DESIGN.md`
 > **项目代号：** Min-Next（仓库 `min-next`，应用包 `min-next-app`；早期文档使用过 Min-Rust / `min-rust-app` 名称）
-> **文档版本：** 0.3.1
+> **文档版本：** 0.3.2
 > **状态：** 设计基线 / M0 前置方案。技术方案已确定，关键原生集成待原型验证；本文不代表 CEF 已完成嵌入或三平台构建已经通过。
 > **状态来源：** M0 的验证结果与完成情况以 `docs/M0-CHECKLIST.md` 为准，本文只描述设计与当前实现位置。
-> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；`storage` schema v2：历史库 + FTS5，搜索建议改为插件流水线（§6、§7）；任务模型与任务覆盖层落地，并持久化到 storage schema v4，补齐任务搜索/重命名/折叠/日期，新增菜单与专注模式，书签表与书签建议，计算器与内置 bangs 插件，私有标签、任务级关闭历史与跨任务拖标签（§4.6、§6、§7）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
+> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；`storage` schema v2：历史库 + FTS5，搜索建议改为插件流水线（§6、§7）；任务模型与任务覆盖层落地，并持久化到 storage schema v4，补齐任务搜索/重命名/折叠/日期，新增菜单与专注模式，书签表与书签建议，计算器与内置 bangs 插件，私有标签、任务级关闭历史与跨任务拖标签，私有标签改用隔离的 CEF request context（§4.6、§5.1、§6、§7）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
 > **目标平台：** macOS、Windows、Linux
 > **核心原则：** Rust 优先、原生 UI、成熟网页引擎、极简交互、模块化架构
 
@@ -274,7 +274,7 @@ gpui-kit = "0.11"
 **当前实现（2026-11-26，第二轮）**
 
 - 已有：单行标题栏；平铺标签（点击激活标签进入编辑、中键关闭、滚轮关闭、拖动排序、悬停显示关闭按钮、加载态「…」）；后退按钮；地址/搜索栏按需浮现（Cmd+L / Cmd+K，全选当前 URL）；建议面板（空查询列出打开的标签，有查询时匹配 URL/标题 + 搜索行 + 预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；Min 键位表（Cmd+1–9、Shift+Cmd+9、Ctrl+Tab / Ctrl+Shift+Tab、Option+Cmd+←/→、Shift+Cmd+[/]、Shift+Cmd+T、Cmd+←/→、Cmd+R/F5、Esc）。
-- 缺口：私有标签目前只是「不写历史/不进建议」的标记，尚未使用独立 CEF request context/profile（Cookie 与缓存不隔离）；关闭历史栈未持久化；命令面板、全屏/设置等其余菜单项、原生 macOS 菜单栏、深浅色切换、favicon、标签关闭动画、网络即时答案（Wikipedia 等）、bang 自动补全/自定义 bang/使用频次排序（清单见 `docs/MIN-INTERACTION.md`）。
+- 缺口：私有会话为单次运行共享（不是每窗口/每任务独立 profile，也没有私有下载记录清理）；关闭历史栈未持久化；命令面板、全屏/设置等其余菜单项、原生 macOS 菜单栏、深浅色切换、favicon、标签关闭动画、网络即时答案（Wikipedia 等）、bang 自动补全/自定义 bang/使用频次排序（清单见 `docs/MIN-INTERACTION.md`）。
 - 引擎侧限制：只保留活动标签的 CEF 视图，切换标签会关闭并重建浏览器（页面重新加载）；窗口 resize 未通知引擎。
 
 **视觉 token（当前实现值）**
@@ -330,8 +330,13 @@ pub trait BrowserEngine {
     fn shutdown(&mut self);
     fn is_ready(&self) -> bool;
     fn pump(&mut self);
-    fn create_browser(&mut self, tab_id: TabId, parent: ParentView, bounds: ViewRect)
-        -> Result<(), BrowserError>;
+    fn create_browser(
+        &mut self,
+        tab_id: TabId,
+        parent: ParentView,
+        bounds: ViewRect,
+        private: bool,
+    ) -> Result<(), BrowserError>;
     fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<(), BrowserError>;
     fn go_back(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     fn go_forward(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
@@ -350,7 +355,7 @@ pub trait BrowserEngine {
 已实现：
 
 - `initialize` / `shutdown` / `is_ready` / `pump` 生命周期；`pump` 由宿主在 UI 线程调用（CEF：`do_message_loop_work()`）。
-- `create_browser(tab_id, parent, bounds)`：把浏览器挂到宿主视图；`resize` 只通知引擎（调整平台视图由宿主负责）。
+- `create_browser(tab_id, parent, bounds, private)`：把浏览器挂到宿主视图；`private` 要求后端使用隔离的临时 profile（CEF：内存 request context）；`resize` 只通知引擎（调整平台视图由宿主负责）。
 - `take_events` 同步取事件队列（`NavigationChanged` / `LoadFinished` / `LoadFailed`），不在 CEF 回调里直接触碰 UI。
 - `MockBrowserEngine`（默认后端）与 `CefEngine`（`--features cef`，macOS）两套实现；CEF 后端包含 URL/标题/加载状态回调、前进后退刷新停止、关闭、退出清理。
 - CEF 初始化约束：先加载 libcef（其内部注册 `Cr*` 协议）→ 给 GPUI 的 `GPUIApplication` 运行时补 CEF 协议与方法 → 通过它创建 NSApp → `cef::initialize`（`external_message_pump`）。helper 子进程在 `main` 最前面走 `helper_process()` 并立即退出，不初始化 NSApp/GPUI。

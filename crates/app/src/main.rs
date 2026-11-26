@@ -493,6 +493,15 @@ impl Shell {
         &self.task().tabs[self.task().active]
     }
 
+    fn tab_is_private(&self, id: TabId) -> bool {
+        self.tasks
+            .iter()
+            .flat_map(|task| &task.tabs)
+            .find(|tab| tab.id == id)
+            .map(|tab| tab.private)
+            .unwrap_or(false)
+    }
+
     fn set_input(&self, window: &mut Window, cx: &mut Context<Self>, text: &str) {
         self.input
             .update(cx, |state, cx| state.set_value(text, window, cx));
@@ -2404,8 +2413,10 @@ fn main() {
                             .ok()
                             .flatten();
                         if let Some((parent, bounds)) = placement {
-                            let result =
-                                task_engine.borrow_mut().create_browser(tab, parent, bounds);
+                            let private = entity.update(cx, |shell, _cx| shell.tab_is_private(tab));
+                            let result = task_engine
+                                .borrow_mut()
+                                .create_browser(tab, parent, bounds, private);
                             match result {
                                 Ok(()) => {
                                     attached = true;

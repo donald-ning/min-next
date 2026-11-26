@@ -94,11 +94,14 @@ pub trait BrowserEngine {
     /// Drives engine-internal work on the calling UI thread.
     fn pump(&mut self);
 
+    /// Creates a browser view. `private` selects an isolated, in-memory profile
+    /// (no persistent cookies/cache) where the backend supports it.
     fn create_browser(
         &mut self,
         tab_id: TabId,
         parent: ParentView,
         bounds: ViewRect,
+        private: bool,
     ) -> Result<(), BrowserError>;
 
     fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<(), BrowserError>;
@@ -160,6 +163,7 @@ impl BrowserEngine for MockBrowserEngine {
         tab_id: TabId,
         _parent: ParentView,
         _bounds: ViewRect,
+        _private: bool,
     ) -> Result<(), BrowserError> {
         self.tabs.entry(tab_id).or_insert(NavigationState {
             url: "about:blank".into(),
@@ -248,7 +252,7 @@ mod tests {
     fn mock_creates_and_navigates_tab() {
         let mut engine = MockBrowserEngine::default();
         engine
-            .create_browser(7, ParentView::NONE, ViewRect::default())
+            .create_browser(7, ParentView::NONE, ViewRect::default(), false)
             .unwrap();
         engine.navigate(7, "https://example.com").unwrap();
 
