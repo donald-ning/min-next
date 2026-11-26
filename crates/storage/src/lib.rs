@@ -11,7 +11,7 @@ use thiserror::Error;
 use tracing::debug;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 4;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -44,6 +44,9 @@ pub struct WorkspaceTask {
     pub name: String,
     pub tabs: Vec<WorkspaceTab>,
     pub active_tab_id: Option<u64>,
+    pub collapsed: bool,
+    /// Unix timestamp (seconds) of task creation; 0 when unknown.
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -51,6 +54,11 @@ pub struct Workspace {
     pub tasks: Vec<WorkspaceTask>,
     pub selected_task_id: Option<u64>,
 }
+
+const SCHEMA_V4: &str = r#"
+ALTER TABLE tasks ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+"#;
 
 const SCHEMA_V3: &str = r#"
 CREATE TABLE IF NOT EXISTS tasks (
@@ -234,12 +242,15 @@ impl Storage {
         transaction.execute("DELETE FROM tasks", [])?;
         for (position, task) in workspace.tasks.iter().enumerate() {
             transaction.execute(
-                "INSERT INTO tasks (id, name, position, active_tab_id) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO tasks (id, name, position, active_tab_id, collapsed, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     task.id as i64,
                     task.name,
                     position as i64,
-                    task.active_tab_id.map(|id| id as i64)
+                    task.active_tab_id.map(|id| id as i64),
+                    task.collapsed as i64,
+                    task.created_at
                 ],
             )?;
             for (tab_position, tab) in task.tabs.iter().enumerate() {
@@ -272,11 +283,19 @@ impl Storage {
     }
 
     pub fn load_workspace(&self) -> Result<Option<Workspace>, StorageError> {
-        let mut task_statement = self
-            .conn
-            .prepare("SELECT id, name, active_tab_id FROM tasks ORDER BY position ASC")?;
-        let task_rows: Vec<(i64, String, Option<i64>)> = task_statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        let mut task_statement = self.conn.prepare(
+            "SELECT id, name, active_tab_id, collapsed, created_at FROM tasks ORDER BY position ASC",
+        )?;
+        let task_rows: Vec<(i64, String, Option<i64>, bool, i64)> = task_statement
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                    row.get(4)?,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         if task_rows.is_empty() {
             return Ok(None);
@@ -286,7 +305,7 @@ impl Storage {
             .conn
             .prepare("SELECT id, url, title FROM tabs WHERE task_id = ?1 ORDER BY position ASC")?;
         let mut tasks = Vec::with_capacity(task_rows.len());
-        for (id, name, active_tab_id) in task_rows {
+        for (id, name, active_tab_id, collapsed, created_at) in task_rows {
             let tabs: Vec<WorkspaceTab> = tab_statement
                 .query_map(params![id], |row| {
                     Ok(WorkspaceTab {
@@ -301,6 +320,8 @@ impl Storage {
                 name,
                 tabs,
                 active_tab_id: active_tab_id.map(|value| value as u64),
+                collapsed,
+                created_at,
             });
         }
 
@@ -359,6 +380,14 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         transaction.commit()?;
         current = 3;
         debug!("storage: migrated schema to v3 (task workspace)");
+    }
+    if current < 4 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V4)?;
+        transaction.pragma_update(None, "user_version", 4)?;
+        transaction.commit()?;
+        current = 4;
+        debug!("storage: migrated schema to v4 (task metadata)");
     }
     let _ = current;
     Ok(())
@@ -531,6 +560,8 @@ mod tests {
                         },
                     ],
                     active_tab_id: Some(2),
+                    collapsed: false,
+                    created_at: 1_700_000_000,
                 },
                 WorkspaceTask {
                     id: 2,
@@ -541,6 +572,8 @@ mod tests {
                         title: "New Tab".into(),
                     }],
                     active_tab_id: None,
+                    collapsed: true,
+                    created_at: 1_700_000_100,
                 },
             ],
             selected_task_id: Some(2),
@@ -564,6 +597,8 @@ mod tests {
                 title: "A".into(),
             }],
             active_tab_id: Some(1),
+            collapsed: false,
+            created_at: 0,
         });
         workspace.selected_task_id = Some(1);
         storage.save_workspace(&workspace).unwrap();

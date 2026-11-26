@@ -105,7 +105,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Verified: `./scripts/verify-m0.sh` passes (2 + 3 + 6 tests); mock and CEF bundle runs stable; `SIGTERM` cleanup clean. Task interactions are not covered by automated tests.
 - Task persistence (same day): storage schema v3 adds `tasks`, `tabs` (FK to tasks, cascade delete) and a `meta` table for the selected task. The app restores the workspace on launch and writes it back through a structural signature check every ~480 ms (only when tasks, order, URLs or titles changed; full replace in one transaction).
 - Verified: 9 storage tests pass (workspace round-trip, replace-on-save, empty load, plus v1→v3 migration); a hand-inserted second task was restored on the next launch (`tab 10: view attached; navigating to https://niagara.example/`); mock and CEF runs stable with clean `SIGTERM`.
-- Remaining for tasks: task search box, rename/collapse, dates/favicons, private tabs, task-level closed-tab history, drag tabs between tasks.
+- Task sheet completion (same day): schema v4 adds `tasks.collapsed` and `tasks.created_at`; the sheet gained a centered 450 px task search (filters tasks and tabs), per-task collapse chevron, inline rename (Enter commits, Esc cancels via the new Esc priority), `YYYY-MM-DD` creation date (civil-from-days formatting, no new dependency), and the existing delete/New Task actions. Workspace signatures now include collapse and names, so all of it persists.
+- Verified: 9 storage tests pass (workspace round-trip now covers collapse/created_at, v1→v4 migration); the live database migrated to `user_version = 4` with the new columns; mock and CEF runs stable, `SIGTERM` cleanup clean. Rename/collapse/search need a manual look.
+- Remaining for tasks: private tabs, task-level closed-tab history, drag tabs between tasks, collapse animation.
 - Remaining for suggestions: bookmarks plugin, instant answers/bangs, results grouping.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1

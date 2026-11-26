@@ -260,6 +260,8 @@ struct Task {
     name: String,
     tabs: Vec<TabInfo>,
     active: usize,
+    collapsed: bool,
+    created_at: i64,
 }
 
 impl Task {
@@ -269,8 +271,36 @@ impl Task {
             name,
             tabs: vec![tab],
             active: 0,
+            collapsed: false,
+            created_at: now_epoch(),
         }
     }
+}
+
+fn now_epoch() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+/// Formats a Unix timestamp as `YYYY-MM-DD` (civil-from-days, no dependencies).
+fn format_epoch(epoch: i64) -> String {
+    if epoch <= 0 {
+        return String::new();
+    }
+    let days = epoch.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 struct Shell {
@@ -279,6 +309,8 @@ struct Shell {
     next_task_id: TaskId,
     next_tab_id: TabId,
     overlay: bool,
+    task_query: String,
+    renaming: Option<usize>,
     mode: Mode,
     query: String,
     hovered_tab: Option<usize>,
@@ -287,8 +319,12 @@ struct Shell {
     storage: Option<Storage>,
     persisted_signature: Option<String>,
     input: Entity<InputState>,
+    task_search: Entity<InputState>,
+    rename_input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
+    _task_subscription: Subscription,
+    _rename_subscription: Subscription,
 }
 
 impl Shell {
@@ -312,6 +348,22 @@ impl Shell {
             _ => {}
         });
         input.update(cx, |state, cx| state.focus(window, cx));
+
+        let task_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search tasks and tabs"));
+        let task_subscription = cx.subscribe(&task_search, |shell, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                shell.task_query = shell.task_search.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
+        let rename_input = cx.new(|cx| InputState::new(window, cx));
+        let rename_subscription =
+            cx.subscribe(&rename_input, |shell, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    shell.commit_rename(cx);
+                }
+            });
 
         let (tasks, selected, next_tab_id, next_task_id) = match workspace {
             Some(workspace) if !workspace.tasks.is_empty() => {
@@ -346,6 +398,8 @@ impl Shell {
                         name: stored.name,
                         tabs,
                         active,
+                        collapsed: stored.collapsed,
+                        created_at: stored.created_at,
                     });
                 }
                 let selected = workspace
@@ -382,6 +436,8 @@ impl Shell {
             next_task_id,
             next_tab_id,
             overlay: false,
+            task_query: String::new(),
+            renaming: None,
             mode: Mode::Tabs,
             query: String::new(),
             hovered_tab: None,
@@ -390,8 +446,12 @@ impl Shell {
             storage,
             persisted_signature: None,
             input,
+            task_search,
+            rename_input,
             commands,
             _input_subscription: subscription,
+            _task_subscription: task_subscription,
+            _rename_subscription: rename_subscription,
         }
     }
 
@@ -466,6 +526,8 @@ impl Shell {
                         })
                         .collect(),
                     active_tab_id: Some(task.tabs[task.active].id),
+                    collapsed: task.collapsed,
+                    created_at: task.created_at,
                 })
                 .collect(),
             selected_task_id: Some(self.tasks[self.selected].id),
@@ -862,19 +924,65 @@ impl Shell {
         cx.notify();
     }
 
-    fn toggle_overlay(&mut self, cx: &mut Context<Self>) {
+    fn toggle_collapse(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(task) = self.tasks.get_mut(index) {
+            task.collapsed = !task.collapsed;
+            cx.notify();
+        }
+    }
+
+    fn start_rename(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = self.tasks.get(index) else {
+            return;
+        };
+        let name = task.name.clone();
+        self.renaming = Some(index);
+        self.rename_input.update(cx, |state, cx| {
+            state.set_value(name, window, cx);
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.renaming.take() {
+            let value = self.rename_input.read(cx).value().to_string();
+            let value = value.trim();
+            if !value.is_empty()
+                && let Some(task) = self.tasks.get_mut(index)
+            {
+                task.name = value.to_string();
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = !self.overlay;
+        self.renaming = None;
+        self.task_query.clear();
+        self.task_search
+            .update(cx, |state, cx| state.set_value("", window, cx));
         if self.overlay {
             self.mode = Mode::Tabs;
             self.query.clear();
+            self.task_search
+                .update(cx, |state, cx| state.focus(window, cx));
         }
         cx.notify();
     }
 
     /// Esc: close the editor, otherwise stop the page load (Min default keymap).
     fn stop_or_dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.renaming.is_some() {
+            self.renaming = None;
+            cx.notify();
+            return;
+        }
         if self.overlay {
             self.overlay = false;
+            self.task_query.clear();
             cx.notify();
             return;
         }
@@ -1301,20 +1409,80 @@ impl Shell {
         if !self.overlay {
             return None;
         }
+        let needle = self.task_query.trim().to_lowercase();
+        let renaming = self.renaming;
 
         let mut sections: Vec<AnyElement> = Vec::new();
         for (task_index, task) in self.tasks.iter().enumerate() {
-            let header = div()
+            let visible_tabs: Vec<(usize, &TabInfo)> = task
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, tab)| {
+                    needle.is_empty()
+                        || format!("{} {}", tab.url, tab.title)
+                            .to_lowercase()
+                            .contains(&needle)
+                })
+                .collect();
+            if !needle.is_empty() && visible_tabs.is_empty() {
+                continue;
+            }
+            let chevron = if task.collapsed { "▸" } else { "▾" };
+            let date = format_epoch(task.created_at);
+
+            let mut header = div()
                 .flex()
                 .items_center()
-                .justify_between()
+                .gap(px(8.))
                 .h(px(44.))
                 .px(px(12.))
                 .child(
                     div()
+                        .id(("task-collapse", task_index))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.))
+                        .rounded(px(5.))
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .hover(|style| style.bg(rgb(HOVER_BG)))
+                        .on_click(cx.listener(move |shell, _, _window, cx| {
+                            shell.toggle_collapse(task_index, cx)
+                        }))
+                        .child(chevron),
+                );
+            if renaming == Some(task_index) {
+                header = header.child(
+                    div().w(px(280.)).h(px(28.)).flex().items_center().child(
+                        Input::new(&self.rename_input)
+                            .appearance(false)
+                            .bordered(false)
+                            .with_size(Size::Large),
+                    ),
+                );
+            } else {
+                header = header.child(
+                    div()
+                        .id(("task-name", task_index))
+                        .cursor_pointer()
                         .text_size(px(17.))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.start_rename(task_index, window, cx)
+                        }))
                         .child(task.name.clone()),
+                );
+            }
+            header = header
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(date),
                 )
                 .child(
                     div()
@@ -1337,57 +1505,96 @@ impl Shell {
                 );
 
             let mut rows: Vec<AnyElement> = Vec::new();
-            for (tab_index, tab) in task.tabs.iter().enumerate() {
-                let title = if tab.title.is_empty() {
-                    tab.url.clone()
-                } else {
-                    tab.title.clone()
-                };
-                rows.push(
-                    div()
-                        .id(("task-tab", task_index * 50 + tab_index))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .h(px(40.))
-                        .px(px(12.))
-                        .rounded(px(5.))
-                        .hover(|style| style.bg(rgb(HOVER_BG)))
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.select_task(task_index, window, cx);
-                            shell.activate(tab_index, window, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .overflow_hidden()
-                                .text_size(px(15.))
-                                .child(title),
-                        )
-                        .child(
-                            div().flex_1().flex().justify_end().child(
+            if !task.collapsed {
+                for (tab_index, tab) in visible_tabs {
+                    let title = if tab.title.is_empty() {
+                        tab.url.clone()
+                    } else {
+                        tab.title.clone()
+                    };
+                    rows.push(
+                        div()
+                            .id(("task-tab", task_index * 50 + tab_index))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .h(px(40.))
+                            .px(px(12.))
+                            .rounded(px(5.))
+                            .hover(|style| style.bg(rgb(HOVER_BG)))
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.select_task(task_index, window, cx);
+                                shell.activate(tab_index, window, cx);
+                            }))
+                            .child(
                                 div()
+                                    .flex_1()
                                     .overflow_hidden()
-                                    .text_size(px(14.))
-                                    .text_color(rgb(TEXT_DIM))
-                                    .child(tab.url.clone()),
-                            ),
-                        )
-                        .into_any_element(),
-                );
+                                    .text_size(px(15.))
+                                    .child(title),
+                            )
+                            .child(
+                                div().flex_1().flex().justify_end().child(
+                                    div()
+                                        .overflow_hidden()
+                                        .text_size(px(14.))
+                                        .text_color(rgb(TEXT_DIM))
+                                        .child(tab.url.clone()),
+                                ),
+                            )
+                            .into_any_element(),
+                    );
+                }
             }
 
             sections.push(
                 div()
                     .flex()
                     .flex_col()
-                    .pt(px(10.))
+                    .pt(px(6.))
                     .child(header)
                     .children(rows)
                     .into_any_element(),
             );
         }
+
+        let strip =
+            div()
+                .relative()
+                .flex_none()
+                .h(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(450.))
+                        .h(px(26.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(4.))
+                        .bg(rgb(0xf0f0f0))
+                        .px(px(8.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(TEXT_DIM))
+                                .child("⌕"),
+                        )
+                        .child(
+                            Input::new(&self.task_search)
+                                .appearance(false)
+                                .bordered(false)
+                                .with_size(Size::Small),
+                        ),
+                )
+                .child(div().absolute().right(px(8.)).child(
+                    icon_button("tasks-close", "≡").text_size(px(18.)).on_click(
+                        cx.listener(|shell, _, window, cx| shell.toggle_overlay(window, cx)),
+                    ),
+                ));
 
         Some(
             div()
@@ -1400,21 +1607,7 @@ impl Shell {
                 .bg(rgb(PAGE_BG))
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .flex_none()
-                        .h(px(36.))
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .pr(px(8.))
-                        .child(icon_button("tasks-close", "≡").text_size(px(18.)).on_click(
-                            cx.listener(|shell, _, _window, cx| {
-                                shell.overlay = false;
-                                cx.notify();
-                            }),
-                        )),
-                )
+                .child(strip)
                 .child(
                     div()
                         .flex_1()
@@ -1514,7 +1707,9 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &MoveTabLeft, _window, cx| shell.move_tab_left(cx)))
             .on_action(cx.listener(|shell, _: &MoveTabRight, _window, cx| shell.move_tab_right(cx)))
             .on_action(cx.listener(|shell, _: &NewTask, window, cx| shell.new_task(window, cx)))
-            .on_action(cx.listener(|shell, _: &ToggleTasks, _window, cx| shell.toggle_overlay(cx)))
+            .on_action(
+                cx.listener(|shell, _: &ToggleTasks, window, cx| shell.toggle_overlay(window, cx)),
+            )
             .on_action(cx.listener(|shell, _: &NextTask, window, cx| shell.next_task(window, cx)))
             .on_action(cx.listener(|shell, _: &PrevTask, window, cx| shell.prev_task(window, cx)))
             .child(titlebar)
