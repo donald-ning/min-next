@@ -113,6 +113,14 @@ MIN_NEXT_SCRIPT="focus-location;type:niagara;enter;sleep:4000;quit" \
 
 Each step is logged as `[script] …`; the Type step also reports the address field value and the current mode. This is how the address-editor path is verified without macOS accessibility permissions.
 
+`MIN_NEXT_LOG_STACK=1` logs the window's view stack and both hit-test modes once a CEF view attaches. It works in release builds too, so a packaged `.app` can be checked without the debug-only script:
+
+```sh
+MIN_NEXT_LOG_STACK=1 RUST_LOG=info "/Applications/Min Next.app/Contents/MacOS/min-next-app"
+# page stack: [0] CefBrowserHostView … / [1] GPUIView …
+# page hit-test: relaxed page=<nil> content=WebContentsViewCocoa; captured page=GPUIView chrome=GPUIView
+```
+
 ## App icon
 
 `assets/icons/min-next.svg` is the 1024 px master: scheme C "glass" on the Big Sur grid (824 px squircle, 185 px radius) — a deep navy-to-electric-blue diagonal gradient (`#062a63` → `#0a5fc9` → `#123a9e`) with a cyan glow from the upper left, holding one frosted glass panel (the tab band as a single sheet): two nested tabs receding in opacity and two content bars, all in translucent white with bright rims. The PNG set (16–1024) and `min-next.icns` are generated from it and committed, so `cargo build` never needs a rasterizer:

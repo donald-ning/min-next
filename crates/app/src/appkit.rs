@@ -256,7 +256,8 @@ pub fn set_page_backdrop(window: &mut gpui_kit::Window) {
 }
 
 /// Logs the content-view stack and both hit-test modes once a view is attached.
-#[cfg(debug_assertions)]
+///
+/// Enabled in debug builds and by `MIN_NEXT_LOG_STACK=1` in release builds.
 pub fn log_page_stack(window: &mut gpui_kit::Window) {
     let Some(view) = ns_view(window) else {
         return;
@@ -300,7 +301,6 @@ pub fn log_page_stack(window: &mut gpui_kit::Window) {
     }
 }
 
-#[cfg(debug_assertions)]
 fn hit_class(view: *mut AnyObject, point: CGPoint) -> String {
     unsafe {
         let hit: *mut AnyObject = objc2::msg_send![view, hitTest: point];

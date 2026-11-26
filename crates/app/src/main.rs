@@ -573,14 +573,14 @@ fn main() {
                                 "focus: attach (editor {editor_open}) → first responder {}",
                                 appkit::first_responder_name()
                             );
-                            #[cfg(all(
-                                feature = "cef",
-                                target_os = "macos",
-                                debug_assertions
-                            ))]
-                            let _ = window.update(cx, |_view, window, _cx| {
-                                appkit::log_page_stack(window)
-                            });
+                            #[cfg(all(feature = "cef", target_os = "macos"))]
+                            if cfg!(debug_assertions)
+                                || std::env::var_os("MIN_NEXT_LOG_STACK").is_some()
+                            {
+                                let _ = window.update(cx, |_view, window, _cx| {
+                                    appkit::log_page_stack(window)
+                                });
+                            }
                         }
                     }
                 }
