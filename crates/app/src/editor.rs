@@ -1,0 +1,297 @@
+//! Address/search editor: Enter handling, bangs, navigation commits.
+
+use crate::Shell;
+use crate::suggestions::BangCommand;
+use crate::suggestions::{
+    BangMatch, BangMatchAction, BangResolution, CustomBang, PlaceView, normalize_location,
+    parse_place_view, place_rows, resolve_bang,
+};
+use crate::types::*;
+use gpui_kit::{Context, Window};
+
+impl Shell {
+    /// Min's custom-bang `fn`: Enter inside a places view opens the first match
+    /// (`historyViewer.js` / `bookmarkManager.js`); a bare phrase appends the
+    /// space Min needs before the argument. Everything else goes through the
+    /// bang resolution first, then the normal URL/search behaviour.
+    pub(crate) fn press_enter(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some((view, filter)) = parse_place_view(text) {
+            let phrase = match view {
+                PlaceView::History => "!history",
+                PlaceView::Bookmarks => "!bookmarks",
+            };
+            if filter.is_empty() {
+                self.bump_bang(phrase);
+                self.pending_fill = Some(format!("{phrase} "));
+                cx.notify();
+                return;
+            }
+            let Some(storage) = self.storage.as_ref() else {
+                return;
+            };
+            let rows = place_rows(view, storage, &filter, 1, now_epoch());
+            if let Some(row) = rows.iter().find(|row| row.heading.is_none()) {
+                let url = row.url.clone();
+                self.commit_location(&url, cx);
+            }
+            return;
+        }
+        match resolve_bang(text, &self.custom_bangs) {
+            Some(BangResolution::Run(command)) => {
+                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                self.bump_bang(phrase);
+                self.mode = Mode::Tabs;
+                self.query.clear();
+                self.hovered_place = None;
+                self.pending_bang = Some(command);
+                cx.notify();
+            }
+            Some(BangResolution::Fill(phrase)) => {
+                self.bump_bang(phrase.trim());
+                self.pending_fill = Some(phrase);
+                cx.notify();
+            }
+            Some(BangResolution::Navigate(url)) => {
+                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                self.bump_bang(phrase);
+                self.commit_location(&url, cx);
+            }
+            None => self.commit_location(text, cx),
+        }
+    }
+
+    pub(crate) fn bump_bang(&mut self, phrase: &str) {
+        let phrase = phrase.trim();
+        if phrase.is_empty() {
+            return;
+        }
+        let entry = self.bang_counts.entry(phrase.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        // Min decays counts past 100 so long-lived profiles stay bounded
+        // (`bangsPlugin.js`).
+        if *entry > 100 {
+            for value in self.bang_counts.values_mut() {
+                *value = ((*value as f32) * 0.8) as u32;
+            }
+            self.bang_counts.retain(|_, value| *value >= 2);
+        }
+        self.save_bang_counts();
+    }
+
+    pub(crate) fn save_bang_counts(&self) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let Ok(json) = serde_json::to_string(&self.bang_counts) else {
+            return;
+        };
+        if let Err(error) = storage.set_setting("bang_counts", &json) {
+            tracing::debug!("bang counts save: {error}");
+        }
+    }
+
+    pub(crate) fn save_custom_bangs(&self) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let Ok(json) = serde_json::to_string(&self.custom_bangs) else {
+            return;
+        };
+        if let Err(error) = storage.set_setting("custom_bangs", &json) {
+            tracing::debug!("custom bangs save: {error}");
+        }
+    }
+
+    /// Fills the editor from the pump (Input handlers have no window).
+    pub(crate) fn apply_fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay = false;
+        self.mode = Mode::Search;
+        self.query = text.to_string();
+        self.hovered_place = None;
+        self.set_input(window, cx, text);
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn run_bang_match(
+        &mut self,
+        row: BangMatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bump_bang(&row.phrase);
+        match row.action {
+            BangMatchAction::Run(command) => {
+                self.mode = Mode::Tabs;
+                self.query.clear();
+                self.hovered_place = None;
+                self.run_bang_command(command, window, cx);
+            }
+            BangMatchAction::Fill => {
+                let text = format!("{} ", row.phrase);
+                self.apply_fill(&text, window, cx);
+            }
+        }
+    }
+
+    pub(crate) fn run_bang_command(
+        &mut self,
+        command: BangCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            BangCommand::Back => self.go_back(cx),
+            BangCommand::Forward => self.go_forward(cx),
+            BangCommand::NewTask => self.new_task(window, cx),
+            BangCommand::AddBookmark => self.add_bookmark(cx),
+            BangCommand::ClearHistory => self.clear_history(cx),
+            BangCommand::Settings => self.open_settings(cx),
+            BangCommand::ShowHistory => self.open_place_view(PlaceView::History, window, cx),
+            BangCommand::ShowBookmarks => self.open_place_view(PlaceView::Bookmarks, window, cx),
+        }
+    }
+
+    pub(crate) fn add_bookmark(&mut self, cx: &mut Context<Self>) {
+        let url = self.active_tab().url.clone();
+        if url.is_empty() || url == "about:blank" {
+            return;
+        }
+        let title = self.active_tab().title.clone();
+        if let Some(storage) = &self.storage
+            && let Err(error) = storage.add_bookmark(&url, &title)
+        {
+            tracing::debug!("bookmark add: {error}");
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn add_custom_bang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.bang_input.read(cx).value().to_string();
+        let mut parts = text.trim().splitn(2, char::is_whitespace);
+        let phrase = parts
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches('!')
+            .to_string();
+        let redirect = parts.next().unwrap_or_default().trim().to_string();
+        let bang = CustomBang {
+            snippet: phrase.clone(),
+            phrase,
+            redirect,
+        };
+        if !bang.is_valid() {
+            tracing::debug!("custom bang rejected: {text}");
+            return;
+        }
+        if let Some(existing) = self
+            .custom_bangs
+            .iter_mut()
+            .find(|entry| entry.phrase == bang.phrase)
+        {
+            *existing = bang;
+        } else {
+            self.custom_bangs.push(bang);
+        }
+        self.save_custom_bangs();
+        self.bang_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn remove_custom_bang(&mut self, phrase: &str, cx: &mut Context<Self>) {
+        self.custom_bangs.retain(|bang| bang.phrase != phrase);
+        self.save_custom_bangs();
+        cx.notify();
+    }
+
+    pub(crate) fn commit_location(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.close_find(cx);
+        let url = normalize_location(text);
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
+        {
+            let task = self.task_mut();
+            let tab_info = &mut task.tabs[index];
+            tab_info.url = url.clone();
+            tab_info.is_loading = true;
+        }
+        self.commands.borrow_mut().push(Command::Navigate {
+            tab,
+            url: url.clone(),
+        });
+        self.mode = Mode::Tabs;
+        self.query.clear();
+        self.calculator_copied = false;
+        self.hovered_place = None;
+        cx.notify();
+    }
+
+    pub(crate) fn focus_location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
+        let url = self.active_tab().url.clone();
+        self.overlay = false;
+        self.mode = Mode::Search;
+        self.query = url.clone();
+        self.set_input(window, cx, &url);
+        self.input.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_search(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Search {
+            self.mode = Mode::Tabs;
+            self.query.clear();
+            cx.notify();
+        }
+    }
+
+    /// Esc: close the editor, otherwise stop the page load (Min default keymap).
+    pub(crate) fn stop_or_dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.settings_open {
+            self.close_settings(cx);
+            return;
+        }
+        if self.focus_warning {
+            self.focus_warning = false;
+            cx.notify();
+            return;
+        }
+        if self.menu_open {
+            self.menu_open = false;
+            cx.notify();
+            return;
+        }
+        if self.palette_open {
+            self.close_palette(cx);
+            return;
+        }
+        if self.find_open {
+            self.close_find(cx);
+            return;
+        }
+        if self.renaming.is_some() {
+            self.renaming = None;
+            cx.notify();
+            return;
+        }
+        if self.overlay {
+            self.overlay = false;
+            self.task_query.clear();
+            cx.notify();
+            return;
+        }
+        if self.mode == Mode::Search {
+            self.dismiss_search(cx);
+            return;
+        }
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
+        self.task_mut().tabs[index].is_loading = false;
+        self.commands.borrow_mut().push(Command::Stop { tab });
+        cx.notify();
+    }
+}

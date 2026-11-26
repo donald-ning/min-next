@@ -14,7 +14,7 @@ Last verified: macOS (arm64), `stable` = Rust 1.100.0, 2026-11-26. Windows and L
 ## Commands
 
 ```sh
-./scripts/verify-m0.sh      # the three checks below, in order
+./scripts/verify-m0.sh      # size guard + the three checks below, in order
 cargo fmt --all -- --check
 cargo check --workspace
 cargo test --workspace
@@ -22,7 +22,28 @@ cargo run -p min-next-app   # opens the GPUI shell
 cargo clippy --workspace    # optional; not part of verify-m0.sh
 ```
 
+`verify-m0.sh` first rejects any `crates/**/*.rs` file above 750 lines, then runs fmt, check and test. Keep features in their own modules instead of growing a file past the limit.
+
 `crates/app` is the package `min-next-app`; `-p min-next-app` is the correct selector. A first `verify-m0.sh` run compiles the whole GPUI dependency tree (about four minutes, measured once on the arm64 Mac used for verification); later runs are incremental.
+
+## Source layout
+
+`crates/app/src/main.rs` is the crate root: module declarations, the `actions!` list, the `Shell` struct fields and `main()` (startup + the 8 ms pump). Shell methods are split by feature and marked `pub(crate)` so sibling modules can call them:
+
+| Module | Contents |
+| --- | --- |
+| `types.rs` | constants, `Command`, `Mode`, `TabInfo`, `Task`, `DraggedTab`, date helpers |
+| `platform.rs` | window options, engine construction, view placement |
+| `shell.rs` | `Shell::new`, state accessors, workspace signature/persistence |
+| `editor.rs` | address/search Enter, bangs, `commit_location`, Esc dispatch |
+| `tabs.rs` / `tasks.rs` | tab lifecycle/reorder and task operations |
+| `chrome.rs` / `render.rs` | title bar and the root view layout |
+| `search_panel.rs` | suggestion panel, bang autocomplete, `!history`/`!bookmarks` |
+| `task_sheet.rs` | full-window task sheet |
+| `find.rs` / `palette.rs` / `settings.rs` / `menu.rs` | find bar, palette, settings sheet, menus/focus mode |
+| `suggestions/` | `mod` (types/collect), `plugins`, `bangs`, `calculator`, `places`, `tests` |
+
+`crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
 Tests live in all three crates: 3 in `browser-engine` (mock contract incl. synthetic find), 12 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
 

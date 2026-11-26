@@ -1,0 +1,211 @@
+//! Command palette: catalog, filtering, execution and panel.
+
+use crate::Shell;
+use crate::suggestions::PlaceView;
+use crate::types::*;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{Sizable, Size};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, Window, div, px, rgb};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaletteCommand {
+    NewTab,
+    NewPrivateTab,
+    NewTask,
+    Bookmark,
+    ShowBookmarks,
+    ShowHistory,
+    Find,
+    Reload,
+    CloseTab,
+    ToggleFocus,
+    TaskSheet,
+    NextTask,
+    PrevTask,
+    NextTab,
+    PrevTab,
+    Quit,
+}
+
+const PALETTE: &[(PaletteCommand, &str, &str)] = &[
+    (PaletteCommand::NewTab, "New Tab", "⌘T"),
+    (PaletteCommand::NewPrivateTab, "New Private Tab", "⇧⌘P"),
+    (PaletteCommand::NewTask, "New Task", "⌘N"),
+    (PaletteCommand::CloseTab, "Close Tab", "⌘W"),
+    (PaletteCommand::Bookmark, "Bookmark This Page", "⌘D"),
+    (PaletteCommand::ShowBookmarks, "Show Bookmarks", "⇧⌘B"),
+    (PaletteCommand::ShowHistory, "Show History", "⇧⌘H"),
+    (PaletteCommand::Find, "Find in Page", "⌘F"),
+    (PaletteCommand::Reload, "Reload", "⌘R"),
+    (PaletteCommand::TaskSheet, "Open Task Sheet", "⇧⌘E"),
+    (PaletteCommand::ToggleFocus, "Toggle Focus Mode", ""),
+    (PaletteCommand::NextTask, "Next Task", "⌘]"),
+    (PaletteCommand::PrevTask, "Previous Task", "⌘["),
+    (PaletteCommand::NextTab, "Next Tab", "⌃⇥"),
+    (PaletteCommand::PrevTab, "Previous Tab", "⌃⇧⇥"),
+    (PaletteCommand::Quit, "Quit Min-Next", "⌘Q"),
+];
+
+pub(crate) fn palette_matches(query: &str) -> Vec<(PaletteCommand, &'static str, &'static str)> {
+    let needle = query.trim().to_lowercase();
+    PALETTE
+        .iter()
+        .copied()
+        .filter(|(_, label, _)| needle.is_empty() || label.to_lowercase().contains(&needle))
+        .collect()
+}
+
+impl Shell {
+    pub(crate) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
+        if self.palette_open {
+            self.close_palette(cx);
+            return;
+        }
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.palette_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.palette_input
+            .update(cx, |state, cx| state.focus(window, cx));
+        self.menu_open = false;
+        self.overlay = false;
+        self.mode = Mode::Tabs;
+        self.query.clear();
+        cx.notify();
+    }
+
+    pub(crate) fn close_palette(&mut self, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.palette_open = false;
+            self.palette_query.clear();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn run_palette(
+        &mut self,
+        command: PaletteCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = false;
+        self.palette_query.clear();
+        match command {
+            PaletteCommand::NewTab => self.new_tab(window, cx),
+            PaletteCommand::NewPrivateTab => self.new_private_tab(window, cx),
+            PaletteCommand::NewTask => self.new_task(window, cx),
+            PaletteCommand::Bookmark => self.toggle_bookmark(cx),
+            PaletteCommand::ShowBookmarks => self.open_place_view(PlaceView::Bookmarks, window, cx),
+            PaletteCommand::ShowHistory => self.open_place_view(PlaceView::History, window, cx),
+            PaletteCommand::Find => self.open_find(window, cx),
+            PaletteCommand::Reload => self.reload(cx),
+            PaletteCommand::CloseTab => {
+                let index = self.active_index();
+                self.close_tab(index, window, cx);
+            }
+            PaletteCommand::ToggleFocus => {
+                let enabled = !self.focus_mode;
+                self.set_focus_mode(enabled, cx);
+            }
+            PaletteCommand::TaskSheet => self.toggle_overlay(window, cx),
+            PaletteCommand::NextTask => self.next_task(window, cx),
+            PaletteCommand::PrevTask => self.prev_task(window, cx),
+            PaletteCommand::NextTab => self.next_tab(window, cx),
+            PaletteCommand::PrevTab => self.prev_tab(window, cx),
+            PaletteCommand::Quit => cx.quit(),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn palette_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.palette_open {
+            return None;
+        }
+        let matches = palette_matches(&self.palette_query);
+        let rows: Vec<AnyElement> = matches
+            .into_iter()
+            .map(|(command, label, shortcut)| {
+                div()
+                    .id(label)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(5.))
+                    .text_size(px(14.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.run_palette(command, window, cx)
+                    }))
+                    .child(label)
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(shortcut),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let body = if rows.is_empty() {
+            vec![
+                div()
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
+                    .px(px(10.))
+                    .text_size(px(13.))
+                    .text_color(rgb(TEXT_DIM))
+                    .child("No matching commands")
+                    .into_any_element(),
+            ]
+        } else {
+            rows
+        };
+
+        Some(
+            div()
+                .id("palette")
+                .absolute()
+                .top(px(64.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(520.))
+                        .rounded(px(10.))
+                        .bg(rgb(PAGE_BG))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .p(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .occlude()
+                        .child(
+                            div()
+                                .h(px(36.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .bg(rgb(0xf4f4f4))
+                                .px(px(10.))
+                                .child(
+                                    Input::new(&self.palette_input)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .with_size(Size::Medium),
+                                ),
+                        )
+                        .children(body),
+                )
+                .into_any_element(),
+        )
+    }
+}

@@ -1,0 +1,483 @@
+//! Address/search suggestion panel, bangs autocomplete and places views.
+
+use crate::Shell;
+use crate::suggestions::*;
+use crate::types::*;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, Window, div, px, rgb};
+use gpui_kit::{ClipboardItem, FontWeight};
+
+impl Shell {
+    pub(crate) fn remove_place_entry(
+        &mut self,
+        view: PlaceView,
+        url: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(storage) = &self.storage {
+            let result = match view {
+                PlaceView::History => storage.remove_history(url).map(|_| ()),
+                PlaceView::Bookmarks => storage.remove_bookmark(url).map(|_| ()),
+            };
+            if let Err(error) = result {
+                tracing::debug!("places delete: {error}");
+            }
+        }
+        self.history_entries = self
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.visit_count().ok())
+            .unwrap_or(0);
+        self.hovered_place = None;
+        cx.notify();
+    }
+
+    /// Min's `showHistory` / `showBookmarks` shortcuts and menu items put the
+    /// phrase into the editor without selecting it (`tabEditor.show(tab, text)`).
+    pub(crate) fn open_place_view(
+        &mut self,
+        view: PlaceView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_find(cx);
+        let phrase = match view {
+            PlaceView::History => "!history ",
+            PlaceView::Bookmarks => "!bookmarks ",
+        };
+        self.overlay = false;
+        self.mode = Mode::Search;
+        self.query = phrase.to_string();
+        self.hovered_place = None;
+        self.set_input(window, cx, phrase);
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn search_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.mode != Mode::Search {
+            return None;
+        }
+        if let Some((view, filter)) = parse_place_view(&self.query) {
+            return self.place_view_panel(view, &filter, cx);
+        }
+        if let Some(panel) = self.bang_autocomplete_panel(cx) {
+            return Some(panel);
+        }
+        let query = self.query.trim().to_string();
+        let empty = query.is_empty();
+        // A recognized `!phrase` suppresses the "search the web" row; Min's
+        // bangs section owns the results for those inputs.
+        let bang_mode = resolve_bang(&query, &self.custom_bangs).is_some();
+
+        let open_tabs: Vec<Suggestion> = self
+            .tabs()
+            .iter()
+            .filter(|tab| !tab.private && !tab.url.is_empty() && tab.url != "about:blank")
+            .map(|tab| Suggestion {
+                title: tab.title.clone(),
+                url: tab.url.clone(),
+                kind: SuggestionKind::OpenTab,
+            })
+            .collect();
+        let calculator_plugin = CalculatorPlugin;
+        let history_plugin = HistoryPlugin {
+            storage: self.storage.as_ref(),
+        };
+        let bookmark_plugin = BookmarkPlugin {
+            storage: self.storage.as_ref(),
+        };
+        let tabs_plugin = OpenTabsPlugin { tabs: &open_tabs };
+        let bang_plugin = BangPlugin;
+        let custom_bang_plugin = CustomBangPlugin {
+            custom: &self.custom_bangs,
+        };
+        let search_plugin = SearchPlugin;
+        let mut plugins: Vec<&dyn SuggestionPlugin> = vec![
+            &calculator_plugin,
+            &history_plugin,
+            &bookmark_plugin,
+            &tabs_plugin,
+            &bang_plugin,
+            &custom_bang_plugin,
+        ];
+        if !bang_mode {
+            plugins.push(&search_plugin);
+        }
+        let results = collect(&plugins, &query, if empty { 5 } else { 6 });
+        if results.is_empty() {
+            return None;
+        }
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (index, suggestion) in results.iter().enumerate() {
+            let row = if suggestion.kind == SuggestionKind::Calculator {
+                let copied = self.calculator_copied;
+                div()
+                    .id(("suggest-calc", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let title = suggestion.title.clone();
+                        move |shell, _, _window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(title.clone()));
+                            shell.calculator_copied = true;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("="),
+                    )
+                    .child(div().text_size(px(15.)).child(suggestion.title.clone()))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(if copied { "Copied!" } else { "Click to copy" }),
+                    )
+            } else if matches!(
+                suggestion.kind,
+                SuggestionKind::Search | SuggestionKind::Bang
+            ) {
+                div()
+                    .id(("suggest-search", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let url = suggestion.url.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("⌕"),
+                    )
+                    .child(div().text_size(px(15.)).child(suggestion.title.clone()))
+            } else {
+                let mut url_cell = div().flex().items_center().gap(px(6.));
+                if suggestion.kind == SuggestionKind::Bookmark {
+                    url_cell = url_cell.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("★"),
+                    );
+                }
+                url_cell = url_cell.child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(suggestion.url.clone()),
+                );
+                div()
+                    .id(("suggest-place", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let url = suggestion.url.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                    }))
+                    .child(url_cell)
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(15.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(suggestion.title.clone()),
+                    )
+            };
+            rows.push(row.into_any_element());
+        }
+
+        if let Some(first) = results.iter().find(|suggestion| {
+            matches!(
+                suggestion.kind,
+                SuggestionKind::History | SuggestionKind::Bookmark | SuggestionKind::OpenTab
+            )
+        }) {
+            let title = if first.title.is_empty() {
+                first.url.clone()
+            } else {
+                first.title.clone()
+            };
+            rows.push(
+                div()
+                    .id("suggest-preview")
+                    .cursor_pointer()
+                    .flex()
+                    .gap(px(12.))
+                    .px(px(9.))
+                    .py(px(8.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener({
+                        let url = first.url.clone();
+                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(60.))
+                            .h(px(40.))
+                            .rounded(px(4.))
+                            .bg(rgb(0xdfe3e8)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().text_size(px(15.)).child(title))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(TEXT_DIM))
+                                    .child(first.url.clone()),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        Some(
+            div()
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .pt(px(4.))
+                .pb(px(8.))
+                .pl(px(52.))
+                .pr(px(16.))
+                .occlude()
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// Min's `!` autocomplete (`bangsPlugin.js`): built-in search bangs, command
+    /// bangs and custom bangs, most-used first.
+    pub(crate) fn bang_autocomplete_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let matches = bang_autocomplete(&self.query, &self.custom_bangs, &self.bang_counts, 8);
+        if matches.is_empty() {
+            return None;
+        }
+        let rows: Vec<AnyElement> = matches
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let phrase = row.phrase.clone();
+                let title = row.title.clone();
+                let clicked = row.clone();
+                div()
+                    .id(("bang-row", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.run_bang_match(clicked.clone(), window, cx)
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("!"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(15.))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child(phrase),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .pt(px(4.))
+                .pb(px(8.))
+                .pl(px(52.))
+                .pr(px(16.))
+                .occlude()
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// Min's `!history` / `!bookmarks` lists (`historyViewer.js`,
+    /// `bookmarkManager.js`): relative-date headings, title + URL rows, a hover
+    /// delete button and click-to-open.
+    pub(crate) fn place_view_panel(
+        &mut self,
+        view: PlaceView,
+        filter: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let storage = self.storage.as_ref()?;
+        let rows = place_rows(view, storage, filter, PLACE_VIEW_LIMIT, now_epoch());
+        if rows.is_empty() {
+            return None;
+        }
+        let marked: Vec<bool> = match view {
+            PlaceView::History => rows
+                .iter()
+                .map(|row| {
+                    row.heading.is_none() && storage.is_bookmarked(&row.url).unwrap_or(false)
+                })
+                .collect(),
+            PlaceView::Bookmarks => vec![false; rows.len()],
+        };
+        let hovered = self.hovered_place;
+
+        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len());
+        for (index, row) in rows.iter().enumerate() {
+            if let Some(heading) = &row.heading {
+                children.push(
+                    div()
+                        .id(("place-heading", index))
+                        .pt(px(10.))
+                        .pb(px(4.))
+                        .px(px(9.))
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(heading.clone())
+                        .into_any_element(),
+                );
+                continue;
+            }
+
+            let url = row.url.clone();
+            let mut entry = div()
+                .id(("place", index))
+                .relative()
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .h(px(40.))
+                .px(px(9.))
+                .pr(px(30.))
+                .hover(|style| style.bg(rgb(HOVER_BG)))
+                .on_hover(cx.listener(move |shell, is_hovered: &bool, _window, cx| {
+                    let target = if *is_hovered { Some(index) } else { None };
+                    if shell.hovered_place != target {
+                        shell.hovered_place = target;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener({
+                    let url = url.clone();
+                    move |shell, _, _window, cx| shell.commit_location(&url, cx)
+                }));
+            if marked[index] {
+                entry = entry.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child("★"),
+                );
+            }
+            entry = entry
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .text_size(px(15.))
+                        .child(row.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(url.clone()),
+                );
+            if hovered == Some(index) {
+                entry = entry.child(
+                    div()
+                        .id(("place-delete", index))
+                        .absolute()
+                        .right(px(6.))
+                        .top(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(20.))
+                        .rounded(px(4.))
+                        .text_size(px(14.))
+                        .text_color(rgb(TEXT_DIM))
+                        .hover(|style| style.bg(rgb(0xdedede)))
+                        .on_click(cx.listener(move |shell, _, _window, cx| {
+                            cx.stop_propagation();
+                            shell.remove_place_entry(view, &url, cx);
+                        }))
+                        .child("×"),
+                );
+            }
+            children.push(entry.into_any_element());
+        }
+
+        Some(
+            div()
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .pt(px(4.))
+                .pb(px(8.))
+                .pl(px(52.))
+                .pr(px(16.))
+                .occlude()
+                .children(children)
+                .into_any_element(),
+        )
+    }
+}

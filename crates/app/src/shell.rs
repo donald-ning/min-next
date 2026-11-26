@@ -1,0 +1,361 @@
+//! Shell construction, state accessors and workspace persistence.
+
+use crate::Shell;
+use crate::palette::palette_matches;
+use crate::suggestions::CustomBang;
+use crate::types::*;
+use browser_engine::TabId;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Window};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use storage::{ClosedTab, WorkspaceTab, WorkspaceTask};
+use storage::{Storage, Workspace};
+
+impl Shell {
+    pub(crate) fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        commands: Rc<RefCell<Vec<Command>>>,
+        storage: Option<Storage>,
+        workspace: Option<Workspace>,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
+        let subscription = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| match event {
+            InputEvent::PressEnter { .. } => {
+                let text = shell.input.read(cx).value().to_string();
+                shell.press_enter(&text, cx);
+            }
+            InputEvent::Change => {
+                shell.query = shell.input.read(cx).value().to_string();
+                shell.calculator_copied = false;
+                shell.hovered_place = None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+
+        let task_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search tasks and tabs"));
+        let task_subscription = cx.subscribe(&task_search, |shell, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                shell.task_query = shell.task_search.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
+        let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command"));
+        let palette_subscription = cx.subscribe(
+            &palette_input,
+            |shell, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    shell.palette_query = shell.palette_input.read(cx).value().to_string();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    let matches = palette_matches(&shell.palette_query);
+                    shell.palette_pending = matches.first().map(|(command, _, _)| *command);
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
+        let rename_input = cx.new(|cx| InputState::new(window, cx));
+        let rename_subscription =
+            cx.subscribe(&rename_input, |shell, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    shell.commit_rename(cx);
+                }
+            });
+
+        let bang_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("!phrase https://example.com/?q=%s"));
+        let bang_subscription = cx.subscribe(&bang_input, |shell, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.pending_add_bang = true;
+                cx.notify();
+            }
+        });
+
+        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search in Page"));
+        let find_subscription =
+            cx.subscribe(
+                &find_input,
+                |shell, _, event: &InputEvent, cx| match event {
+                    InputEvent::Change => {
+                        shell.find_query = shell.find_input.read(cx).value().to_string();
+                        if shell.find_open {
+                            if shell.find_query.is_empty() {
+                                shell.find_matches = 0;
+                                shell.find_active = 0;
+                                shell.push_stop_find(false);
+                            } else {
+                                shell.push_find(true, true);
+                            }
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { shift, .. } => {
+                        if shell.find_open {
+                            shell.push_find(!shift, false);
+                        }
+                    }
+                    InputEvent::Focus => shell.find_focused = true,
+                    InputEvent::Blur => shell.find_focused = false,
+                },
+            );
+
+        let (tasks, selected, next_tab_id, next_task_id) = match workspace {
+            Some(workspace) if !workspace.tasks.is_empty() => {
+                let mut max_tab: TabId = 1;
+                let mut max_task: TaskId = 1;
+                let mut tasks = Vec::with_capacity(workspace.tasks.len());
+                for stored in workspace.tasks {
+                    max_task = max_task.max(stored.id);
+                    let mut tabs: Vec<TabInfo> = stored
+                        .tabs
+                        .into_iter()
+                        .map(|tab| {
+                            max_tab = max_tab.max(tab.id);
+                            let mut info = TabInfo::new(tab.id, &tab.url);
+                            if !tab.title.is_empty() {
+                                info.title = tab.title;
+                            }
+                            info.private = tab.private;
+                            info
+                        })
+                        .collect();
+                    if tabs.is_empty() {
+                        let id = max_tab + 1;
+                        max_tab = id;
+                        tabs.push(TabInfo::new(id, ""));
+                    }
+                    let active = stored
+                        .active_tab_id
+                        .and_then(|id| tabs.iter().position(|tab| tab.id == id))
+                        .unwrap_or(0);
+                    tasks.push(Task {
+                        id: stored.id,
+                        name: stored.name,
+                        tabs,
+                        active,
+                        collapsed: stored.collapsed,
+                        created_at: stored.created_at,
+                        closed: stored
+                            .closed
+                            .into_iter()
+                            .map(|closed| (closed.url, closed.title))
+                            .collect(),
+                    });
+                }
+                let selected = workspace
+                    .selected_task_id
+                    .and_then(|id| tasks.iter().position(|task| task.id == id))
+                    .unwrap_or(0);
+                (tasks, selected, max_tab + 1, max_task + 1)
+            }
+            _ => (
+                vec![Task::new(1, "Task 1".into(), TabInfo::new(1, HOME_URL))],
+                0,
+                2,
+                2,
+            ),
+        };
+
+        let record_history = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("record_history").ok().flatten())
+            .map(|value| value != "false")
+            .unwrap_or(true);
+        let history_entries = storage
+            .as_ref()
+            .and_then(|storage| storage.visit_count().ok())
+            .unwrap_or(0);
+        let custom_bangs = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("custom_bangs").ok().flatten())
+            .and_then(|json| serde_json::from_str::<Vec<CustomBang>>(&json).ok())
+            .unwrap_or_default();
+        let bang_counts = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("bang_counts").ok().flatten())
+            .and_then(|json| serde_json::from_str::<BTreeMap<String, u32>>(&json).ok())
+            .unwrap_or_default();
+
+        let initial_tab = tasks[selected].tabs[tasks[selected].active].id;
+        let initial_url = tasks[selected].tabs[tasks[selected].active].url.clone();
+        commands
+            .borrow_mut()
+            .push(Command::Activate { tab: initial_tab });
+        commands.borrow_mut().push(Command::Navigate {
+            tab: initial_tab,
+            url: if initial_url.is_empty() {
+                "about:blank".into()
+            } else {
+                initial_url
+            },
+        });
+
+        Self {
+            tasks,
+            selected,
+            next_task_id,
+            next_tab_id,
+            overlay: false,
+            calculator_copied: false,
+            menu_open: false,
+            palette_open: false,
+            settings_open: false,
+            record_history,
+            history_entries,
+            palette_query: String::new(),
+            palette_pending: None,
+            focus_mode: false,
+            focus_warning: false,
+            task_query: String::new(),
+            renaming: None,
+            mode: Mode::Tabs,
+            query: String::new(),
+            hovered_tab: None,
+            hovered_place: None,
+            find_open: false,
+            find_query: String::new(),
+            find_matches: 0,
+            find_active: 0,
+            find_tab: None,
+            find_focused: false,
+            custom_bangs,
+            bang_counts,
+            pending_fill: None,
+            pending_bang: None,
+            pending_add_bang: false,
+            last_wheel_close: None,
+            storage,
+            persisted_signature: None,
+            input,
+            task_search,
+            rename_input,
+            palette_input,
+            bang_input,
+            find_input,
+            commands,
+            _input_subscription: subscription,
+            _task_subscription: task_subscription,
+            _rename_subscription: rename_subscription,
+            _palette_subscription: palette_subscription,
+            _bang_subscription: bang_subscription,
+            _find_subscription: find_subscription,
+        }
+    }
+
+    pub(crate) fn task(&self) -> &Task {
+        &self.tasks[self.selected]
+    }
+
+    pub(crate) fn task_mut(&mut self) -> &mut Task {
+        &mut self.tasks[self.selected]
+    }
+
+    pub(crate) fn tabs(&self) -> &[TabInfo] {
+        &self.task().tabs
+    }
+
+    pub(crate) fn active_index(&self) -> usize {
+        self.task().active
+    }
+
+    pub(crate) fn active_tab(&self) -> &TabInfo {
+        &self.task().tabs[self.task().active]
+    }
+
+    pub(crate) fn tab_is_private(&self, id: TabId) -> bool {
+        self.tasks
+            .iter()
+            .flat_map(|task| &task.tabs)
+            .find(|tab| tab.id == id)
+            .map(|tab| tab.private)
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn set_input(&self, window: &mut Window, cx: &mut Context<Self>, text: &str) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+
+    /// Cheap structural signature used to skip redundant workspace writes.
+    pub(crate) fn workspace_signature(&self) -> String {
+        let mut signature = format!("{};", self.tasks[self.selected].id);
+        for task in &self.tasks {
+            signature.push_str(&format!(
+                "{}:{}:{}|",
+                task.id, task.name, task.tabs[task.active].id
+            ));
+            for tab in &task.tabs {
+                signature.push_str(&format!(
+                    "{}:{}:{}:{}|",
+                    tab.id, tab.url, tab.title, tab.private
+                ));
+            }
+            for (url, title) in &task.closed {
+                signature.push_str(&format!("closed:{url}:{title}|"));
+            }
+            signature.push('#');
+        }
+        signature
+    }
+
+    /// Writes the task workspace when the structure, URLs or titles changed.
+    pub(crate) fn persist_if_changed(&mut self) {
+        tracing::info!(
+            "workspace: persist_if_changed storage={}",
+            self.storage.is_some()
+        );
+        if self.storage.is_none() {
+            return;
+        }
+        let signature = self.workspace_signature();
+        if self.persisted_signature.as_deref() == Some(signature.as_str()) {
+            return;
+        }
+        let workspace = Workspace {
+            tasks: self
+                .tasks
+                .iter()
+                .map(|task| WorkspaceTask {
+                    id: task.id,
+                    name: task.name.clone(),
+                    tabs: task
+                        .tabs
+                        .iter()
+                        .map(|tab| WorkspaceTab {
+                            id: tab.id,
+                            url: tab.url.clone(),
+                            title: tab.title.clone(),
+                            private: tab.private,
+                        })
+                        .collect(),
+                    active_tab_id: Some(task.tabs[task.active].id),
+                    collapsed: task.collapsed,
+                    created_at: task.created_at,
+                    closed: task
+                        .closed
+                        .iter()
+                        .map(|(url, title)| ClosedTab {
+                            url: url.clone(),
+                            title: title.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            selected_task_id: Some(self.tasks[self.selected].id),
+        };
+        if let Some(storage) = self.storage.as_mut() {
+            match storage.save_workspace(&workspace) {
+                Ok(()) => self.persisted_signature = Some(signature),
+                Err(error) => tracing::debug!("workspace save: {error}"),
+            }
+        }
+    }
+}

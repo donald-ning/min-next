@@ -1,0 +1,275 @@
+//! Title bar chrome and shared compact-button helpers.
+
+use crate::Shell;
+use crate::types::*;
+use gpui_kit::SharedString;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{Sizable, Size};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, Context, Div, MouseButton, ScrollEvent, Stateful, WindowControlArea, div, px, rgb,
+};
+
+impl Shell {
+    pub(crate) fn titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.active_index();
+        let mode = self.mode;
+        let hovered = self.hovered_tab;
+        let current_task_id = self.task().id;
+
+        let middle = match mode {
+            Mode::Tabs => {
+                let tabs: Vec<AnyElement> = self
+                    .tabs()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, tab)| {
+                        let label = if tab.is_loading {
+                            format!("{}…", tab.title)
+                        } else {
+                            tab.title.clone()
+                        };
+                        let bookmarked = self
+                            .storage
+                            .as_ref()
+                            .and_then(|storage| storage.is_bookmarked(&tab.url).ok())
+                            .unwrap_or(false);
+                        let marker = if tab.private {
+                            "⊘"
+                        } else if bookmarked {
+                            "★"
+                        } else {
+                            ""
+                        };
+                        let label = if !marker.is_empty() && !label.is_empty() {
+                            format!("{marker} {label}")
+                        } else {
+                            label
+                        };
+                        let is_active = index == active;
+                        // Min: clicking the active tab opens the tab editor; the close
+                        // button appears on hover and middle-click closes any tab.
+                        let mut cell = div()
+                            .id(("tab", index))
+                            .flex()
+                            .flex_1()
+                            .min_w(px(if is_active { 168. } else { 125. }))
+                            .h_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(8.))
+                            .bg(rgb(if is_active {
+                                TAB_ACTIVE_BG
+                            } else if hovered == Some(index) {
+                                TAB_HOVER_BG
+                            } else {
+                                CHROME_BG
+                            }))
+                            .text_size(px(14.))
+                            .text_color(rgb(TEXT))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                if index == shell.active_index() {
+                                    shell.focus_location(window, cx);
+                                } else {
+                                    shell.activate(index, window, cx);
+                                }
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(move |shell, _, window, cx| {
+                                    shell.close_tab(index, window, cx)
+                                }),
+                            )
+                            .on_hover(cx.listener(move |shell, hovered: &bool, _window, cx| {
+                                let target = if *hovered { Some(index) } else { None };
+                                if shell.hovered_tab != target {
+                                    shell.hovered_tab = target;
+                                    cx.notify();
+                                }
+                            }))
+                            .on_drag(
+                                DraggedTab {
+                                    task: current_task_id,
+                                    from: index,
+                                    title: label.clone(),
+                                },
+                                move |dragged: &DraggedTab, _offset, _window, cx| {
+                                    let title = dragged.title.clone();
+                                    cx.new(|_| DragGhost { title })
+                                },
+                            )
+                            .on_drop(cx.listener(
+                                move |shell, dragged: &DraggedTab, _window, cx| {
+                                    shell.move_tab(dragged.from, index, cx)
+                                },
+                            ))
+                            .on_scroll(cx.listener(
+                                move |shell, event: &ScrollEvent, window, cx| {
+                                    shell.maybe_wheel_close(index, event, window, cx)
+                                },
+                            ))
+                            .child(div().flex_1().overflow_hidden().child(label));
+                        if hovered == Some(index) {
+                            cell = cell.child(
+                                div()
+                                    .id(("tab-close", index))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(18.))
+                                    .rounded(px(4.))
+                                    .text_size(px(13.))
+                                    .text_color(rgb(TEXT_DIM))
+                                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                                    .on_click(cx.listener(move |shell, _, window, cx| {
+                                        shell.close_tab(index, window, cx)
+                                    }))
+                                    .child("×"),
+                            );
+                        }
+                        cell.into_any_element()
+                    })
+                    .collect();
+
+                div()
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .child({
+                        let mut nav = div().flex().items_center().h_full();
+                        if !self.focus_mode {
+                            nav = nav.child(
+                                div()
+                                    .id("back")
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(32.))
+                                    .h_full()
+                                    .text_color(rgb(if self.active_tab().can_go_back {
+                                        TEXT
+                                    } else {
+                                        0xd6d6d6
+                                    }))
+                                    .text_size(px(20.))
+                                    .on_click(
+                                        cx.listener(|shell, _, _window, cx| shell.go_back(cx)),
+                                    )
+                                    .child("‹"),
+                            );
+                            if self.active_tab().can_go_forward {
+                                nav =
+                                    nav.child(
+                                        div()
+                                            .id("forward")
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(32.))
+                                            .h_full()
+                                            .text_size(px(20.))
+                                            .on_click(cx.listener(|shell, _, _window, cx| {
+                                                shell.go_forward(cx)
+                                            }))
+                                            .child("›"),
+                                    );
+                            }
+                        }
+                        nav
+                    })
+                    .children(tabs)
+            }
+            Mode::Search => div().flex().flex_1().h_full().items_center().child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .px(px(8.))
+                    .child(
+                        Input::new(&self.input)
+                            .appearance(false)
+                            .bordered(false)
+                            .with_size(Size::Large),
+                    ),
+            ),
+        };
+
+        div()
+            .flex_none()
+            .h(px(TITLEBAR_HEIGHT))
+            .flex()
+            .items_center()
+            .pl(px(TITLEBAR_LEFT_INSET))
+            .bg(rgb(CHROME_BG))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .window_control_area(WindowControlArea::Drag)
+            .child(middle)
+            .child(div().flex().items_center().gap(px(2.)).child({
+                let mut actions = div().flex().items_center().gap(px(2.));
+                if !self.focus_mode {
+                    actions =
+                        actions.child(icon_button("new-tab", "+").text_size(px(22.)).on_click(
+                            cx.listener(|shell, _, window, cx| shell.new_tab(window, cx)),
+                        ));
+                    actions = actions.child(icon_button("tasks", "≡").text_size(px(18.)).on_click(
+                        cx.listener(|shell, _, window, cx| shell.toggle_overlay(window, cx)),
+                    ));
+                }
+                actions = actions.child(
+                    icon_button("menu", "⋯")
+                        .text_size(px(18.))
+                        .on_click(cx.listener(|shell, _, _window, cx| shell.toggle_menu(cx))),
+                );
+                actions
+            }))
+            .into_any_element()
+    }
+}
+
+pub(crate) fn menu_row(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    shortcut: &'static str,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(32.))
+        .px(px(10.))
+        .rounded(px(4.))
+        .text_size(px(14.))
+        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .child(label)
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(TEXT_DIM))
+                .child(shortcut),
+        )
+}
+
+pub(crate) fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(36.))
+        .rounded(px(6.))
+        .text_color(rgb(TEXT))
+        .text_size(px(16.))
+        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .child(glyph)
+}

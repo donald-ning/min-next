@@ -1,0 +1,322 @@
+//! Tab lifecycle, switching, reordering and wheel-close.
+
+use crate::Shell;
+use crate::types::*;
+use gpui_kit::{Context, ScrollEvent, Window};
+
+impl Shell {
+    pub(crate) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_with(false, window, cx);
+    }
+
+    pub(crate) fn new_private_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_with(true, window, cx);
+    }
+
+    pub(crate) fn new_tab_with(
+        &mut self,
+        private: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        self.close_find(cx);
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let task = self.task_mut();
+        let mut tab = TabInfo::new(id, "");
+        tab.private = private;
+        if private {
+            tab.title = "New Private Tab".into();
+        }
+        task.tabs.push(tab);
+        task.active = task.tabs.len() - 1;
+        self.commands
+            .borrow_mut()
+            .push(Command::Activate { tab: id });
+        self.commands.borrow_mut().push(Command::Navigate {
+            tab: id,
+            url: "about:blank".into(),
+        });
+        self.mode = Mode::Search;
+        self.query.clear();
+        self.set_input(window, cx, "");
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
+        if index >= self.tabs().len() {
+            return;
+        }
+        if index != self.active_index() {
+            let task = self.task_mut();
+            task.active = index;
+            let tab = task.tabs[index].id;
+            self.commands.borrow_mut().push(Command::Activate { tab });
+        }
+        let url = self.active_tab().url.clone();
+        self.set_input(window, cx, &url);
+        self.mode = Mode::Tabs;
+        self.query.clear();
+        cx.notify();
+    }
+
+    pub(crate) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.tabs().len() {
+            return;
+        }
+        if self.find_tab == Some(self.tabs()[index].id) {
+            self.close_find(cx);
+        }
+        let removed = self.task_mut().tabs.remove(index);
+        let tab = removed.id;
+        if !removed.url.is_empty() {
+            let task = self.task_mut();
+            task.closed
+                .push((removed.url.clone(), removed.title.clone()));
+            if task.closed.len() > 25 {
+                task.closed.remove(0);
+            }
+        }
+        self.commands.borrow_mut().push(Command::Close { tab });
+        if self.tabs().is_empty() {
+            if self.tasks.len() > 1 {
+                self.tasks.remove(self.selected);
+                self.selected = self.selected.min(self.tasks.len() - 1);
+                let active = self.active_tab().id;
+                self.commands
+                    .borrow_mut()
+                    .push(Command::Activate { tab: active });
+                let url = self.active_tab().url.clone();
+                let target = if url.is_empty() {
+                    "about:blank".to_string()
+                } else {
+                    url.clone()
+                };
+                self.commands.borrow_mut().push(Command::Navigate {
+                    tab: active,
+                    url: target,
+                });
+                self.set_input(window, cx, &url);
+                cx.notify();
+            } else {
+                self.new_tab(window, cx);
+            }
+            return;
+        }
+        let task = self.task_mut();
+        if index <= task.active {
+            task.active = task.active.saturating_sub(1);
+        }
+        let active = self.active_tab().id;
+        self.commands
+            .borrow_mut()
+            .push(Command::Activate { tab: active });
+        let url = self.active_tab().url.clone();
+        self.set_input(window, cx, &url);
+        cx.notify();
+    }
+
+    /// Reorder tabs (Min dragula drop handler): keeps the active tab selected.
+
+    pub(crate) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let task = self.task_mut();
+        if from >= task.tabs.len() || to >= task.tabs.len() || from == to {
+            return;
+        }
+        let active_id = task.tabs[task.active].id;
+        let tab = task.tabs.remove(from);
+        task.tabs.insert(to, tab);
+        task.active = task
+            .tabs
+            .iter()
+            .position(|tab| tab.id == active_id)
+            .unwrap_or(0);
+        cx.notify();
+    }
+
+    pub(crate) fn move_tab_left(&mut self, cx: &mut Context<Self>) {
+        let active = self.active_index();
+        if active > 0 {
+            self.move_tab(active, active - 1, cx);
+        }
+    }
+
+    /// Moves a tab from one task to another (Min drag-between-task containers).
+    /// The tab is appended to the destination; an emptied source keeps a new tab.
+
+    pub(crate) fn move_tab_across(
+        &mut self,
+        from_task_id: TaskId,
+        from_index: usize,
+        to_task_id: TaskId,
+        to_index: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if from_task_id == to_task_id {
+            if let Some(target) = to_index {
+                self.move_tab(
+                    from_index,
+                    target.min(self.tabs().len().saturating_sub(1)),
+                    cx,
+                );
+            }
+            return;
+        }
+        let Some(from_pos) = self.tasks.iter().position(|task| task.id == from_task_id) else {
+            return;
+        };
+        let Some(to_pos) = self.tasks.iter().position(|task| task.id == to_task_id) else {
+            return;
+        };
+        if from_index >= self.tasks[from_pos].tabs.len() {
+            return;
+        }
+        let was_selected = from_pos == self.selected;
+        let old_active = self.tasks[from_pos].active;
+        let tab = self.tasks[from_pos].tabs.remove(from_index);
+        let moved_id = tab.id;
+
+        let source = &mut self.tasks[from_pos];
+        if source.tabs.is_empty() {
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            source.tabs.push(TabInfo::new(id, ""));
+            source.active = 0;
+        } else if from_index < source.active {
+            source.active -= 1;
+        } else if source.active >= source.tabs.len() {
+            source.active = source.tabs.len() - 1;
+        }
+
+        let destination = &mut self.tasks[to_pos];
+        let insert_at = to_index
+            .map(|index| index.min(destination.tabs.len()))
+            .unwrap_or(destination.tabs.len());
+        destination.tabs.insert(insert_at, tab);
+
+        if was_selected && from_index == old_active {
+            let source = &self.tasks[from_pos];
+            let new_active = source.tabs[source.active].id;
+            let url = source.tabs[source.active].url.clone();
+            let target = if url.is_empty() {
+                "about:blank".to_string()
+            } else {
+                url
+            };
+            self.commands
+                .borrow_mut()
+                .push(Command::Close { tab: moved_id });
+            self.commands
+                .borrow_mut()
+                .push(Command::Activate { tab: new_active });
+            self.commands.borrow_mut().push(Command::Navigate {
+                tab: new_active,
+                url: target,
+            });
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn move_tab_right(&mut self, cx: &mut Context<Self>) {
+        let active = self.active_index();
+        if active + 1 < self.tabs().len() {
+            self.move_tab(active, active + 1, cx);
+        }
+    }
+
+    /// Min closes a tab when its wheel scrolls down past ~65 px (no modifiers,
+    /// 900 ms debounce) — `js/navbar/tabBar.js`.
+
+    pub(crate) fn maybe_wheel_close(
+        &mut self,
+        index: usize,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scrolled = match event.delta {
+            gpui_kit::ScrollDelta::Pixels(delta) => {
+                let y: f32 = delta.y.into();
+                y > 65.
+            }
+            gpui_kit::ScrollDelta::Lines(delta) => delta.y > 3.,
+        };
+        if !scrolled
+            || event.modifiers.alt
+            || event.modifiers.control
+            || event.modifiers.platform
+            || event.modifiers.shift
+        {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if let Some(last) = self.last_wheel_close {
+            if now.duration_since(last).as_millis() < 900 {
+                return;
+            }
+        }
+        self.last_wheel_close = Some(now);
+        self.close_tab(index, window, cx);
+    }
+
+    pub(crate) fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.tabs().len();
+        if count > 1 {
+            let next = (self.active_index() + 1) % count;
+            self.activate(next, window, cx);
+        }
+    }
+
+    pub(crate) fn prev_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.tabs().len();
+        if count > 1 {
+            let prev = (self.active_index() + count - 1) % count;
+            self.activate(prev, window, cx);
+        }
+    }
+
+    pub(crate) fn select_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate(0, window, cx);
+    }
+
+    pub(crate) fn select_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.tabs().len().saturating_sub(1);
+        self.activate(last, window, cx);
+    }
+
+    /// Min's restoreTab: pop the closed-tab history and reopen it inactive-free.
+
+    pub(crate) fn restore_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        let Some((url, title)) = self.task_mut().closed.pop() else {
+            return;
+        };
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let mut tab = TabInfo::new(id, &url);
+        if !title.is_empty() {
+            tab.title = title;
+        }
+        let task = self.task_mut();
+        task.tabs.push(tab);
+        task.active = task.tabs.len() - 1;
+        self.commands
+            .borrow_mut()
+            .push(Command::Activate { tab: id });
+        self.commands.borrow_mut().push(Command::Navigate {
+            tab: id,
+            url: url.clone(),
+        });
+        self.mode = Mode::Tabs;
+        self.query.clear();
+        self.set_input(window, cx, &url);
+        cx.notify();
+    }
+}

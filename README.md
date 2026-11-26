@@ -18,17 +18,31 @@ Rust + GPUI Kit + CEF desktop browser, rebuilding the interaction model and visu
 Cargo.toml                    Cargo workspace (edition 2024, version 0.1.0, MIT)
 rust-toolchain.toml           stable channel + rustfmt + clippy
 crates/app/                   package `min-next-app`: GPUI shell, Min-style chrome
-  src/main.rs                 window, tab band, address field, command pump
-  src/suggestions.rs          suggestion plugins, calculator, bangs and the !history / !bookmarks views
+  src/main.rs                 entry, actions, engine pump
+  src/types.rs                constants, Command, TabInfo/Task state
+  src/platform.rs             window/engine setup and view placement
+  src/shell.rs                Shell construction, accessors, persistence
+  src/editor.rs               address/search Enter, bangs, navigation commits
+  src/tabs.rs / tasks.rs      tab lifecycle and task groups
+  src/chrome.rs / render.rs   title bar and root layout
+  src/search_panel.rs         suggestions, bang autocomplete, places views
+  src/task_sheet.rs           full-window task sheet
+  src/find.rs / palette.rs    find bar and command palette
+  src/settings.rs / menu.rs   settings sheet, menus and focus mode
   src/appkit.rs               macOS: makes GPUI's NSApplication class CEF-compatible
+  src/suggestions/            plugin pipeline (mod/plugins/bangs/calculator/places/tests)
 crates/browser-engine/        package `browser-engine`
   src/lib.rs                  BrowserEngine contract, types, mock backend
   src/cef_backend.rs          CEF backend (feature `cef`, macOS)
 crates/storage/               package `storage`: history + FTS5 + tasks + bookmarks (schema v7)
-scripts/verify-m0.sh          cargo fmt --check + cargo check + cargo test
+  src/lib.rs                  Storage API
+  src/schema.rs               schema versions, migrations, helpers
+scripts/verify-m0.sh          size guard + cargo fmt --check + cargo check + cargo test
 scripts/bundle-macos-app.py   assembles the macOS .app bundle with CEF helpers
 docs/                         guides, technical design, M0 checklist, ADRs
 ```
+
+Every Rust source file stays at or below 750 lines; `scripts/verify-m0.sh` fails when one grows past that limit.
 
 ## Quick start (mock engine)
 

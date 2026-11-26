@@ -1,0 +1,311 @@
+//! Storage unit tests.
+
+use super::schema::SCHEMA_V1;
+use super::*;
+
+#[test]
+fn records_and_upserts_visits() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .record_visit("https://example.com/", "Example")
+        .unwrap();
+    storage
+        .record_visit("https://example.com/", "Example Domain")
+        .unwrap();
+    storage.record_visit("about:blank", "").unwrap();
+
+    assert_eq!(storage.visit_count().unwrap(), 1);
+    let recent = storage.recent(5).unwrap();
+    assert_eq!(recent[0].title, "Example Domain");
+
+    // The update trigger must keep the FTS index in sync with new titles.
+    let by_title = storage.suggest("domain", 5).unwrap();
+    assert_eq!(by_title.len(), 1);
+    assert_eq!(by_title[0].title, "Example Domain");
+}
+
+#[test]
+fn suggests_prefix_before_contains() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .record_visit(
+            "https://niagarafallsstatepark.com/",
+            "Niagara Falls State Park",
+        )
+        .unwrap();
+    storage
+        .record_visit("https://niagarafallstourism.com/", "Niagara Falls Canada")
+        .unwrap();
+    storage
+        .record_visit("https://example.com/niagara", "Example")
+        .unwrap();
+
+    let matches = storage.suggest("niagara", 10).unwrap();
+    assert_eq!(matches.len(), 3);
+    assert!(matches[0].url.starts_with("https://niagara"));
+    assert!(matches[1].url.starts_with("https://niagara"));
+    assert_eq!(matches[2].url, "https://example.com/niagara");
+}
+
+#[test]
+fn empty_query_returns_recent_pages() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.record_visit("https://a.example/", "A").unwrap();
+    storage.record_visit("https://b.example/", "B").unwrap();
+
+    let recent = storage.suggest("  ", 1).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].url, "https://b.example/");
+}
+
+#[test]
+fn fts_matches_token_prefixes() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .record_visit("https://niagarafallstourism.com/", "Niagara Falls Canada")
+        .unwrap();
+    storage
+        .record_visit("https://example.com/", "Example Domain")
+        .unwrap();
+
+    let matches = storage.suggest("niagarafall", 5).unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].url, "https://niagarafallstourism.com/");
+
+    // Punctuation-only input must not produce an FTS syntax error.
+    assert!(storage.suggest("\"(", 5).is_ok());
+}
+
+#[test]
+fn migrates_v1_database_and_rebuilds_fts() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("min-next-storage-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{stamp}.db"));
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute(
+            "INSERT INTO history (url, title, visited_at, visit_count) VALUES ('https://niagara.example/', 'Old', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+    }
+
+    let storage = Storage::open(&path).unwrap();
+    let version: i32 = storage
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    let matches = storage.suggest("niagara", 5).unwrap();
+    assert_eq!(matches.len(), 1);
+    drop(storage);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir(&dir);
+}
+
+#[test]
+fn workspace_roundtrips() {
+    let mut storage = Storage::open_in_memory().unwrap();
+    let workspace = Workspace {
+        tasks: vec![
+            WorkspaceTask {
+                id: 1,
+                name: "Task 1".into(),
+                tabs: vec![
+                    WorkspaceTab {
+                        id: 1,
+                        url: "https://example.com/".into(),
+                        title: "Example Domain".into(),
+                        private: false,
+                    },
+                    WorkspaceTab {
+                        id: 2,
+                        url: "https://niagara.example/".into(),
+                        title: "Niagara".into(),
+                        private: true,
+                    },
+                ],
+                active_tab_id: Some(2),
+                collapsed: false,
+                created_at: 1_700_000_000,
+                closed: vec![ClosedTab {
+                    url: "https://closed.example/".into(),
+                    title: "Closed".into(),
+                }],
+            },
+            WorkspaceTask {
+                id: 2,
+                name: "Task 2".into(),
+                tabs: vec![WorkspaceTab {
+                    id: 3,
+                    url: String::new(),
+                    title: "New Tab".into(),
+                    private: false,
+                }],
+                active_tab_id: None,
+                collapsed: true,
+                created_at: 1_700_000_100,
+                closed: Vec::new(),
+            },
+        ],
+        selected_task_id: Some(2),
+    };
+    storage.save_workspace(&workspace).unwrap();
+
+    let loaded = storage.load_workspace().unwrap().unwrap();
+    assert_eq!(loaded, workspace);
+}
+
+#[test]
+fn workspace_save_replaces_previous() {
+    let mut storage = Storage::open_in_memory().unwrap();
+    let mut workspace = Workspace::default();
+    workspace.tasks.push(WorkspaceTask {
+        id: 1,
+        name: "One".into(),
+        tabs: vec![WorkspaceTab {
+            id: 1,
+            url: "https://a.example/".into(),
+            title: "A".into(),
+            private: false,
+        }],
+        active_tab_id: Some(1),
+        collapsed: false,
+        created_at: 0,
+        closed: Vec::new(),
+    });
+    workspace.selected_task_id = Some(1);
+    storage.save_workspace(&workspace).unwrap();
+
+    workspace.tasks[0].tabs.push(WorkspaceTab {
+        id: 2,
+        url: "https://b.example/".into(),
+        title: "B".into(),
+        private: false,
+    });
+    storage.save_workspace(&workspace).unwrap();
+
+    let loaded = storage.load_workspace().unwrap().unwrap();
+    assert_eq!(loaded.tasks.len(), 1);
+    assert_eq!(loaded.tasks[0].tabs.len(), 2);
+    assert_eq!(loaded.selected_task_id, Some(1));
+}
+
+#[test]
+fn settings_and_history_clearing() {
+    let storage = Storage::open_in_memory().unwrap();
+    assert_eq!(storage.get_setting("record_history").unwrap(), None);
+    storage.set_setting("record_history", "false").unwrap();
+    assert_eq!(
+        storage.get_setting("record_history").unwrap().as_deref(),
+        Some("false")
+    );
+
+    storage
+        .record_visit("https://example.com/", "Example")
+        .unwrap();
+    assert_eq!(storage.visit_count().unwrap(), 1);
+    let cleared = storage.clear_history().unwrap();
+    assert_eq!(cleared, 1);
+    assert_eq!(storage.visit_count().unwrap(), 0);
+    assert!(storage.suggest("example", 5).unwrap().is_empty());
+}
+
+#[test]
+fn bookmarks_add_remove_and_suggest() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .add_bookmark("https://niagarafallstourism.com/", "Niagara Falls Canada")
+        .unwrap();
+    storage
+        .add_bookmark("https://example.com/", "Example Domain")
+        .unwrap();
+    storage
+        .add_bookmark(
+            "https://niagarafallstourism.com/",
+            "Niagara Falls (updated)",
+        )
+        .unwrap();
+
+    assert!(
+        storage
+            .is_bookmarked("https://niagarafallstourism.com/")
+            .unwrap()
+    );
+    assert!(!storage.is_bookmarked("https://missing.example/").unwrap());
+
+    let matches = storage.suggest_bookmarks("niagara", 5).unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].title, "Niagara Falls (updated)");
+
+    let recent = storage.suggest_bookmarks("", 1).unwrap();
+    assert_eq!(recent.len(), 1);
+
+    assert!(storage.remove_bookmark("https://example.com/").unwrap());
+    assert!(!storage.remove_bookmark("https://example.com/").unwrap());
+}
+
+#[test]
+fn history_view_lists_newest_and_removes() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.record_visit("https://a.example/", "Alpha").unwrap();
+    storage.record_visit("https://b.example/", "Beta").unwrap();
+
+    let all = storage.list_history("", 10).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].url, "https://b.example/");
+    assert!(all[0].visited_at > 0);
+
+    let filtered = storage.list_history("alp", 10).unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].title, "Alpha");
+
+    assert!(storage.remove_history("https://b.example/").unwrap());
+    assert!(!storage.remove_history("https://b.example/").unwrap());
+    assert_eq!(storage.list_history("", 10).unwrap().len(), 1);
+    // The delete trigger keeps FTS in sync.
+    assert!(storage.suggest("beta", 5).unwrap().is_empty());
+}
+
+#[test]
+fn bookmark_view_lists_newest_first() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.add_bookmark("https://a.example/", "Alpha").unwrap();
+    storage.add_bookmark("https://b.example/", "Beta").unwrap();
+
+    let all = storage.list_bookmarks("", 10).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].url, "https://b.example/");
+    assert!(all[0].created_at > 0);
+
+    let filtered = storage.list_bookmarks("alpha", 10).unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].url, "https://a.example/");
+}
+
+#[test]
+fn empty_workspace_loads_as_none() {
+    let storage = Storage::open_in_memory().unwrap();
+    assert_eq!(storage.load_workspace().unwrap(), None);
+}
+
+#[test]
+fn like_wildcards_are_escaped() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .record_visit("https://example.com/100%", "Percent")
+        .unwrap();
+    storage
+        .record_visit("https://example.com/plain", "Plain")
+        .unwrap();
+
+    let matches = storage.suggest("100%", 10).unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].url, "https://example.com/100%");
+}

@@ -580,12 +580,23 @@ min-next/                      # 仓库根目录
 ├── crates/
 │   ├── app/                   # GPUI Kit 应用入口、Min 风格界面
 │   │   └── src/
-│   │       ├── main.rs        # 窗口、标签带、地址/搜索栏、命令泵
-│   │       ├── suggestions.rs # 建议插件：历史 / 打开的标签 / 搜索
+│   │       ├── main.rs        # 模块声明、actions、Shell 字段、启动与命令泵
+│   │       ├── types.rs       # 常量、Command、Mode、TabInfo/Task、日期工具
+│   │       ├── platform.rs    # 窗口/引擎装配、视图放置
+│   │       ├── shell.rs       # Shell::new、状态访问器、工作区持久化
+│   │       ├── editor.rs      # 地址栏回车、bang、导航提交、Esc 分发
+│   │       ├── tabs.rs        # 标签生命周期与排序
+│   │       ├── tasks.rs       # 任务创建/切换/重命名/删除
+│   │       ├── task_sheet.rs  # 全窗口任务面板
+│   │       ├── chrome.rs      # 标题栏与紧凑按钮
+│   │       ├── render.rs      # 根视图层级
+│   │       ├── search_panel.rs# 建议面板、bang 补全、!history/!bookmarks
+│   │       ├── find.rs        # 页面内查找
+│   │       ├── palette.rs     # 命令面板
+│   │       ├── settings.rs    # 设置面板
+│   │       ├── menu.rs        # ⋯ 菜单、专注模式、原生菜单
 │   │       ├── appkit.rs      # macOS：让 GPUI 的 NSApplication 满足 CEF 协议
-│   │       ├── app.rs         # 规划
-│   │       ├── commands.rs    # 规划
-│   │       └── ui/            # 规划
+│   │       └── suggestions/   # 建议插件：mod/plugins/bangs/calculator/places/tests
 │   ├── browser-engine/        # BrowserEngine trait、Mock、CEF adapter / event bridge
 │   │   └── src/
 │   │       ├── lib.rs         # 接口、事件、错误、Mock
@@ -594,7 +605,9 @@ min-next/                      # 仓库根目录
 │   │   └── src/
 │   ├── storage/               # SQLite schema、migrations、历史库（FTS5 后续）
 │   │   └── src/
-│   │       └── lib.rs         # schema v7：history + FTS5 + 任务 + 书签 + 私有标签 + 关闭栈
+│   │       ├── lib.rs         # Storage API；schema v7：history + FTS5 + 任务 + 书签 + 私有标签 + 关闭栈
+│   │       ├── schema.rs      # schema 常量、迁移、检索/时间辅助函数
+│   │       └── tests.rs       # 单元测试
 │   ├── privacy/               # 规划
 │   ├── downloads/             # 规划
 │   └── platform/              # 规划：平台适配
@@ -625,6 +638,8 @@ min-next/                      # 仓库根目录
 初期先保留 `app` 和 `browser-engine` 两个 crate，避免过早拆分；只有在模块有独立依赖、测试或生命周期边界时，再增加其他 crate。不在第一天创建全部目录，优先建立能编译、依赖方向清晰的最小 Workspace。
 
 后续可拆分的候选 crate：`tabs`、`navigation`、`history`、`bookmarks`、`sessions`、`search`；不设 `common` 作为收纳业务逻辑的公共 crate。
+
+源码按功能拆分模块，**单个 Rust 源文件不超过 750 行**；`scripts/verify-m0.sh` 在 fmt/check/test 之前检查该上限。拆分边界与现状见 `DEVELOPMENT.md` 的「Source layout」。
 
 ### 9.2 模块职责
 
