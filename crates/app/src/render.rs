@@ -6,19 +6,25 @@ use gpui_kit::{Context, Window, div, px, rgb};
 
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(feature = "cef", target_os = "macos"))]
+        crate::appkit::set_page_capture(self.page_captures_input());
+
         let overlay = self.search_overlay(cx);
         let titlebar = self.titlebar(cx);
 
-        div()
+        let root = div()
             .id("root")
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(PAGE_BG))
             .text_color(rgb(TEXT))
-            .track_focus(&self.content_focus)
-            .child(titlebar)
+            .track_focus(&self.content_focus);
+        // CEF fills the page area below GPUI's transparent view; mock builds
+        // keep an opaque page background.
+        #[cfg(not(all(feature = "cef", target_os = "macos")))]
+        let root = root.bg(rgb(PAGE_BG));
+        root.child(titlebar)
             .child(div().flex_1().flex().items_center().justify_center().child(
                 div().text_size(px(12.)).text_color(rgb(0xc7c9cc)).child(
                     if ENGINE_NAME == "mock" {
@@ -55,5 +61,21 @@ impl Render for Shell {
             .children(self.settings_panel(cx))
             .children(self.passwords_panel(cx))
             .children(self.focus_warning_modal(cx))
+    }
+}
+
+impl Shell {
+    /// Page-area clicks belong to CEF unless the editor or an overlay is up.
+    #[cfg(all(feature = "cef", target_os = "macos"))]
+    fn page_captures_input(&self) -> bool {
+        self.mode == Mode::Search
+            || self.overlay
+            || self.menu_open
+            || self.find_open
+            || self.palette_open
+            || self.settings_open
+            || self.downloads_open
+            || self.passwords_open
+            || self.focus_warning
     }
 }

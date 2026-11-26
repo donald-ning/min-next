@@ -13,10 +13,17 @@
 use objc2::ffi;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, ProtocolBuilder, Sel};
 use objc2::sel;
-use std::sync::atomic::{AtomicBool, Ordering};
+use objc2_core_foundation::{CGPoint, CGRect};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tracing::{error, info};
 
 static HANDLING_SEND_EVENT: AtomicBool = AtomicBool::new(false);
+
+/// True while GPUI UI (chrome, editor, overlays) should receive page-area
+/// clicks; false lets them fall through to the CEF view underneath.
+static PAGE_CAPTURES_INPUT: AtomicBool = AtomicBool::new(true);
+static SUPER_HIT_TEST: AtomicUsize = AtomicUsize::new(0);
+static HIT_TEST_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C-unwind" fn is_handling_send_event(_this: &AnyObject, _cmd: Sel) -> Bool {
     Bool::new(HANDLING_SEND_EVENT.load(Ordering::Relaxed))
@@ -136,6 +143,172 @@ pub fn focus_host_view(window: &mut gpui_kit::Window) {
             return;
         }
         let _: Bool = objc2::msg_send![ns_window, makeFirstResponder: view];
+    }
+}
+
+fn ns_view(window: &mut gpui_kit::Window) -> Option<*mut AnyObject> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return None;
+    };
+    Some(appkit.ns_view.as_ptr().cast::<AnyObject>())
+}
+
+/// Overrides GPUIView's `hitTest:` so page-area clicks reach the CEF sibling
+/// view (which sits below GPUI's view) unless a GPUI overlay is open.
+pub fn install_page_hit_test(window: &mut gpui_kit::Window) -> bool {
+    if HIT_TEST_INSTALLED.load(Ordering::Relaxed) {
+        return true;
+    }
+    let Some(view) = ns_view(window) else {
+        return false;
+    };
+    let class = unsafe { (*view).class() };
+    // GPUIView already implements `hitTest:` (for its native views), so replace
+    // it and chain to the previous implementation instead of adding a method.
+    let imp: Imp = unsafe {
+        std::mem::transmute(
+            page_hit_test
+                as unsafe extern "C-unwind" fn(&AnyObject, Sel, CGPoint) -> *mut AnyObject,
+        )
+    };
+    let previous = unsafe {
+        ffi::class_replaceMethod(
+            (class as *const AnyClass).cast_mut(),
+            sel!(hitTest:),
+            imp,
+            c"@:@:{CGPoint=dd}".as_ptr(),
+        )
+    };
+    match previous {
+        Some(previous) => {
+            SUPER_HIT_TEST.store(previous as usize, Ordering::Relaxed);
+            HIT_TEST_INSTALLED.store(true, Ordering::Relaxed);
+            info!(
+                "installed page hit-test on {}",
+                class.name().to_string_lossy()
+            );
+            true
+        }
+        None => {
+            error!("failed to install page hit-test on GPUIView");
+            false
+        }
+    }
+}
+
+unsafe extern "C-unwind" fn page_hit_test(
+    this: &AnyObject,
+    _cmd: Sel,
+    point: CGPoint,
+) -> *mut AnyObject {
+    let raw = SUPER_HIT_TEST.load(Ordering::Relaxed);
+    if raw == 0 {
+        return std::ptr::null_mut();
+    }
+    let super_hit: unsafe extern "C-unwind" fn(&AnyObject, Sel, CGPoint) -> *mut AnyObject =
+        unsafe { std::mem::transmute(raw) };
+    let hit = unsafe { super_hit(this, sel!(hitTest:), point) };
+    if hit.is_null() || PAGE_CAPTURES_INPUT.load(Ordering::Relaxed) {
+        return hit;
+    }
+    let bounds: CGRect = unsafe { objc2::msg_send![this, bounds] };
+    let flipped: Bool = unsafe { objc2::msg_send![this, isFlipped] };
+    let chrome = crate::types::CHROME_HEIGHT as f64;
+    let in_page = if flipped.as_bool() {
+        point.y >= chrome
+    } else {
+        point.y <= bounds.size.height - chrome
+    };
+    if in_page { std::ptr::null_mut() } else { hit }
+}
+
+pub fn set_page_capture(captures: bool) {
+    PAGE_CAPTURES_INPUT.store(captures, Ordering::Relaxed);
+}
+
+/// Keeps the window backing white while GPUI's own page area is transparent,
+/// so CEF has a neutral backdrop before its first paint.
+pub fn set_page_backdrop(window: &mut gpui_kit::Window) {
+    let Some(view) = ns_view(window) else {
+        return;
+    };
+    unsafe {
+        let ns_window: *mut AnyObject = objc2::msg_send![view, window];
+        if ns_window.is_null() {
+            return;
+        }
+        let Some(ns_color) = AnyClass::get(c"NSColor") else {
+            return;
+        };
+        let color: *mut AnyObject = objc2::msg_send![
+            ns_color,
+            colorWithSRGBRed: 1.0f64,
+            green: 1.0f64,
+            blue: 1.0f64,
+            alpha: 1.0f64
+        ];
+        let _: () = objc2::msg_send![ns_window, setBackgroundColor: color];
+        let _: () = objc2::msg_send![ns_window, setOpaque: Bool::new(false)];
+    }
+}
+
+/// Logs the content-view stack and both hit-test modes once a view is attached.
+#[cfg(debug_assertions)]
+pub fn log_page_stack(window: &mut gpui_kit::Window) {
+    let Some(view) = ns_view(window) else {
+        return;
+    };
+    unsafe {
+        let content: *mut AnyObject = objc2::msg_send![view, superview];
+        if content.is_null() {
+            return;
+        }
+        let subviews: *mut AnyObject = objc2::msg_send![content, subviews];
+        let count: usize = objc2::msg_send![subviews, count];
+        for index in 0..count {
+            let child: *mut AnyObject = objc2::msg_send![subviews, objectAtIndex: index];
+            let frame: CGRect = objc2::msg_send![child, frame];
+            info!(
+                "page stack: [{index}] {} frame {:?}",
+                (*child).class().name().to_string_lossy(),
+                frame
+            );
+        }
+
+        let bounds: CGRect = objc2::msg_send![view, bounds];
+        let page = CGPoint {
+            x: bounds.size.width / 2.0,
+            y: 60.0,
+        };
+        let chrome = CGPoint {
+            x: bounds.size.width / 2.0,
+            y: bounds.size.height - 10.0,
+        };
+        let previous = PAGE_CAPTURES_INPUT.swap(false, Ordering::Relaxed);
+        let relaxed_page = hit_class(view, page);
+        let relaxed_content = hit_class(content, page);
+        PAGE_CAPTURES_INPUT.store(true, Ordering::Relaxed);
+        let captured_page = hit_class(view, page);
+        let captured_chrome = hit_class(view, chrome);
+        PAGE_CAPTURES_INPUT.store(previous, Ordering::Relaxed);
+        info!(
+            "page hit-test: relaxed page={relaxed_page} content={relaxed_content}; captured page={captured_page} chrome={captured_chrome}"
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+fn hit_class(view: *mut AnyObject, point: CGPoint) -> String {
+    unsafe {
+        let hit: *mut AnyObject = objc2::msg_send![view, hitTest: point];
+        if hit.is_null() {
+            "<nil>".into()
+        } else {
+            (*hit).class().name().to_string_lossy().into_owned()
+        }
     }
 }
 

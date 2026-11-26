@@ -394,7 +394,9 @@ M0 必须对比两条路径，并以实际可运行的原型作决定：
 
 不要仅凭文档或某个平台的演示决定路线。OSR 会增加纹理传输、GPU 合成、输入事件映射和高 DPI 处理的复杂度，因此不应默认选择，除非原生嵌入不可行或无法达到设计要求。M0 先验证最小可行路径，并记录三平台结果；若原生子窗口路径在某平台不可接受，再评估 OSR 或平台专用适配层。
 
-**原型结果（2026-11-26，macOS arm64）：** 原生子窗口嵌入已验证可行，并已落到 `browser-engine` 的 `cef` feature 中（`crates/browser-engine/src/cef_backend/`）。CEF 通过 `WindowInfo::set_as_child` 挂到 GPUI 窗口的 NSView 下，chrome 之下的区域由 CEF 绘制，页面加载完成并回传标题（例如 `example.com` → "Example Domain"）；CEF 使用 `external_message_pump`，由 GPUI 主线程任务轮询 `do_message_loop_work()` 驱动，GPUI 继续拥有 NSApplication 主循环。关键约束：GPUI 要求 NSApp 必须是 `GPUIApplication` 实例（否则 panic），CEF 要求 NSApp 满足 `CrAppProtocol`；因此顺序固定为 加载 libcef → 给 `GPUIApplication` 补协议与方法 → 创建 NSApp → `cef::initialize`。macOS 必须以 `.app` 形式运行（`scripts/bundle-macos-app.py` 生成主包与各类 Helper 子包，沙箱开启）。尚未验证输入、焦点、IME、resize、DPI 与正常退出；详细记录见 `docs/M0-CHECKLIST.md`。
+**原型结果（2026-11-26，macOS arm64）：** 原生子窗口嵌入已验证可行，并已落到 `browser-engine` 的 `cef` feature 中（`crates/browser-engine/src/cef_backend/`）。CEF 通过 `WindowInfo::set_as_child` 挂到窗口 contentView，作为 GPUI 视图的**兄弟视图并置于其下**；chrome 之下的区域由 CEF 绘制，页面加载完成并回传标题（例如 `example.com` → "Example Domain"）；CEF 使用 `external_message_pump`，由 GPUI 主线程任务轮询 `do_message_loop_work()` 驱动，GPUI 继续拥有 NSApplication 主循环。关键约束：GPUI 要求 NSApp 必须是 `GPUIApplication` 实例（否则 panic），CEF 要求 NSApp 满足 `CrAppProtocol`；因此顺序固定为 加载 libcef → 给 `GPUIApplication` 补协议与方法 → 创建 NSApp → `cef::initialize`。macOS 必须以 `.app` 形式运行（`scripts/bundle-macos-app.py` 生成主包与各类 Helper 子包，沙箱开启）。尚未验证输入、焦点、IME、resize、DPI 与正常退出；详细记录见 `docs/M0-CHECKLIST.md`。
+
+**页面与浮层层级（2026-11-26）：** CEF 视图位于 GPUI 视图下方，因此命令面板、设置、任务面板、查找栏、下载面板等 GPUI 浮层可以绘制在网页之上。CEF 构建启用 `WindowBackgroundAppearance::Transparent`，根视图不再绘制页面区背景，窗口背景保持白色供 CEF 首帧前使用。`appkit::install_page_hit_test` 替换 GPUIView 已有的 `hitTest:`（内部链回 GPUI 的 native-view 实现），页面区在无浮层时返回 `nil`，让点击命中下层 CEF；编辑器/浮层打开时由 `set_page_capture` 捕获全部页面区点击。已验证的 AppKit 事实：contentView 子视图顺序为 `[CefBrowserHostView, GPUIView]`；捕获关闭时 `GPUIView.hitTest` 返回 `<nil>` 而 contentView 返回 `WebContentsViewCocoa`；捕获开启时返回 `GPUIView`。像素级效果与窗口阴影尚未人工确认（无截屏权限）。
 
 ### 5.3 必须处理的引擎问题
 

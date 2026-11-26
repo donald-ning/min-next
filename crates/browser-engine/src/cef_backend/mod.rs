@@ -331,11 +331,10 @@ impl BrowserEngine for CefEngine {
         .ok_or_else(|| BrowserError::Startup("browser creation returned null".into()))?;
 
         if let Some(host) = browser.host() {
-            platform_view::enable_autoresize(host.window_handle());
-            tracing::debug!(
-                "cef: tab {tab_id} view {:#x}",
-                host.window_handle() as usize
-            );
+            let handle = host.window_handle();
+            platform_view::enable_autoresize(handle);
+            platform_view::send_to_back(handle);
+            tracing::debug!("cef: tab {tab_id} view {:#x}", handle as usize);
         }
 
         STATES.with(|states| {
@@ -421,7 +420,7 @@ impl BrowserEngine for CefEngine {
     fn set_visible(&mut self, tab_id: TabId, visible: bool) -> Result<(), BrowserError> {
         let handle = self.view_handle(tab_id)?;
         if visible {
-            platform_view::show_front(handle);
+            platform_view::send_to_back(handle);
         }
         platform_view::set_hidden(handle, !visible);
         tracing::debug!("cef: tab {tab_id} visible={visible}");

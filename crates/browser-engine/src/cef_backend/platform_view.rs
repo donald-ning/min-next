@@ -25,15 +25,22 @@ pub(super) fn set_hidden(handle: *mut c_void, hidden: bool) {
     }
 }
 
-/// Moves the view above its siblings, so the newly activated tab paints.
-pub(super) fn show_front(handle: *mut c_void) {
+/// Keeps the page below the host's own view: the browser is a sibling of the
+/// GPUI view, and overlays must paint above it.
+pub(super) fn send_to_back(handle: *mut c_void) {
     let Some(view) = view(handle) else {
         return;
     };
     unsafe {
         let superview: *mut AnyObject = objc2::msg_send![view, superview];
         if !superview.is_null() {
-            let _: () = objc2::msg_send![superview, addSubview: view];
+            // NSWindowBelow
+            let _: () = objc2::msg_send![
+                superview,
+                addSubview: view,
+                positioned: -1isize,
+                relativeTo: std::ptr::null_mut::<AnyObject>()
+            ];
         }
     }
 }

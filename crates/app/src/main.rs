@@ -301,6 +301,11 @@ fn main() {
             cx.new(|cx| Shell::new(window, cx, commands.clone(), storage, workspace))
         })
         .expect("failed to open GPUI window");
+        #[cfg(all(feature = "cef", target_os = "macos"))]
+        let _ = window.update(cx, |_view, window, _cx| {
+            appkit::set_page_backdrop(window);
+            appkit::install_page_hit_test(window);
+        });
         cx.activate(true);
 
         let task_engine = run_engine.clone();
@@ -568,6 +573,14 @@ fn main() {
                                 "focus: attach (editor {editor_open}) → first responder {}",
                                 appkit::first_responder_name()
                             );
+                            #[cfg(all(
+                                feature = "cef",
+                                target_os = "macos",
+                                debug_assertions
+                            ))]
+                            let _ = window.update(cx, |_view, window, _cx| {
+                                appkit::log_page_stack(window)
+                            });
                         }
                     }
                 }

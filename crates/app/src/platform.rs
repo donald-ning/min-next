@@ -10,9 +10,19 @@ use browser_engine::MockBrowserEngine;
 use browser_engine::{ParentView, ViewRect};
 #[cfg(target_os = "macos")]
 use gpui_kit::point;
-use gpui_kit::{App, Bounds, TitlebarOptions, Window, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{
+    App, Bounds, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    px, size,
+};
 
 pub(crate) fn window_options(cx: &mut App) -> WindowOptions {
+    // CEF renders in a sibling view below GPUI's view; the page area must be
+    // transparent so the page shows through and GPUI overlays composite on top.
+    #[cfg(all(feature = "cef", target_os = "macos"))]
+    let window_background = WindowBackgroundAppearance::Transparent;
+    #[cfg(not(all(feature = "cef", target_os = "macos")))]
+    let window_background = WindowBackgroundAppearance::Opaque;
+
     WindowOptions {
         titlebar: Some(titlebar_options()),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -21,6 +31,7 @@ pub(crate) fn window_options(cx: &mut App) -> WindowOptions {
             cx,
         ))),
         window_min_size: Some(size(px(560.), px(360.))),
+        window_background,
         ..Default::default()
     }
 }
@@ -91,15 +102,19 @@ pub(crate) fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRec
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
             return None;
         };
-        let ns_view = appkit.ns_view.as_ptr();
+        let ns_view = appkit.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>();
+        // CEF is a sibling of GPUI's view (both children of NSWindow's content
+        // view), placed below it so GPUI overlays paint on top of the page.
+        let parent: *mut objc2::runtime::AnyObject =
+            unsafe { objc2::msg_send![ns_view, superview] };
+        if parent.is_null() {
+            return None;
+        }
         let viewport = window.viewport_size();
         let width: f32 = viewport.width.into();
         let height: f32 = viewport.height.into();
-        // GPUI's view is not flipped: y = 0 is the bottom edge.
-        let flipped: bool = unsafe {
-            let view = ns_view.cast::<objc2::runtime::AnyObject>();
-            objc2::msg_send![view, isFlipped]
-        };
+        // The content view is not flipped: y = 0 is the bottom edge.
+        let flipped: bool = unsafe { objc2::msg_send![parent, isFlipped] };
         let content_height = (height - CHROME_HEIGHT).max(1.0);
         let bounds = ViewRect {
             x: 0,
@@ -107,7 +122,7 @@ pub(crate) fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRec
             width: width.max(1.0) as i32,
             height: content_height as i32,
         };
-        Some((unsafe { ParentView::from_ns_view(ns_view) }, bounds))
+        Some((unsafe { ParentView::from_ns_view(parent.cast()) }, bounds))
     }
     #[cfg(not(all(feature = "cef", target_os = "macos")))]
     {

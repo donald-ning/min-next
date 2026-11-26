@@ -7,7 +7,7 @@ license.workspace = true
 [features]
 # Optional CEF backend (macOS only). Requires the CEF binaries at build time;
 # see docs/DEVELOPMENT.md.
-cef = ["browser-engine/cef", "dep:raw-window-handle"]
+cef = ["browser-engine/cef", "dep:raw-window-handle", "dep:objc2-core-foundation"]
 
 [dependencies]
 gpui-kit = "0.11"
@@ -25,3 +25,5 @@ raw-window-handle = { version = "0.6", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 # Non-optional: the dock icon is set through NSApplication even without CEF.
 objc2 = "0.6.3"
+# NSPoint/CGRect for the CEF page hit-test override (CEF feature only).
+objc2-core-foundation = { version = "0.3", optional = true }
