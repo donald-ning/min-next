@@ -33,6 +33,7 @@ impl Shell {
                 shell.calculator_copied = false;
                 shell.hovered_place = None;
                 shell.request_instant(cx);
+                shell.request_remote_suggestions(cx);
                 cx.notify();
             }
             _ => {}
@@ -231,6 +232,9 @@ impl Shell {
             instant: None,
             instant_query: String::new(),
             instant_generation: 0,
+            remote_suggestions: Vec::new(),
+            remote_query: String::new(),
+            remote_generation: 0,
             hovered_tab: None,
             hovered_place: None,
             find_open: false,
@@ -242,6 +246,7 @@ impl Shell {
             bang_counts,
             pending_fill: None,
             pending_bang: None,
+            pending_arg_bang: None,
             pending_add_bang: false,
             last_wheel_close: None,
             storage,

@@ -44,13 +44,14 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 | `chrome.rs` / `render.rs` | title bar and the root view layout |
 | `search_panel.rs` | suggestion panel, bang autocomplete, `!history`/`!bookmarks` |
 | `instant.rs` | DuckDuckGo instant-answer fetch/parse and the generation-guarded request |
+| `remote.rs` | shared ureq GET, DuckDuckGo autocomplete fetch/parse and its debounced request |
 | `task_sheet.rs` | full-window task sheet |
 | `find.rs` / `palette.rs` / `settings.rs` / `menu.rs` | find bar, palette, settings sheet, menus/focus mode |
 | `suggestions/` | `mod` (types/collect), `plugins`, `bangs`, `calculator`, `places`, `tests` |
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
-Tests live in all three crates: 5 in `browser-engine` (mock contract incl. synthetic find, zoom storage and page focus), 20 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution; zoom step/level math; script parsing; instant-answer parsing and URL detection) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
+Tests live in all three crates: 5 in `browser-engine` (mock contract incl. synthetic find, zoom storage and page focus), 24 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing) and 13 in `storage` (schema migrations, workspace round-trip, history/bookmark listing).
 
 ## Updating dependencies
 

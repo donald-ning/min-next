@@ -66,6 +66,9 @@ impl Shell {
         if let Some(panel) = self.bang_autocomplete_panel(cx) {
             return Some(panel);
         }
+        if let Some(panel) = self.task_bang_panel(cx) {
+            return Some(panel);
+        }
         let query = self.query.trim().to_string();
         let empty = query.is_empty();
         // A recognized `!phrase` suppresses the "search the web" row; Min's
@@ -95,7 +98,7 @@ impl Shell {
             custom: &self.custom_bangs,
         };
         let search_plugin = SearchPlugin;
-        let mut plugins: Vec<&dyn SuggestionPlugin> = vec![
+        let plugins: Vec<&dyn SuggestionPlugin> = vec![
             &calculator_plugin,
             &history_plugin,
             &bookmark_plugin,
@@ -103,10 +106,27 @@ impl Shell {
             &bang_plugin,
             &custom_bang_plugin,
         ];
+        let limit = if empty { 5 } else { 6 };
+        let mut results = collect(&plugins, &query, limit);
         if !bang_mode {
-            plugins.push(&search_plugin);
+            // Min shows remote completions only while the other plugins have
+            // produced at most three rows.
+            if results.len() <= 3 {
+                for text in self.current_remote_suggestions(&query).iter().take(3) {
+                    let url = normalize_location(text);
+                    if results.iter().any(|existing| existing.url == url) {
+                        continue;
+                    }
+                    results.push(Suggestion {
+                        title: text.clone(),
+                        url,
+                        kind: SuggestionKind::Search,
+                    });
+                }
+            }
+            results.extend(search_plugin.suggestions(&query, 1));
+            results.truncate(limit);
         }
-        let results = collect(&plugins, &query, if empty { 5 } else { 6 });
         let instant = self.current_instant(&query).cloned();
         if results.is_empty() && instant.is_none() {
             return None;
@@ -325,6 +345,114 @@ impl Shell {
                 .pr(px(16.))
                 .occlude()
                 .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// `!task` / `!movetotask` argument suggestions (`customBangs.js`'s
+    /// `showSuggestions`): the other tasks with a name/number filter, plus a
+    /// create row for `!movetotask <new name>`.
+    pub(crate) fn task_bang_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = self.query.trim_start();
+        let (phrase, rest) = match text.split_once(char::is_whitespace) {
+            Some((phrase, rest)) => (phrase, rest.trim()),
+            None => (text, ""),
+        };
+        let command = match phrase {
+            "!task" => BangCommand::SwitchTask,
+            "!movetotask" => BangCommand::MoveToTask,
+            _ => return None,
+        };
+        let rows = self.matching_tasks(rest);
+        let create = command == BangCommand::MoveToTask && !rest.is_empty() && rows.is_empty();
+        if rows.is_empty() && !create {
+            return None;
+        }
+
+        let mut children: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, (task_index, name))| {
+                div()
+                    .id(("task-bang", index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener(move |shell, _, window, cx| match command {
+                        BangCommand::SwitchTask => shell.select_task(task_index, window, cx),
+                        BangCommand::MoveToTask => shell.move_tab_to_task(task_index, window, cx),
+                        _ => {}
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("≡"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(15.))
+                            .child(name),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        if create {
+            let name = rest.to_string();
+            children.push(
+                div()
+                    .id("task-bang-create")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(40.))
+                    .px(px(9.))
+                    .hover(|style| style.bg(rgb(HOVER_BG)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.move_active_tab_to_new_task(&name, window, cx)
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("+"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(15.))
+                            .child(format!("New task “{rest}”")),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        Some(
+            div()
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bg(rgb(PAGE_BG))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .pt(px(4.))
+                .pb(px(8.))
+                .pl(px(52.))
+                .pr(px(16.))
+                .occlude()
+                .children(children)
                 .into_any_element(),
         )
     }

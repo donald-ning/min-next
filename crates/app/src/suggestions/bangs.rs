@@ -125,6 +125,28 @@ pub enum BangCommand {
     Settings,
     ShowHistory,
     ShowBookmarks,
+    /// `!task [name or number]`: switch task, or open the task sheet.
+    SwitchTask,
+    /// `!movetotask [name]`: move the active tab to a task, creating one if needed.
+    MoveToTask,
+    /// `!closetask [name or number]`: close a task (the current one by default).
+    CloseTask,
+    /// `!nametask <name>`: rename the current task.
+    NameTask,
+}
+
+impl BangCommand {
+    /// Argument-taking commands fill the editor after the autocomplete click
+    /// (`!task `) instead of running immediately, like Min's `showSuggestions`.
+    pub fn takes_argument(self) -> bool {
+        matches!(
+            self,
+            BangCommand::SwitchTask
+                | BangCommand::MoveToTask
+                | BangCommand::CloseTask
+                | BangCommand::NameTask
+        )
+    }
 }
 
 pub struct CommandBang {
@@ -173,6 +195,26 @@ pub const COMMAND_BANGS: &[CommandBang] = &[
         phrase: "!bookmarks",
         snippet: "Show Bookmarks",
         command: BangCommand::ShowBookmarks,
+    },
+    CommandBang {
+        phrase: "!task",
+        snippet: "Switch Task",
+        command: BangCommand::SwitchTask,
+    },
+    CommandBang {
+        phrase: "!movetotask",
+        snippet: "Move to Task",
+        command: BangCommand::MoveToTask,
+    },
+    CommandBang {
+        phrase: "!closetask",
+        snippet: "Close Task",
+        command: BangCommand::CloseTask,
+    },
+    CommandBang {
+        phrase: "!nametask",
+        snippet: "Name Task",
+        command: BangCommand::NameTask,
     },
 ];
 
@@ -292,12 +334,17 @@ pub fn bang_autocomplete(
     }
     for bang in COMMAND_BANGS {
         if bang.phrase.to_lowercase().starts_with(&needle) {
+            let action = if bang.command.takes_argument() {
+                BangMatchAction::Fill
+            } else {
+                BangMatchAction::Run(bang.command)
+            };
             push_bang_match(
                 &mut matches,
                 &mut seen,
                 bang.phrase.to_string(),
                 bang.snippet.to_string(),
-                BangMatchAction::Run(bang.command),
+                action,
             );
         }
     }
@@ -339,11 +386,13 @@ fn push_bang_match(
     }
 }
 
-/// What Enter (or a click) does with a `!` input. Command bangs ignore trailing
-/// text, matching Min's action bangs.
+/// What Enter (or a click) does with a `!` input. Commands without arguments
+/// ignore trailing text, matching Min's action bangs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BangResolution {
     Run(BangCommand),
+    /// Runs a command with its argument (`!task work`, `!movetotask reading`).
+    RunArg(BangCommand, String),
     /// Fill the editor, e.g. `!gh ` — Min appends the space so the next word is
     /// the search argument.
     Fill(String),
@@ -359,6 +408,9 @@ pub fn resolve_bang(text: &str, custom: &[CustomBang]) -> Option<BangResolution>
     let phrase = parts.next().unwrap_or_default();
     let argument = parts.next().unwrap_or_default().trim();
     if let Some(command) = command_bang(phrase) {
+        if command.takes_argument() {
+            return Some(BangResolution::RunArg(command, argument.to_string()));
+        }
         return Some(BangResolution::Run(command));
     }
     if argument.is_empty() {

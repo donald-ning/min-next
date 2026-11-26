@@ -27,6 +27,7 @@ mod menu;
 mod navigation;
 mod palette;
 mod platform;
+mod remote;
 mod render;
 mod search_panel;
 mod settings;
@@ -107,6 +108,10 @@ pub(crate) struct Shell {
     instant: Option<instant::InstantAnswer>,
     instant_query: String,
     instant_generation: u64,
+    /// DuckDuckGo search completions for the current editor text.
+    remote_suggestions: Vec<String>,
+    remote_query: String,
+    remote_generation: u64,
     hovered_tab: Option<usize>,
     hovered_place: Option<usize>,
     /// Find-in-page bar (Min's `js/findinpage.js`).
@@ -122,6 +127,8 @@ pub(crate) struct Shell {
     pending_fill: Option<String>,
     /// A command bang that needs the window, run on the next pump tick.
     pending_bang: Option<BangCommand>,
+    /// An argument-taking command bang (`!task …`) queued for the pump.
+    pending_arg_bang: Option<(BangCommand, String)>,
     /// Settings' "add custom bang" pressed Enter; handled with a window.
     pending_add_bang: bool,
     last_wheel_close: Option<std::time::Instant>,
@@ -292,6 +299,15 @@ fn main() {
                         entity.update(cx, |shell, cx| shell.run_bang_command(command, window, cx));
                     });
                 }
+                let pending_arg =
+                    entity.update(cx, |shell, _cx| shell.pending_arg_bang.take());
+                if let Some((command, arg)) = pending_arg {
+                    let _ = window.update(cx, |_view, window, cx| {
+                        entity.update(cx, |shell, cx| {
+                            shell.run_arg_bang(command, &arg, window, cx)
+                        });
+                    });
+                }
                 let pending_fill = entity.update(cx, |shell, _cx| shell.pending_fill.take());
                 if let Some(text) = pending_fill {
                     let _ = window.update(cx, |_view, window, cx| {
@@ -332,8 +348,14 @@ fn main() {
                             let _ = window.update(cx, |_view, window, cx| {
                                 let os = cx.platform_info().os;
                                 for ch in text.chars() {
+                                    // A literal space is not a parseable key name.
+                                    let token = if ch == ' ' {
+                                        "space".to_string()
+                                    } else {
+                                        ch.to_string()
+                                    };
                                     if let Ok(keystroke) =
-                                        gpui_kit::Keystroke::parse_with_os(&ch.to_string(), os)
+                                        gpui_kit::Keystroke::parse_with_os(&token, os)
                                     {
                                         window.dispatch_keystroke(keystroke, cx);
                                     }

@@ -102,18 +102,7 @@ fn fetch(query: &str) -> Option<InstantAnswer> {
         "{ENDPOINT}?t=min-next&skip_disambig=1&no_redirect=1&format=json&q={}",
         encode_component(query)
     );
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(4)))
-        .build()
-        .into();
-    let body = agent
-        .get(&url)
-        .header("User-Agent", "Min-Next/0.1")
-        .call()
-        .ok()?
-        .body_mut()
-        .read_to_string()
-        .ok()?;
+    let body = crate::remote::get(&url)?;
     let answer = parse(&body, query);
     match &answer {
         Some(answer) => tracing::debug!("instant answer for {query:?}: {}", answer.title),

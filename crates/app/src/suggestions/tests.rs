@@ -202,6 +202,57 @@ fn resolves_bangs_for_enter() {
 }
 
 #[test]
+fn resolves_task_command_bangs_with_arguments() {
+    let custom: Vec<CustomBang> = Vec::new();
+    assert_eq!(
+        resolve_bang("!task", &custom),
+        Some(BangResolution::RunArg(
+            BangCommand::SwitchTask,
+            String::new()
+        ))
+    );
+    assert_eq!(
+        resolve_bang("!task  work notes ", &custom),
+        Some(BangResolution::RunArg(
+            BangCommand::SwitchTask,
+            "work notes".into()
+        ))
+    );
+    assert_eq!(
+        resolve_bang("!movetotask reading", &custom),
+        Some(BangResolution::RunArg(
+            BangCommand::MoveToTask,
+            "reading".into()
+        ))
+    );
+    assert_eq!(
+        resolve_bang("!closetask 2", &custom),
+        Some(BangResolution::RunArg(BangCommand::CloseTask, "2".into()))
+    );
+    assert_eq!(
+        resolve_bang("!nametask Deep Work", &custom),
+        Some(BangResolution::RunArg(
+            BangCommand::NameTask,
+            "Deep Work".into()
+        ))
+    );
+}
+
+#[test]
+fn task_bangs_fill_the_editor_in_autocomplete() {
+    let custom: Vec<CustomBang> = Vec::new();
+    let counts = BTreeMap::new();
+    let rows = bang_autocomplete("!task", &custom, &counts, 8);
+    assert!(rows.iter().any(|row| row.phrase == "!task"
+        && row.title == "Switch Task"
+        && row.action == BangMatchAction::Fill));
+    let rows = bang_autocomplete("!move", &custom, &counts, 8);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].phrase, "!movetotask");
+    assert_eq!(rows[0].action, BangMatchAction::Fill);
+}
+
+#[test]
 fn empty_query_has_no_search_row() {
     let tabs = vec![open_tab("https://a.example/", "A")];
     let open = OpenTabsPlugin { tabs: &tabs };

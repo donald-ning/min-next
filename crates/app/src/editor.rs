@@ -46,6 +46,15 @@ impl Shell {
                 self.pending_bang = Some(command);
                 cx.notify();
             }
+            Some(BangResolution::RunArg(command, arg)) => {
+                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                self.bump_bang(phrase);
+                self.mode = Mode::Tabs;
+                self.query.clear();
+                self.hovered_place = None;
+                self.pending_arg_bang = Some((command, arg));
+                cx.notify();
+            }
             Some(BangResolution::Fill(phrase)) => {
                 self.bump_bang(phrase.trim());
                 self.pending_fill = Some(phrase);
@@ -151,6 +160,10 @@ impl Shell {
             BangCommand::Settings => self.open_settings(cx),
             BangCommand::ShowHistory => self.open_place_view(PlaceView::History, window, cx),
             BangCommand::ShowBookmarks => self.open_place_view(PlaceView::Bookmarks, window, cx),
+            BangCommand::SwitchTask
+            | BangCommand::MoveToTask
+            | BangCommand::CloseTask
+            | BangCommand::NameTask => self.run_arg_bang(command, "", window, cx),
         }
     }
 

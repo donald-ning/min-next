@@ -1,6 +1,7 @@
 //! Min-style task groups: create, switch, rename, collapse, delete.
 
 use crate::Shell;
+use crate::suggestions::BangCommand;
 use crate::types::*;
 use gpui_kit::{Context, Window};
 
@@ -162,6 +163,206 @@ impl Shell {
 
     /// Min's `focusMode.warn()`: focus mode blocks actions that create tabs or
     /// switch tasks. Returns true when the action was blocked.
+
+    /// Runs an argument-taking command bang from Min's `customBangs.js`
+    /// (`!task`, `!movetotask`, `!closetask`, `!nametask`).
+    pub(crate) fn run_arg_bang(
+        &mut self,
+        command: BangCommand,
+        arg: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            BangCommand::SwitchTask => self.switch_task_arg(arg, window, cx),
+            BangCommand::MoveToTask => self.move_to_task_arg(arg, window, cx),
+            BangCommand::CloseTask => self.close_task_arg(arg, window, cx),
+            BangCommand::NameTask => self.name_task_arg(arg, cx),
+            other => self.run_bang_command(other, window, cx),
+        }
+    }
+
+    /// Min's `getTaskByNameOrNumber` / `searchAndSortTasks`: a 1-based number,
+    /// then an exact name, then a case-insensitive substring.
+    fn task_index_by_arg(&self, arg: &str, exclude_current: bool) -> Option<usize> {
+        let needle = arg.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        let allowed = |index: usize| !exclude_current || index != self.selected;
+        if let Ok(number) = needle.parse::<usize>()
+            && (1..=self.tasks.len()).contains(&number)
+            && allowed(number - 1)
+        {
+            return Some(number - 1);
+        }
+        if let Some((index, _)) = self.tasks.iter().enumerate().find(|(index, task)| {
+            allowed(*index) && !task.name.is_empty() && task.name.to_lowercase() == needle
+        }) {
+            return Some(index);
+        }
+        self.tasks
+            .iter()
+            .enumerate()
+            .find(|(index, task)| allowed(*index) && task.name.to_lowercase().contains(&needle))
+            .map(|(index, _)| index)
+    }
+
+    /// Tasks listed by `!task` / `!movetotask` argument suggestions, excluding
+    /// the current task (Min's `searchAndSortTasks`).
+    pub(crate) fn matching_tasks(&self, arg: &str) -> Vec<(usize, String)> {
+        let needle = arg.trim().to_lowercase();
+        let number = needle.parse::<usize>().ok();
+        self.tasks
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != self.selected)
+            .filter(|(index, task)| {
+                needle.is_empty()
+                    || task.name.to_lowercase().contains(&needle)
+                    || number == Some(index + 1)
+            })
+            .map(|(index, task)| (index, task.name.clone()))
+            .take(8)
+            .collect()
+    }
+
+    fn switch_task_arg(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        if arg.trim().is_empty() {
+            if !self.overlay {
+                self.toggle_overlay(window, cx);
+            }
+            return;
+        }
+        if let Some(index) = self.task_index_by_arg(arg, true) {
+            tracing::debug!("tasks: switch to {index} ({})", self.tasks[index].name);
+            self.select_task(index, window, cx);
+        }
+    }
+
+    fn move_to_task_arg(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        match self.task_index_by_arg(arg, true) {
+            Some(index) => self.move_tab_to_task(index, window, cx),
+            None => self.move_active_tab_to_new_task(arg, window, cx),
+        }
+    }
+
+    fn close_task_arg(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        let index = if arg.trim().is_empty() {
+            Some(self.selected)
+        } else {
+            self.task_index_by_arg(arg, false)
+        };
+        if let Some(index) = index {
+            self.delete_task(index, window, cx);
+        }
+    }
+
+    fn name_task_arg(&mut self, arg: &str, cx: &mut Context<Self>) {
+        let name = arg.trim();
+        if name.is_empty() {
+            return;
+        }
+        let index = self.selected;
+        if let Some(task) = self.tasks.get_mut(index) {
+            task.name = name.to_string();
+            tracing::debug!("tasks: renamed {index} ({name})");
+            cx.notify();
+        }
+    }
+
+    /// Moves the active tab into an existing task and selects it (Min's
+    /// `moveToTaskCommand`). The CEF view stays attached to the same tab, so
+    /// only the visible task changes.
+    pub(crate) fn move_tab_to_task(
+        &mut self,
+        target: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target >= self.tasks.len() || target == self.selected {
+            return;
+        }
+        let from = self.selected;
+        let from_index = self.tasks[from].active;
+        let moved = self.tasks[from].tabs.remove(from_index);
+        let source = &mut self.tasks[from];
+        if source.tabs.is_empty() {
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            source.tabs.push(TabInfo::new(id, ""));
+            source.active = 0;
+        } else {
+            source.active = source.active.min(source.tabs.len() - 1);
+        }
+        let destination = &mut self.tasks[target];
+        destination.tabs.push(moved);
+        destination.active = destination.tabs.len() - 1;
+        let url = destination.tabs[destination.active].url.clone();
+
+        self.selected = target;
+        self.mode = Mode::Tabs;
+        self.overlay = false;
+        self.query.clear();
+        tracing::debug!("tasks: move tab to {target} ({})", self.tasks[target].name);
+        self.set_input(window, cx, &url);
+        cx.notify();
+    }
+
+    /// `!movetotask` with no matching task creates one after the current task
+    /// and moves the active tab into it (Min names it with the typed text).
+    pub(crate) fn move_active_tab_to_new_task(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.selected;
+        let from_index = self.tasks[from].active;
+        let moved = self.tasks[from].tabs.remove(from_index);
+        let source = &mut self.tasks[from];
+        if source.tabs.is_empty() {
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            source.tabs.push(TabInfo::new(id, ""));
+            source.active = 0;
+        } else {
+            source.active = source.active.min(source.tabs.len() - 1);
+        }
+
+        let name = name.trim();
+        let name = if name.is_empty() {
+            format!("Task {}", self.tasks.len() + 1)
+        } else {
+            name.to_string()
+        };
+        let task_id = self.next_task_id;
+        self.next_task_id += 1;
+        let position = (from + 1).min(self.tasks.len());
+        self.tasks.insert(position, Task::new(task_id, name, moved));
+        self.tasks[position].active = 0;
+        let url = self.tasks[position].tabs[0].url.clone();
+
+        self.selected = position;
+        self.mode = Mode::Tabs;
+        self.overlay = false;
+        self.query.clear();
+        tracing::debug!(
+            "tasks: move tab to new task {position} ({})",
+            self.tasks[position].name
+        );
+        self.set_input(window, cx, &url);
+        cx.notify();
+    }
 
     pub(crate) fn toggle_collapse(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(task) = self.tasks.get_mut(index) {
