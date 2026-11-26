@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/app", "crates/browser-engine"]
+members = ["crates/app", "crates/browser-engine", "crates/storage"]
 
 [workspace.package]
 version = "0.1.0"

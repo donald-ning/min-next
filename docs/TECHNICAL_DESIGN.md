@@ -2,10 +2,10 @@
 
 > **文档路径：** `docs/TECHNICAL_DESIGN.md`
 > **项目代号：** Min-Next（仓库 `min-next`，应用包 `min-next-app`；早期文档使用过 Min-Rust / `min-rust-app` 名称）
-> **文档版本：** 0.2.2
+> **文档版本：** 0.2.3
 > **状态：** 设计基线 / M0 前置方案。技术方案已确定，关键原生集成待原型验证；本文不代表 CEF 已完成嵌入或三平台构建已经通过。
 > **状态来源：** M0 的验证结果与完成情况以 `docs/M0-CHECKLIST.md` 为准，本文只描述设计与当前实现位置。
-> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
+> **更新：** 2026-11-26。新增前端复刻 Min Browser 的规范（§4.6）；接口与 CEF 后端落地（§5.1、§5.2）；`storage` 落地 schema v1 历史库并接入搜索建议（§6、§7）；更新目录与依赖（§9.1、§11）。UI 基础设施采用 [Longbridge GPUI Kit](https://github.com/longbridge/gpui-kit)；浏览器内核仍由独立的 CEF/Chromium 层提供。
 > **目标平台：** macOS、Windows、Linux
 > **核心原则：** Rust 优先、原生 UI、成熟网页引擎、极简交互、模块化架构
 
@@ -70,7 +70,7 @@
 | 网页引擎     | CEF / Chromium               | 确定                                             |
 | CEF 绑定     | 独立 Rust FFI 封装           | 候选 `tauri-apps/cef-rs` 冒烟测试通过（macOS arm64，CEF 156.0.31），未定案 |
 | 主数据库     | SQLite                       | 确定                                             |
-| 数据访问     | SQLx 或 rusqlite             | 原型阶段二选一                                   |
+| 数据访问     | rusqlite（bundled）          | 确定                                             |
 | 初期全文搜索 | SQLite FTS5                  | 确定                                             |
 | 后续全文搜索 | Tantivy                      | 预留                                             |
 | 序列化       | serde                        | 确定                                             |
@@ -271,7 +271,7 @@ gpui-kit = "0.11"
 **当前实现（2026-11-26，第二轮）**
 
 - 已有：单行标题栏；平铺标签（点击激活标签进入编辑、中键关闭、滚轮关闭、拖动排序、悬停显示关闭按钮、加载态「…」）；后退按钮；地址/搜索栏按需浮现（Cmd+L / Cmd+K，全选当前 URL）；建议面板（空查询列出打开的标签，有查询时匹配 URL/标题 + 搜索行 + 预览卡）；`gpui-component` 的 `Input`；URL/搜索判定；Min 键位表（Cmd+1–9、Shift+Cmd+9、Ctrl+Tab / Ctrl+Shift+Tab、Option+Cmd+←/→、Shift+Cmd+[/]、Shift+Cmd+T、Cmd+←/→、Cmd+R/F5、Esc）。
-- 缺口：favicon、标签关闭动画、任务组、命令面板、专注模式、深浅色切换、持久化历史与书签建议（清单见 `docs/MIN-INTERACTION.md`）。
+- 缺口：favicon、标签关闭动画、任务组、命令面板、专注模式、深浅色切换、FTS5 与书签/即时答案建议（清单见 `docs/MIN-INTERACTION.md`）。
 - 引擎侧限制：只保留活动标签的 CEF 视图，切换标签会关闭并重建浏览器（页面重新加载）；窗口 resize 未通知引擎。
 
 **视觉 token（当前实现值）**
@@ -416,10 +416,10 @@ sessions/    SessionRepository
 settings/    SettingsRepository
 ```
 
-数据库驱动在原型阶段选定：
+数据库驱动已选定 `rusqlite`（`bundled` feature，随 crate 编译 SQLite）：
 
-- `rusqlite`：适合直接、同步的 SQLite 访问。
-- `sqlx`：适合异步数据库访问和编译期 SQL 检查等需求。
+- 选择 `rusqlite`：当前只有历史记录的小查询，单连接、主线程同步访问足够简单；`bundled` 避免系统 SQLite 版本差异。
+- 放弃 `sqlx`：异步与编译期检查的优势在 M0 阶段用不上，连接池/线程模型等到查询变重时再评估。
 
 不需要仅仅为了“异步”就强制所有数据库操作异步。连接策略（单连接、连接池或专用线程）应在并发原型中验证；不要在 UI 事件回调里执行可能阻塞界面的长事务。
 
@@ -428,7 +428,7 @@ settings/    SettingsRepository
 ```sql
 CREATE TABLE history (
     id INTEGER PRIMARY KEY,
-    url TEXT NOT NULL,
+    url TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL DEFAULT '',
     visited_at INTEGER NOT NULL,
     visit_count INTEGER NOT NULL DEFAULT 1
@@ -458,7 +458,7 @@ CREATE TABLE settings (
 );
 ```
 
-这只是第一版起点。正式实现需要补齐唯一性策略、外键、迁移脚本、删除策略以及会话的数据结构，并包含对应的 FTS5 虚拟表及维护触发器（或由 service 显式维护的索引更新流程）。
+当前实现（2026-11-26）：`crates/storage` 以 `PRAGMA user_version = 1` 建 `history` 表（`url` 唯一，重复访问累加 `visit_count`），迁移在 `open()` 时执行；建议查询用 LIKE 前缀/包含匹配。FTS5 虚拟表、书签/会话/设置表及删除策略仍待后续迁移。
 
 ### 6.3 事务与数据安全
 
@@ -580,8 +580,9 @@ min-next/                      # 仓库根目录
 │   │       └── cef_backend.rs # CEF 实现（feature cef，macOS）
 │   ├── application-services/  # 规划：导航、标签、书签、历史、设置、搜索服务
 │   │   └── src/
-│   ├── storage/               # 规划：SQLite schema、migrations、repositories、FTS5
+│   ├── storage/               # SQLite schema、migrations、历史库（FTS5 后续）
 │   │   └── src/
+│   │       └── lib.rs         # schema v1：history + 建议查询
 │   ├── privacy/               # 规划
 │   ├── downloads/             # 规划
 │   └── platform/              # 规划：平台适配
@@ -678,6 +679,7 @@ min-next/                      # 仓库根目录
 | `tracing-subscriber`| `0.3`（`env-filter`、`fmt`）      | 0.3.23    | `app` 的日志初始化                    |
 | `serde`             | `1`（`derive`）                   | 1.0.229   | 尚无 crate 使用                       |
 | `serde_json`        | `1`                               | 1.0.154   | 尚无 crate 使用                       |
+| `rusqlite`          | `0.43`（`bundled`，`storage`）    | 见 Cargo.lock | 历史库；随 crate 编译 SQLite       |
 | `cef`（可选）       | `156.7.0`（`browser-engine/cef`） | 156.7.0   | CEF 156.0.31；默认构建不编译、不需 CEF 运行时 |
 
 `anyhow`、`serde`、`serde_json` 目前未被使用，Cargo 会给出未使用依赖警告；是否保留或移除由后续实现决定。

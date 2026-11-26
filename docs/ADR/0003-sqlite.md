@@ -1,6 +1,6 @@
 # ADR 0003: SQLite as the primary store
 
-Status: accepted; not implemented in M0; database driver (`rusqlite` or `sqlx`) undecided.
+Status: accepted; schema v1 implemented (history) on 2026-11-26; driver `rusqlite` (bundled).
 
 ## Context
 
@@ -10,13 +10,15 @@ Bookmarks, history, sessions, settings and download metadata need a local, trans
 
 SQLite is the authoritative store for bookmarks, history, sessions, settings and download metadata.
 
-- Access goes through a `storage` layer with repository interfaces (`history/`, `bookmarks/`, `sessions/`, `settings/`); UI and services do not write SQL.
+- Access goes through the `storage` crate; UI code never writes SQL. Schema v1 lives in `crates/storage/src/lib.rs` with versioned migrations (`PRAGMA user_version`).
+- Driver: `rusqlite` with the bundled SQLite build — no system dependency, synchronous API fits the current single-connection, main-thread workload.
 - Schema changes are versioned migrations, and the schema version is checked at startup.
 - The connection strategy (single connection, pool or dedicated thread) is decided in a concurrency prototype; no long transactions on the UI event thread.
 
 ## Consequences
 
-- FTS5 is the initial full-text backend because it lives in the same database and file, which keeps indexing transactional with the data it indexes.
+- FTS5 is the initial full-text backend because it lives in the same database and file, which keeps indexing transactional with the data it indexes. Until it lands, suggestions use a LIKE-based prefix/contains query (see ADR 0004).
+- The single connection is owned by the app (main thread). Move queries to a dedicated thread or pool when they grow beyond simple lookups.
 - History deletion must also update the search index, and the index must be rebuildable from SQLite.
 - Private-window data never enters the regular history or index.
 

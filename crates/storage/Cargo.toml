@@ -1,0 +1,10 @@
+[package]
+name = "storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+thiserror.workspace = true
+tracing.workspace = true

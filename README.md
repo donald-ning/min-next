@@ -23,6 +23,7 @@ crates/app/                   package `min-next-app`: GPUI shell, Min-style chro
 crates/browser-engine/        package `browser-engine`
   src/lib.rs                  BrowserEngine contract, types, mock backend
   src/cef_backend.rs          CEF backend (feature `cef`, macOS)
+crates/storage/               package `storage`: SQLite history (schema v1)
 scripts/verify-m0.sh          cargo fmt --check + cargo check + cargo test
 scripts/bundle-macos-app.py   assembles the macOS .app bundle with CEF helpers
 docs/                         guides, technical design, M0 checklist, ADRs
@@ -39,6 +40,7 @@ You get a 1120×760 window (minimum 560×360) with Min-style chrome in a single 
 - Tab mode: traffic lights inset on macOS, a back chevron, flat tabs that share the bar evenly (active tab white, inactive light gray, close button on the active tab), and "+" / "≡" on the right.
 - Search mode (Cmd+L, "≡", or a new tab): the address/search field replaces the tabs and a suggestion panel drops below it, listing session URLs, a search row and a preview card.
 - Enter navigates; text with a scheme is used as-is, text containing a dot and no spaces becomes `https://…`, anything else becomes a DuckDuckGo search.
+- Finished page loads are written to a SQLite history at `~/Library/Application Support/Min-Next/history.db` (schema v1, `url` unique with `visit_count`), and the suggestion panel lists history matches first, then open tabs.
 - Shortcuts mirror Min's key map (`js/util/keyMap.js`): Cmd+T/W, Shift+Cmd+T restore, Cmd+L or Cmd+K location (selects all), Cmd+1–8, Cmd+9 last tab, Shift+Cmd+9 first tab, Ctrl+Tab / Ctrl+Shift+Tab, Option+Cmd+←/→, Cmd+←/→ back/forward, Cmd+R or F5, Esc close-editor-or-stop.
 - Min tab semantics: clicking the active tab opens the editor, middle-click or a downward wheel swipe closes a tab, the close button appears on hover, and tabs can be dragged to reorder (Option+Shift+Cmd+←/→ also moves the active tab). Clicking the page area dismisses the editor.
 - The mock engine answers immediately, so tab titles update without any web content.
@@ -56,7 +58,7 @@ python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
 
 The bundled app renders real pages in the area below the chrome (verified: `https://example.com/` loads with title "Example Domain"). macOS requires this bundle layout; running the bare binary fails because CEF cannot find `icudtl.dat`. The bundle copies the CEF framework and creates one Helper app per child-process type (~434 MB).
 
-Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page); suggestions only cover pages open in this session; tasks, focus mode and tab-close animations are not implemented; input/focus/IME/resize/DPI inside the web view are unverified. `docs/MIN-INTERACTION.md` tracks each behaviour against Min's source.
+Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page); suggestions cover history and open tabs but not bookmarks, FTS5, instant answers or bangs; tasks, focus mode and tab-close animations are not implemented; input/focus/IME/resize/DPI inside the web view are unverified. `docs/MIN-INTERACTION.md` tracks each behaviour against Min's source.
 
 ## Dependencies
 

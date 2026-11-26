@@ -1,6 +1,6 @@
 # ADR 0004: Replaceable full-text search
 
-Status: accepted; not implemented in M0.
+Status: accepted; not implemented yet — suggestions currently use a LIKE query in `storage`, FTS5 remains the planned first backend.
 
 ## Context
 

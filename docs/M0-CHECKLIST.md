@@ -95,7 +95,9 @@ Analyzed `minbrowser/min` revision `ef39979` (`js/util/keyMap.js`, `js/navbar/ta
 - Editor: empty query lists the open tabs (Min shows top sites; no history database yet); non-empty query shows matching session URLs, a search row and a preview card.
 - Verified: `./scripts/verify-m0.sh` passes; mock and CEF bundle runs stable; SIGTERM cleanup clean.
 - Follow-up (same day): tab drag reorder via gpui `on_drag` / `on_drop` (active tab stays selected), wheel-swipe close (>65 px, no modifiers, 900 ms debounce), Option+Shift+Cmd+←/→ tab move, and a transparent edit-mode overlay so clicking the page area dismisses the editor (CEF stays non-interactive while editing, matching Min's placeholder).
-- Still not done: tab-close animation, tasks, focus mode, history/bookmark suggestion plugins, page-level features (find/zoom/reader).
+- Storage (same day): new `storage` crate with `rusqlite` (bundled), schema v1 (`PRAGMA user_version = 1`, `history` table with unique `url` and `visit_count`) and 4 unit tests. The app writes a visit when a page finishes loading and the suggestion panel now lists history first (prefix/contains via LIKE), then open tabs, then the search row and preview card.
+- Verified: `./scripts/verify-m0.sh` passes (2 browser-engine + 4 storage tests); mock and CEF runs recorded `https://example.com/` with title "Example Domain" and accumulating `visit_count`; CEF run stable, `SIGTERM` cleanup clean.
+- Remaining for suggestions: FTS5 index, bookmarks, instant answers/bangs, plugin ordering.
 
 ### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
 

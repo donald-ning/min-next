@@ -15,6 +15,7 @@ use gpui_kit::{
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
+use storage::Storage;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -123,14 +124,16 @@ fn make_engine() -> Box<dyn BrowserEngine> {
     }
 }
 
+fn app_support_dir() -> std::path::PathBuf {
+    match std::env::var_os("HOME") {
+        Some(home) => std::path::PathBuf::from(home).join("Library/Application Support/Min-Next"),
+        None => std::env::temp_dir().join("min-next"),
+    }
+}
+
 #[cfg(all(feature = "cef", target_os = "macos"))]
 fn cef_cache_dir() -> std::path::PathBuf {
-    match std::env::var_os("HOME") {
-        Some(home) => {
-            std::path::PathBuf::from(home).join("Library/Application Support/Min-Next/cef")
-        }
-        None => std::env::temp_dir().join("min-next-cef"),
-    }
+    app_support_dir().join("cef")
 }
 
 fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRect)> {
@@ -244,6 +247,7 @@ struct Shell {
     hovered_tab: Option<usize>,
     last_wheel_close: Option<std::time::Instant>,
     closed: Vec<(String, String)>,
+    storage: Option<Storage>,
     input: Entity<InputState>,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
@@ -254,6 +258,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
         commands: Rc<RefCell<Vec<Command>>>,
+        storage: Option<Storage>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
         let subscription = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| match event {
@@ -284,6 +289,7 @@ impl Shell {
             hovered_tab: None,
             last_wheel_close: None,
             closed: Vec::new(),
+            storage,
             input,
             commands,
             _input_subscription: subscription,
@@ -560,8 +566,23 @@ impl Shell {
             tab.can_go_back = state.can_go_back;
         } else {
             tab.is_loading = false;
+            if let Some(storage) = &self.storage {
+                if let Err(error) = storage.record_visit(&tab.url, &tab.title) {
+                    tracing::debug!("history: {error}");
+                }
+            }
         }
     }
+}
+
+fn push_unique(results: &mut Vec<(String, String)>, url: &str, title: &str) {
+    if url.is_empty() || url == "about:blank" {
+        return;
+    }
+    if results.iter().any(|(existing, _)| existing == url) {
+        return;
+    }
+    results.push((url.to_string(), title.to_string()));
 }
 
 fn normalize_location(input: &str) -> String {
@@ -791,22 +812,27 @@ impl Shell {
         let needle = query.to_lowercase();
         let empty = needle.is_empty();
 
-        // Min shows results for an empty query too (top sites / open tabs). There is
-        // no history database yet, so an empty query lists the open tabs.
-        let mut history: Vec<(String, String)> = Vec::new();
-        for tab in &self.tabs {
-            if tab.url.is_empty() || tab.url == "about:blank" {
-                continue;
-            }
-            let haystack = format!("{} {}", tab.url, tab.title).to_lowercase();
-            if (empty || haystack.contains(&needle))
-                && !history.iter().any(|(url, _)| url == &tab.url)
-            {
-                history.push((tab.url.clone(), tab.title.clone()));
+        // Min's places plugin leads the suggestion list; empty queries fall back to
+        // top sites. Storage provides that ordering; open tabs fill the remainder.
+        let mut results: Vec<(String, String)> = Vec::new();
+        if let Some(storage) = &self.storage {
+            match storage.suggest(&query, 5) {
+                Ok(entries) => {
+                    for entry in entries {
+                        push_unique(&mut results, &entry.url, &entry.title);
+                    }
+                }
+                Err(error) => tracing::debug!("suggestions: {error}"),
             }
         }
-        let limit = if empty { 5 } else { 3 };
-        let history = history.into_iter().take(limit).collect::<Vec<_>>();
+        for tab in &self.tabs {
+            let haystack = format!("{} {}", tab.url, tab.title).to_lowercase();
+            if empty || haystack.contains(&needle) {
+                push_unique(&mut results, &tab.url, &tab.title);
+            }
+        }
+        let limit = if empty { 5 } else { 6 };
+        let history = results.into_iter().take(limit).collect::<Vec<_>>();
 
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, (url, title)) in history.iter().enumerate() {
@@ -1051,6 +1077,14 @@ fn main() {
     }
     info!("browser engine initialized: {ENGINE_NAME}");
 
+    let storage = match Storage::open(&app_support_dir().join("history.db")) {
+        Ok(storage) => Some(storage),
+        Err(error) => {
+            warn!("history storage unavailable: {error}");
+            None
+        }
+    };
+
     let engine = Rc::new(RefCell::new(engine));
     let commands: Rc<RefCell<Vec<Command>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -1094,7 +1128,7 @@ fn main() {
 
         let commands = run_commands.clone();
         let (window, entity) = open_window(window_options(cx), cx, move |window, cx| {
-            cx.new(|cx| Shell::new(window, cx, commands.clone()))
+            cx.new(|cx| Shell::new(window, cx, commands.clone(), storage))
         })
         .expect("failed to open GPUI window");
         cx.activate(true);
