@@ -21,9 +21,17 @@ cargo test --workspace
 cargo run -p min-next-app   # opens the GPUI shell
 cargo clippy --workspace    # optional; not part of verify-m0.sh
 ./scripts/build-macos-app.sh [--cef] [--release] [--run] [--verify]
+./scripts/package-dmg.sh [--app <path>] [--out <path>]
 ```
 
 `build-macos-app.sh` is the one-stop build: mock binary by default, `--cef` adds the CEF feature and assembles `target/bundle/Min Next.app`, `--release` switches the profile, `--run` launches (mock: `exec` the binary, CEF: `open` the bundle), and `--verify` runs `verify-m0.sh` first.
+
+`package-dmg.sh` wraps an existing bundle in a compressed (UDZO) image with an `/Applications` symlink, defaulting to `target/dmg/Min-Next-<version>-macos-<arch>.dmg`; it runs `hdiutil verify` and prints the SHA-256. The image is not code-signed or notarized, so Gatekeeper warns on other machines. A distribution build is:
+
+```sh
+./scripts/build-macos-app.sh --cef --release
+./scripts/package-dmg.sh
+```
 
 `verify-m0.sh` first rejects any `crates/**/*.rs` file above 750 lines, then runs fmt, check and test. Keep features in their own modules instead of growing a file past the limit.
 
