@@ -1,0 +1,391 @@
+//! `!bookmarks` tag filters and the inline bookmark editor
+//! (`js/searchbar/bookmarkManager.js`, `bookmarkEditor.js`).
+
+use crate::Shell;
+use crate::suggestions::parse_tag_filter;
+use crate::types::*;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{Sizable, Size};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, FontWeight, Window, div, px, rgb};
+
+impl Shell {
+    /// Opens the inline tag editor for a bookmark row.
+    pub(crate) fn open_bookmark_editor(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(storage) = self.storage.as_ref() else {
+            return;
+        };
+        let Ok(Some(bookmark)) = storage.bookmark(url) else {
+            return;
+        };
+        self.bookmark_edit = Some(BookmarkEdit {
+            url: bookmark.url,
+            title: bookmark.title,
+            tags: bookmark.tags,
+        });
+        self.set_page_focus(false);
+        window.blur(cx);
+        self.tag_input.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+            state.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn close_bookmark_editor(&mut self, cx: &mut Context<Self>) {
+        self.bookmark_edit = None;
+        self.hovered_place = None;
+        self.pending_focus_input = true;
+        cx.notify();
+    }
+
+    pub(crate) fn save_bookmark_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.bookmark_edit.clone() else {
+            return;
+        };
+        if let Some(storage) = self.storage.as_ref()
+            && let Err(error) = storage.set_bookmark_tags(&edit.url, &edit.tags)
+        {
+            tracing::debug!("bookmark tags save: {error}");
+        }
+        tracing::debug!("bookmarks: saved tags for {} {:?}", edit.url, edit.tags);
+        self.close_bookmark_editor(cx);
+    }
+
+    pub(crate) fn delete_bookmark_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.bookmark_edit.clone() else {
+            return;
+        };
+        if let Some(storage) = self.storage.as_ref()
+            && let Err(error) = storage.remove_bookmark(&edit.url)
+        {
+            tracing::debug!("bookmark delete: {error}");
+        }
+        self.close_bookmark_editor(cx);
+    }
+
+    /// Runs from the pump when the add-tag field submits.
+    pub(crate) fn add_tag_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.bookmark_edit.as_mut() else {
+            return;
+        };
+        let value = self.tag_input.read(cx).value().to_string();
+        let tag = value.trim().trim_start_matches('#').trim();
+        if !tag.is_empty()
+            && !edit
+                .tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag))
+        {
+            edit.tags.push(tag.to_string());
+        }
+        self.tag_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn tag_suggestions(&self, selected: &[String]) -> Vec<String> {
+        let Some(storage) = self.storage.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(tags) = storage.all_tags() else {
+            return Vec::new();
+        };
+        tags.into_iter()
+            .map(|(tag, _)| tag)
+            .filter(|tag| {
+                !selected
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(tag))
+            })
+            .take(5)
+            .collect()
+    }
+
+    /// Inline editor shown above the `!bookmarks` rows.
+    pub(crate) fn bookmark_editor_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let edit = self.bookmark_edit.clone()?;
+        let suggestions = self.tag_suggestions(&edit.tags);
+
+        let mut chips: Vec<AnyElement> = edit
+            .tags
+            .iter()
+            .map(|tag| removable_tag(tag.clone(), cx))
+            .collect();
+        chips.push(
+            div()
+                .h(px(26.))
+                .w(px(120.))
+                .px(px(6.))
+                .rounded(px(5.))
+                .bg(rgb(0xf4f4f2))
+                .flex()
+                .items_center()
+                .child(
+                    Input::new(&self.tag_input)
+                        .appearance(false)
+                        .bordered(false)
+                        .with_size(Size::Small),
+                )
+                .into_any_element(),
+        );
+
+        let suggested: Vec<AnyElement> = suggestions
+            .iter()
+            .map(|tag| suggested_tag(tag.clone(), cx))
+            .collect();
+
+        let mut editor =
+            div()
+                .id("bookmark-editor")
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .mx(px(9.))
+                .my(px(6.))
+                .p(px(10.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .overflow_hidden()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(edit.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .id("bookmark-save")
+                                .cursor_pointer()
+                                .px(px(8.))
+                                .h(px(24.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(5.))
+                                .text_size(px(13.))
+                                .bg(rgb(0xf2f2f2))
+                                .hover(|style| style.bg(rgb(0xe8e8e8)))
+                                .on_click(cx.listener(|shell, _, _window, cx| {
+                                    shell.save_bookmark_editor(cx)
+                                }))
+                                .child("Save"),
+                        )
+                        .child(
+                            div()
+                                .id("bookmark-delete")
+                                .cursor_pointer()
+                                .px(px(8.))
+                                .h(px(24.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(5.))
+                                .text_size(px(13.))
+                                .text_color(rgb(TEXT_DIM))
+                                .hover(|style| style.bg(rgb(HOVER_BG)))
+                                .on_click(cx.listener(|shell, _, _window, cx| {
+                                    shell.delete_bookmark_editor(cx)
+                                }))
+                                .child("Delete"),
+                        ),
+                )
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(edit.url.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(5.))
+                        .children(chips),
+                );
+        if !suggested.is_empty() {
+            editor = editor.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT_DIM))
+                            .child("Suggested"),
+                    )
+                    .children(suggested),
+            );
+        }
+        Some(editor.into_any_element())
+    }
+
+    /// Selected `#tag` chips plus tag suggestions under the editor field
+    /// (Min's `#bookmark-tag-bar`).
+    pub(crate) fn bookmark_tag_bar(
+        &self,
+        filter: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (text, tags) = parse_tag_filter(filter);
+        let suggestions = if text.is_empty() {
+            self.tag_suggestions(&tags)
+        } else {
+            Vec::new()
+        };
+        if tags.is_empty() && suggestions.is_empty() {
+            return None;
+        }
+        let mut chips: Vec<AnyElement> = tags
+            .iter()
+            .map(|tag| filter_tag(tag.clone(), &text, &tags, cx))
+            .collect();
+        chips.extend(
+            suggestions
+                .into_iter()
+                .map(|tag| add_filter_tag(tag, &text, &tags, cx)),
+        );
+        Some(
+            div()
+                .id("bookmark-tag-bar")
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(5.))
+                .px(px(9.))
+                .h(px(30.))
+                .children(chips)
+                .into_any_element(),
+        )
+    }
+}
+
+/// `!bookmarks <text> #a #b` phrase, trailing space for more typing.
+fn bookmark_phrase(text: &str, tags: &[String]) -> String {
+    let mut phrase = String::from("!bookmarks");
+    if !text.is_empty() {
+        phrase.push(' ');
+        phrase.push_str(text);
+    }
+    for tag in tags {
+        phrase.push_str(" #");
+        phrase.push_str(tag);
+    }
+    phrase.push(' ');
+    phrase
+}
+
+fn removable_tag(tag: String, cx: &mut Context<Shell>) -> AnyElement {
+    let label = format!("#{tag}");
+    let clicked = tag.clone();
+    div()
+        .id(format!("edit-tag-{tag}"))
+        .cursor_pointer()
+        .px(px(7.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(rgb(0xf1f1ef))
+        .text_size(px(13.))
+        .hover(|style| style.bg(rgb(0xe6e6e3)))
+        .on_click(cx.listener(move |shell, _, _window, cx| {
+            if let Some(edit) = shell.bookmark_edit.as_mut() {
+                edit.tags
+                    .retain(|existing| !existing.eq_ignore_ascii_case(&clicked));
+                cx.notify();
+            }
+        }))
+        .child(label)
+        .into_any_element()
+}
+
+fn suggested_tag(tag: String, cx: &mut Context<Shell>) -> AnyElement {
+    let label = format!("#{tag}");
+    let clicked = tag.clone();
+    div()
+        .id(format!("suggest-tag-{tag}"))
+        .cursor_pointer()
+        .px(px(7.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(rgb(0xdededb))
+        .text_size(px(13.))
+        .text_color(rgb(TEXT_DIM))
+        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .on_click(cx.listener(move |shell, _, _window, cx| {
+            if let Some(edit) = shell.bookmark_edit.as_mut()
+                && !edit
+                    .tags
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&clicked))
+            {
+                edit.tags.push(clicked.clone());
+                cx.notify();
+            }
+        }))
+        .child(label)
+        .into_any_element()
+}
+
+fn filter_tag(tag: String, text: &str, tags: &[String], cx: &mut Context<Shell>) -> AnyElement {
+    let remaining: Vec<String> = tags
+        .iter()
+        .filter(|existing| !existing.eq_ignore_ascii_case(&tag))
+        .cloned()
+        .collect();
+    let phrase = bookmark_phrase(text, &remaining);
+    div()
+        .id(format!("active-tag-{tag}"))
+        .cursor_pointer()
+        .px(px(7.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(rgb(0xe8efe8))
+        .text_size(px(13.))
+        .hover(|style| style.bg(rgb(0xdde8dd)))
+        .on_click(cx.listener(move |shell, _, window, cx| shell.apply_fill(&phrase, window, cx)))
+        .child(format!("#{tag}"))
+        .into_any_element()
+}
+
+fn add_filter_tag(tag: String, text: &str, tags: &[String], cx: &mut Context<Shell>) -> AnyElement {
+    let mut next = tags.to_vec();
+    next.push(tag.clone());
+    let phrase = bookmark_phrase(text, &next);
+    div()
+        .id(format!("add-tag-{tag}"))
+        .cursor_pointer()
+        .px(px(7.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(rgb(0xdededb))
+        .text_size(px(13.))
+        .text_color(rgb(TEXT_DIM))
+        .hover(|style| style.bg(rgb(HOVER_BG)))
+        .on_click(cx.listener(move |shell, _, window, cx| shell.apply_fill(&phrase, window, cx)))
+        .child(format!("#{tag}"))
+        .into_any_element()
+}

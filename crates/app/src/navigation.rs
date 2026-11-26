@@ -38,7 +38,7 @@ impl Shell {
                 }
             }
             Ok(false) => {
-                if let Err(error) = storage.add_bookmark(&url, &title) {
+                if let Err(error) = storage.add_bookmark(&url, &title, &[]) {
                     tracing::debug!("bookmark add: {error}");
                 }
             }

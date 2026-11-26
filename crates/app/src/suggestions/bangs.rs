@@ -145,6 +145,7 @@ impl BangCommand {
                 | BangCommand::MoveToTask
                 | BangCommand::CloseTask
                 | BangCommand::NameTask
+                | BangCommand::AddBookmark
         )
     }
 }
@@ -217,6 +218,22 @@ pub const COMMAND_BANGS: &[CommandBang] = &[
         command: BangCommand::NameTask,
     },
 ];
+
+/// Min's `!addbookmark a #b` argument: whitespace-separated tags without `#`.
+pub fn parse_tags(text: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let tag = word.trim_start_matches('#').trim();
+        if !tag.is_empty()
+            && !tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag))
+        {
+            tags.push(tag.to_string());
+        }
+    }
+    tags
+}
 
 pub fn command_bang(phrase: &str) -> Option<BangCommand> {
     COMMAND_BANGS

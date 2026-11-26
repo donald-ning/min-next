@@ -15,6 +15,7 @@ use tracing_subscriber::EnvFilter;
 
 #[cfg(all(feature = "cef", target_os = "macos"))]
 mod appkit;
+mod bookmarks;
 mod chrome;
 #[cfg(debug_assertions)]
 mod devscript;
@@ -118,6 +119,12 @@ pub(crate) struct Shell {
     /// Downloads seen from the engine and whether the panel is open.
     downloads: Vec<downloads::DownloadEntry>,
     downloads_open: bool,
+    /// Inline `!bookmarks` tag editor and its add-tag field.
+    bookmark_edit: Option<BookmarkEdit>,
+    tag_input: Entity<InputState>,
+    pending_add_tag: bool,
+    /// The bookmark editor closed; refocus the address field on the next tick.
+    pending_focus_input: bool,
     /// DuckDuckGo search completions for the current editor text.
     remote_suggestions: Vec<String>,
     remote_query: String,
@@ -159,6 +166,7 @@ pub(crate) struct Shell {
     _palette_subscription: Subscription,
     _bang_subscription: Subscription,
     _find_subscription: Subscription,
+    _tag_subscription: Subscription,
 }
 fn main() {
     tracing_subscriber::fmt()
@@ -333,6 +341,24 @@ fn main() {
                 if add_bang {
                     let _ = window.update(cx, |_view, window, cx| {
                         entity.update(cx, |shell, cx| shell.add_custom_bang(window, cx));
+                    });
+                }
+                let add_tag =
+                    entity.update(cx, |shell, _cx| std::mem::take(&mut shell.pending_add_tag));
+                if add_tag {
+                    let _ = window.update(cx, |_view, window, cx| {
+                        entity.update(cx, |shell, cx| shell.add_tag_from_input(window, cx));
+                    });
+                }
+                let refocus = entity.update(cx, |shell, _cx| {
+                    std::mem::take(&mut shell.pending_focus_input)
+                });
+                if refocus {
+                    let _ = window.update(cx, |_view, window, cx| {
+                        entity.update(cx, |shell, cx| {
+                            shell.input.update(cx, |state, cx| state.focus(window, cx));
+                            cx.notify();
+                        });
                     });
                 }
                 #[cfg(debug_assertions)]

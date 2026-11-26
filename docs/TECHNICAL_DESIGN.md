@@ -477,7 +477,7 @@ CREATE TABLE settings (
 );
 ```
 
-当前实现（2026-11-26）：`crates/storage` 以 `PRAGMA user_version = 3` 管理三版迁移——v1 建 `history` 表（`url` 唯一，重复访问累加 `visit_count`），v2 建 `history_fts`（FTS5 外部内容表 + 增删改触发器 + 迁移时 rebuild），v3 建任务工作区：`tasks(id, name, position, active_tab_id)`、`tabs(id, task_id → tasks, url, title, position)` 与 `meta(key, value)`（记录选中任务）；v4 为 `tasks` 增加 `collapsed` 与 `created_at`；v5 建 `bookmarks(id, url UNIQUE, title, created_at)` 与创建时间索引；v6 为 `tabs` 增加 `private`；v7 建 `closed_tabs(id, task_id → tasks, url, title, position)` 保存每个任务的关闭历史栈（最多 25 条）。书签/设置表及删除策略仍待后续迁移。
+当前实现（2026-11-26）：`crates/storage` 以 `PRAGMA user_version = 3` 管理三版迁移——v1 建 `history` 表（`url` 唯一，重复访问累加 `visit_count`），v2 建 `history_fts`（FTS5 外部内容表 + 增删改触发器 + 迁移时 rebuild），v3 建任务工作区：`tasks(id, name, position, active_tab_id)`、`tabs(id, task_id → tasks, url, title, position)` 与 `meta(key, value)`（记录选中任务）；v4 为 `tasks` 增加 `collapsed` 与 `created_at`；v5 建 `bookmarks(id, url UNIQUE, title, created_at)` 与创建时间索引；v6 为 `tabs` 增加 `private`；v7 建 `closed_tabs(id, task_id → tasks, url, title, position)` 保存每个任务的关闭历史栈（最多 25 条）；v8 为 `bookmarks` 增加 `tags`（JSON 数组，默认 `[]`），`!bookmarks` 的 `#tag` 过滤在 Rust 侧按前缀匹配。
 
 ### 6.3 事务与数据安全
 
@@ -613,7 +613,7 @@ min-next/                      # 仓库根目录
 │   │   └── src/
 │   ├── storage/               # SQLite schema、migrations、历史库（FTS5 后续）
 │   │   └── src/
-│   │       ├── lib.rs         # Storage API；schema v7：history + FTS5 + 任务 + 书签 + 私有标签 + 关闭栈
+│   │       ├── lib.rs         # Storage API；schema v8：history + FTS5 + 任务 + 书签/标签 + 私有标签 + 关闭栈
 │   │       ├── schema.rs      # schema 常量、迁移、检索/时间辅助函数
 │   │       └── tests.rs       # 单元测试
 │   ├── privacy/               # 规划

@@ -221,15 +221,20 @@ fn settings_and_history_clearing() {
 fn bookmarks_add_remove_and_suggest() {
     let storage = Storage::open_in_memory().unwrap();
     storage
-        .add_bookmark("https://niagarafallstourism.com/", "Niagara Falls Canada")
+        .add_bookmark(
+            "https://niagarafallstourism.com/",
+            "Niagara Falls Canada",
+            &[],
+        )
         .unwrap();
     storage
-        .add_bookmark("https://example.com/", "Example Domain")
+        .add_bookmark("https://example.com/", "Example Domain", &[])
         .unwrap();
     storage
         .add_bookmark(
             "https://niagarafallstourism.com/",
             "Niagara Falls (updated)",
+            &[],
         )
         .unwrap();
 
@@ -276,17 +281,115 @@ fn history_view_lists_newest_and_removes() {
 #[test]
 fn bookmark_view_lists_newest_first() {
     let storage = Storage::open_in_memory().unwrap();
-    storage.add_bookmark("https://a.example/", "Alpha").unwrap();
-    storage.add_bookmark("https://b.example/", "Beta").unwrap();
+    storage
+        .add_bookmark("https://a.example/", "Alpha", &[])
+        .unwrap();
+    storage
+        .add_bookmark("https://b.example/", "Beta", &[])
+        .unwrap();
 
-    let all = storage.list_bookmarks("", 10).unwrap();
+    let all = storage.list_bookmarks("", &[], 10).unwrap();
     assert_eq!(all.len(), 2);
     assert_eq!(all[0].url, "https://b.example/");
     assert!(all[0].created_at > 0);
 
-    let filtered = storage.list_bookmarks("alpha", 10).unwrap();
+    let filtered = storage.list_bookmarks("alpha", &[], 10).unwrap();
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].url, "https://a.example/");
+}
+
+#[test]
+fn bookmark_tags_merge_filter_and_rank() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .add_bookmark("https://a.example/", "Alpha", &["reading".into()])
+        .unwrap();
+    storage
+        .add_bookmark(
+            "https://b.example/",
+            "Beta",
+            &["work".into(), "reading".into()],
+        )
+        .unwrap();
+    // A second add merges tags instead of replacing them.
+    storage
+        .add_bookmark("https://a.example/", "Alpha again", &["later".into()])
+        .unwrap();
+    let alpha = storage.bookmark("https://a.example/").unwrap().unwrap();
+    assert_eq!(alpha.tags, vec!["reading".to_string(), "later".to_string()]);
+
+    let read = storage.list_bookmarks("", &["read".into()], 10).unwrap();
+    assert_eq!(read.len(), 2, "prefix matches reading");
+    let beta_work = storage
+        .list_bookmarks("beta", &["work".into()], 10)
+        .unwrap();
+    assert_eq!(beta_work.len(), 1);
+    assert!(
+        storage
+            .list_bookmarks("", &["work".into(), "later".into()], 10)
+            .unwrap()
+            .is_empty(),
+        "every filter must match"
+    );
+
+    storage
+        .set_bookmark_tags("https://a.example/", &["solo".into(), "SOlo".into()])
+        .unwrap();
+    let alpha = storage.bookmark("https://a.example/").unwrap().unwrap();
+    assert_eq!(alpha.tags, vec!["solo".to_string()]);
+
+    let ranked = storage.all_tags().unwrap();
+    assert_eq!(ranked.len(), 3);
+    assert_eq!(ranked[0], ("reading".to_string(), 1));
+    assert!(
+        ranked
+            .iter()
+            .any(|(name, count)| name == "work" && *count == 1)
+    );
+}
+
+#[test]
+fn migrates_v7_database_with_bookmark_tags() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("min-next-tags-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{stamp}.db"));
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(super::schema::SCHEMA_V5).unwrap();
+        conn.execute(
+            "INSERT INTO bookmarks (url, title, created_at) VALUES ('https://a.example/', 'A', 1)",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 7).unwrap();
+    }
+
+    let storage = Storage::open(&path).unwrap();
+    let version: i32 = storage
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 8);
+    let bookmark = storage.bookmark("https://a.example/").unwrap().unwrap();
+    assert!(bookmark.tags.is_empty());
+    storage
+        .set_bookmark_tags("https://a.example/", &["x".into()])
+        .unwrap();
+    assert_eq!(
+        storage
+            .bookmark("https://a.example/")
+            .unwrap()
+            .unwrap()
+            .tags,
+        vec!["x".to_string()]
+    );
+    drop(storage);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir(&dir);
 }
 
 #[test]

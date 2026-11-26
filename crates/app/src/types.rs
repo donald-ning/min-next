@@ -210,6 +210,14 @@ pub(crate) fn format_epoch(epoch: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Open `!bookmarks` editor: tags are edited here and saved on ✓.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BookmarkEdit {
+    pub url: String,
+    pub title: String,
+    pub tags: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     /// Min's default: tabs fill the title bar.

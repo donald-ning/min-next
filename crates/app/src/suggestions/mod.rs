@@ -14,10 +14,10 @@ mod tests;
 
 pub use bangs::{
     BangCommand, BangMatch, BangMatchAction, BangPlugin, BangResolution, CustomBang,
-    CustomBangPlugin, bang_autocomplete, resolve_bang,
+    CustomBangPlugin, bang_autocomplete, parse_tags, resolve_bang,
 };
 pub use calculator::CalculatorPlugin;
-pub use places::{PlaceView, parse_place_view, place_rows};
+pub use places::{PlaceView, item_matches_tags, parse_place_view, parse_tag_filter, place_rows};
 pub use plugins::{BookmarkPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

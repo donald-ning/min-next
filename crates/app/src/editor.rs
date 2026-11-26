@@ -168,13 +168,19 @@ impl Shell {
     }
 
     pub(crate) fn add_bookmark(&mut self, cx: &mut Context<Self>) {
+        self.add_bookmark_with_tags(&[], cx);
+    }
+
+    /// `!addbookmark tag1 tag2` (Min's custom bang) merges tags into the
+    /// current page's bookmark.
+    pub(crate) fn add_bookmark_with_tags(&mut self, tags: &[String], cx: &mut Context<Self>) {
         let url = self.active_tab().url.clone();
         if url.is_empty() || url == "about:blank" {
             return;
         }
         let title = self.active_tab().title.clone();
         if let Some(storage) = &self.storage
-            && let Err(error) = storage.add_bookmark(&url, &title)
+            && let Err(error) = storage.add_bookmark(&url, &title, tags)
         {
             tracing::debug!("bookmark add: {error}");
         }
@@ -239,6 +245,7 @@ impl Shell {
         self.query.clear();
         self.calculator_copied = false;
         self.hovered_place = None;
+        self.bookmark_edit = None;
         self.set_page_focus(true);
         cx.notify();
     }
@@ -264,6 +271,7 @@ impl Shell {
         if self.mode == Mode::Search {
             self.mode = Mode::Tabs;
             self.query.clear();
+            self.bookmark_edit = None;
             self.set_page_focus(true);
             cx.notify();
         }
@@ -287,6 +295,10 @@ impl Shell {
         }
         if self.palette_open {
             self.close_palette(cx);
+            return;
+        }
+        if self.bookmark_edit.is_some() {
+            self.close_bookmark_editor(cx);
             return;
         }
         if self.find_open {

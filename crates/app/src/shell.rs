@@ -32,6 +32,7 @@ impl Shell {
                 shell.query = shell.input.read(cx).value().to_string();
                 shell.calculator_copied = false;
                 shell.hovered_place = None;
+                shell.bookmark_edit = None;
                 shell.request_instant(cx);
                 shell.request_remote_suggestions(cx);
                 cx.notify();
@@ -76,6 +77,14 @@ impl Shell {
         let bang_subscription = cx.subscribe(&bang_input, |shell, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 shell.pending_add_bang = true;
+                cx.notify();
+            }
+        });
+
+        let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag"));
+        let tag_subscription = cx.subscribe(&tag_input, |shell, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.pending_add_tag = true;
                 cx.notify();
             }
         });
@@ -235,6 +244,10 @@ impl Shell {
             reader_tabs: std::collections::BTreeSet::new(),
             downloads: Vec::new(),
             downloads_open: false,
+            bookmark_edit: None,
+            tag_input,
+            pending_add_tag: false,
+            pending_focus_input: false,
             remote_suggestions: Vec::new(),
             remote_query: String::new(),
             remote_generation: 0,
@@ -268,6 +281,7 @@ impl Shell {
             _palette_subscription: palette_subscription,
             _bang_subscription: bang_subscription,
             _find_subscription: find_subscription,
+            _tag_subscription: tag_subscription,
         };
         if start_in_editor {
             shell.input.update(cx, |state, cx| state.focus(window, cx));

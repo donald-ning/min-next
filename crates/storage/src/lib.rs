@@ -12,7 +12,7 @@ use thiserror::Error;
 mod schema;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 8;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -38,6 +38,8 @@ pub struct BookmarkEntry {
     pub title: String,
     /// Unix timestamp (seconds) of creation.
     pub created_at: i64,
+    /// Min's bookmark tags (`#tag` filters, `!addbookmark tag …`).
+    pub tags: Vec<String>,
 }
 
 /// A tab as persisted in the task workspace.
@@ -365,21 +367,99 @@ impl Storage {
         }))
     }
 
-    pub fn add_bookmark(&self, url: &str, title: &str) -> Result<(), StorageError> {
+    /// Adds or refreshes a bookmark; tags are merged with existing ones so a
+    /// second `!addbookmark tag` never drops the first.
+    pub fn add_bookmark(
+        &self,
+        url: &str,
+        title: &str,
+        tags: &[String],
+    ) -> Result<(), StorageError> {
         let url = url.trim();
         if url.is_empty() {
             return Ok(());
         }
+        let mut merged = self
+            .bookmark(url)?
+            .map(|bookmark| bookmark.tags)
+            .unwrap_or_default();
+        for tag in tags {
+            let tag = tag.trim();
+            if !tag.is_empty()
+                && !merged
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(tag))
+            {
+                merged.push(tag.to_string());
+            }
+        }
         self.conn.execute(
             r#"
-            INSERT INTO bookmarks (url, title, created_at) VALUES (?1, ?2, ?3)
+            INSERT INTO bookmarks (url, title, created_at, tags) VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT(url) DO UPDATE SET
                 title = excluded.title,
-                created_at = excluded.created_at
+                created_at = excluded.created_at,
+                tags = excluded.tags
             "#,
-            params![url, title, now_epoch()],
+            params![url, title, now_epoch(), crate::schema::encode_tags(&merged)],
         )?;
         Ok(())
+    }
+
+    pub fn bookmark(&self, url: &str) -> Result<Option<BookmarkEntry>, StorageError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT url, title, created_at, tags FROM bookmarks WHERE url = ?1",
+                params![url.trim()],
+                crate::schema::bookmark_entry,
+            )
+            .optional()?)
+    }
+
+    /// Replaces a bookmark's tags (`!bookmarks` editor).
+    pub fn set_bookmark_tags(&self, url: &str, tags: &[String]) -> Result<(), StorageError> {
+        let mut unique: Vec<String> = Vec::with_capacity(tags.len());
+        for tag in tags {
+            let tag = tag.trim();
+            if !tag.is_empty()
+                && !unique
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(tag))
+            {
+                unique.push(tag.to_string());
+            }
+        }
+        self.conn.execute(
+            "UPDATE bookmarks SET tags = ?2 WHERE url = ?1",
+            params![url.trim(), crate::schema::encode_tags(&unique)],
+        )?;
+        Ok(())
+    }
+
+    /// Distinct tags ranked by bookmark count (Min's tag suggestions).
+    pub fn all_tags(&self) -> Result<Vec<(String, i64)>, StorageError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT url, title, created_at, tags FROM bookmarks")?;
+        let bookmarks = statement
+            .query_map([], crate::schema::bookmark_entry)?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut ranked: Vec<(String, i64)> = Vec::new();
+        for bookmark in bookmarks {
+            for tag in bookmark.tags {
+                if let Some(entry) = ranked
+                    .iter_mut()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(&tag))
+                {
+                    entry.1 += 1;
+                } else {
+                    ranked.push((tag, 1));
+                }
+            }
+        }
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        Ok(ranked)
     }
 
     pub fn remove_bookmark(&self, url: &str) -> Result<bool, StorageError> {
@@ -407,7 +487,7 @@ impl Storage {
         let query = query.trim();
         let mut statement = if query.is_empty() {
             self.conn.prepare(
-                "SELECT url, title, created_at FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
+                "SELECT url, title, created_at, tags FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
             )?
         } else {
             let escaped = escape_like(query);
@@ -415,7 +495,7 @@ impl Storage {
             let prefix = format!("{escaped}%");
             let mut statement = self.conn.prepare(
                 r#"
-                SELECT url, title, created_at FROM bookmarks
+                SELECT url, title, created_at, tags FROM bookmarks
                 WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
                 ORDER BY
                     CASE
@@ -430,58 +510,67 @@ impl Storage {
             )?;
             return statement
                 .query_map(params![contains, prefix, limit as i64], |row| {
-                    Ok(BookmarkEntry {
-                        url: row.get(0)?,
-                        title: row.get(1)?,
-                        created_at: row.get(2)?,
-                    })
+                    crate::schema::bookmark_entry(row)
                 })?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(Into::into);
         };
         statement
             .query_map(params![limit as i64], |row| {
-                Ok(BookmarkEntry {
-                    url: row.get(0)?,
-                    title: row.get(1)?,
-                    created_at: row.get(2)?,
-                })
+                crate::schema::bookmark_entry(row)
             })?
             .collect::<Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
 
     /// Min's `!bookmarks` view: bookmarks newest first, optionally filtered.
+    /// Min's `!bookmarks` view: newest first, filtered by text and `#tag`
+    /// prefixes (every tag must match one of the bookmark's tags).
     pub fn list_bookmarks(
         &self,
         query: &str,
+        tags: &[String],
         limit: usize,
     ) -> Result<Vec<BookmarkEntry>, StorageError> {
         let query = query.trim();
         let mut statement = if query.is_empty() {
             self.conn.prepare(
-                "SELECT url, title, created_at FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
+                "SELECT url, title, created_at, tags FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
             )?
         } else {
             self.conn.prepare(
                 r#"
-                SELECT url, title, created_at FROM bookmarks
+                SELECT url, title, created_at, tags FROM bookmarks
                 WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
                 ORDER BY created_at DESC, id DESC
                 LIMIT ?2
                 "#,
             )?
         };
-        let rows = if query.is_empty() {
+        let limit = limit.max(1);
+        // Tag filtering happens in Rust, so fetch a generous candidate window.
+        let fetch = limit.saturating_mul(50).max(500) as i64;
+        let mut rows = if query.is_empty() {
             statement
-                .query_map(params![limit as i64], |row| bookmark_entry(row))?
+                .query_map(params![fetch], |row| bookmark_entry(row))?
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             let contains = format!("%{}%", escape_like(query));
             statement
-                .query_map(params![contains, limit as i64], |row| bookmark_entry(row))?
+                .query_map(params![contains, fetch], |row| bookmark_entry(row))?
                 .collect::<Result<Vec<_>, _>>()?
         };
+        if !tags.is_empty() {
+            rows.retain(|bookmark| {
+                tags.iter().all(|tag| {
+                    bookmark
+                        .tags
+                        .iter()
+                        .any(|existing| existing.to_lowercase().starts_with(&tag.to_lowercase()))
+                })
+            });
+        }
+        rows.truncate(limit);
         Ok(rows)
     }
 

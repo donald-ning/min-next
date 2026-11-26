@@ -51,7 +51,7 @@ fn bookmarks_follow_history_and_dedupe() {
         .record_visit("https://niagarafallstourism.com/", "Niagara Falls Canada")
         .unwrap();
     storage
-        .add_bookmark("https://niagara.example/", "Niagara Bookmark")
+        .add_bookmark("https://niagara.example/", "Niagara Bookmark", &[])
         .unwrap();
     let history = HistoryPlugin {
         storage: Some(&storage),
@@ -321,10 +321,65 @@ fn place_rows_group_by_relative_date() {
     assert_eq!(filtered.len(), 2);
     assert_eq!(filtered[1].title, "Alpha");
 
-    storage.add_bookmark("https://a.example/", "Alpha").unwrap();
+    storage
+        .add_bookmark("https://a.example/", "Alpha", &[])
+        .unwrap();
     let bookmarks = place_rows(PlaceView::Bookmarks, &storage, "", 10, now);
     assert_eq!(bookmarks[0].heading.as_deref(), Some("Just now"));
     assert_eq!(bookmarks[1].url, "https://a.example/");
+}
+
+#[test]
+fn bookmark_view_filters_and_strips_tags() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .add_bookmark("https://a.example/", "Alpha", &["reading".into()])
+        .unwrap();
+    storage
+        .add_bookmark("https://b.example/", "Beta", &["work".into()])
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+
+    let rows = place_rows(PlaceView::Bookmarks, &storage, "#read", 10, now);
+    let entries: Vec<_> = rows.iter().filter(|row| row.heading.is_none()).collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].url, "https://a.example/");
+    assert_eq!(entries[0].tags, vec!["reading".to_string()]);
+
+    let rows = place_rows(PlaceView::Bookmarks, &storage, "beta", 10, now);
+    let entries: Vec<_> = rows.iter().filter(|row| row.heading.is_none()).collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].title, "Beta");
+}
+
+#[test]
+fn parses_tag_filters_and_arguments() {
+    assert_eq!(
+        parse_tag_filter("alpha #read #work"),
+        (
+            "alpha".to_string(),
+            vec!["read".to_string(), "work".to_string()]
+        )
+    );
+    assert_eq!(
+        parse_tag_filter("#A #a #b"),
+        (String::new(), vec!["A".to_string(), "b".to_string()])
+    );
+    assert!(item_matches_tags(
+        &["reading".to_string()],
+        &["rea".to_string()]
+    ));
+    assert!(!item_matches_tags(
+        &["reading".to_string()],
+        &["work".to_string()]
+    ));
+    assert_eq!(
+        parse_tags("tag1 #tag2 tag1"),
+        vec!["tag1".to_string(), "tag2".to_string()]
+    );
 }
 
 #[test]

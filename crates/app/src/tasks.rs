@@ -178,6 +178,9 @@ impl Shell {
             BangCommand::MoveToTask => self.move_to_task_arg(arg, window, cx),
             BangCommand::CloseTask => self.close_task_arg(arg, window, cx),
             BangCommand::NameTask => self.name_task_arg(arg, cx),
+            BangCommand::AddBookmark => {
+                self.add_bookmark_with_tags(&crate::suggestions::parse_tags(arg), cx)
+            }
             other => self.run_bang_command(other, window, cx),
         }
     }

@@ -40,6 +40,39 @@ pub struct PlaceRow {
     pub heading: Option<String>,
     pub title: String,
     pub url: String,
+    /// Bookmark tags (empty for history rows).
+    pub tags: Vec<String>,
+}
+
+/// Splits `#tag` words out of a places filter (Min's `parseBookmarkSearch`).
+pub fn parse_tag_filter(text: &str) -> (String, Vec<String>) {
+    let mut tags: Vec<String> = Vec::new();
+    let mut words: Vec<&str> = Vec::new();
+    for word in text.split_whitespace() {
+        if let Some(tag) = word.strip_prefix('#')
+            && !tag.is_empty()
+        {
+            if !tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag))
+            {
+                tags.push(tag.to_string());
+            }
+            continue;
+        }
+        words.push(word);
+    }
+    (words.join(" "), tags)
+}
+
+/// Every filter must match one of the item's tags by prefix (Min's
+/// `itemMatchesTags`).
+pub fn item_matches_tags(item_tags: &[String], filters: &[String]) -> bool {
+    filters.iter().all(|filter| {
+        item_tags
+            .iter()
+            .any(|tag| tag.to_lowercase().starts_with(&filter.to_lowercase()))
+    })
 }
 
 /// Builds the `!history` / `!bookmarks` list with date headings inserted
@@ -55,28 +88,32 @@ pub fn place_rows(
         PlaceView::History => storage.list_history(filter, limit).map(|entries| {
             entries
                 .into_iter()
-                .map(|entry| (entry.title, entry.url, entry.visited_at))
+                .map(|entry| (entry.title, entry.url, entry.visited_at, Vec::new()))
                 .collect::<Vec<_>>()
         }),
-        PlaceView::Bookmarks => storage.list_bookmarks(filter, limit).map(|entries| {
-            entries
-                .into_iter()
-                .map(|entry| (entry.title, entry.url, entry.created_at))
-                .collect::<Vec<_>>()
-        }),
+        PlaceView::Bookmarks => {
+            let (text, tags) = parse_tag_filter(filter);
+            storage.list_bookmarks(&text, &tags, limit).map(|entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| (entry.title, entry.url, entry.created_at, entry.tags))
+                    .collect::<Vec<_>>()
+            })
+        }
     };
     let Ok(entries) = entries else {
         return Vec::new();
     };
     let mut rows = Vec::with_capacity(entries.len() * 2);
     let mut last_heading: Option<String> = None;
-    for (title, url, timestamp) in entries {
+    for (title, url, timestamp, tags) in entries {
         let heading = relative_date(timestamp, now);
         if last_heading.as_deref() != Some(heading.as_str()) {
             rows.push(PlaceRow {
                 heading: Some(heading.clone()),
                 title: String::new(),
                 url: String::new(),
+                tags: Vec::new(),
             });
             last_heading = Some(heading);
         }
@@ -84,6 +121,7 @@ pub fn place_rows(
             heading: None,
             title,
             url,
+            tags,
         });
     }
     rows

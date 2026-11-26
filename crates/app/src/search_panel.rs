@@ -49,6 +49,7 @@ impl Shell {
         self.mode = Mode::Search;
         self.query = phrase.to_string();
         self.hovered_place = None;
+        self.bookmark_edit = None;
         self.set_page_focus(false);
         window.blur(cx);
         self.set_input(window, cx, phrase);
@@ -534,23 +535,36 @@ impl Shell {
         filter: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let storage = self.storage.as_ref()?;
-        let rows = place_rows(view, storage, filter, PLACE_VIEW_LIMIT, now_epoch());
-        if rows.is_empty() {
+        let (rows, marked) = {
+            let storage = self.storage.as_ref()?;
+            let rows = place_rows(view, storage, filter, PLACE_VIEW_LIMIT, now_epoch());
+            let marked: Vec<bool> = match view {
+                PlaceView::History => rows
+                    .iter()
+                    .map(|row| {
+                        row.heading.is_none() && storage.is_bookmarked(&row.url).unwrap_or(false)
+                    })
+                    .collect(),
+                PlaceView::Bookmarks => vec![false; rows.len()],
+            };
+            (rows, marked)
+        };
+        let mut leading: Vec<AnyElement> = Vec::new();
+        if view == PlaceView::Bookmarks {
+            if let Some(editor) = self.bookmark_editor_panel(cx) {
+                leading.push(editor);
+            }
+            if let Some(bar) = self.bookmark_tag_bar(filter, cx) {
+                leading.push(bar);
+            }
+        }
+        if rows.is_empty() && leading.is_empty() {
             return None;
         }
-        let marked: Vec<bool> = match view {
-            PlaceView::History => rows
-                .iter()
-                .map(|row| {
-                    row.heading.is_none() && storage.is_bookmarked(&row.url).unwrap_or(false)
-                })
-                .collect(),
-            PlaceView::Bookmarks => vec![false; rows.len()],
-        };
         let hovered = self.hovered_place;
 
-        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len());
+        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + leading.len());
+        children.extend(leading);
         for (index, row) in rows.iter().enumerate() {
             if let Some(heading) = &row.heading {
                 children.push(
@@ -568,6 +582,13 @@ impl Shell {
             }
 
             let url = row.url.clone();
+            let tag_label = row
+                .tags
+                .iter()
+                .take(3)
+                .map(|tag| format!("#{tag}"))
+                .collect::<Vec<_>>()
+                .join(" ");
             let mut entry = div()
                 .id(("place", index))
                 .relative()
@@ -614,6 +635,38 @@ impl Shell {
                         .text_color(rgb(TEXT_DIM))
                         .child(url.clone()),
                 );
+            if !tag_label.is_empty() {
+                entry = entry.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(rgb(TEXT_DIM))
+                        .child(tag_label),
+                );
+            }
+            if hovered == Some(index) && view == PlaceView::Bookmarks {
+                let edit_url = url.clone();
+                entry = entry.child(
+                    div()
+                        .id(("place-edit", index))
+                        .absolute()
+                        .right(px(30.))
+                        .top(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(20.))
+                        .rounded(px(4.))
+                        .text_size(px(13.))
+                        .text_color(rgb(TEXT_DIM))
+                        .hover(|style| style.bg(rgb(0xdedede)))
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            cx.stop_propagation();
+                            shell.open_bookmark_editor(&edit_url, window, cx);
+                        }))
+                        .child("✎"),
+                );
+            }
             if hovered == Some(index) {
                 entry = entry.child(
                     div()

@@ -4,6 +4,10 @@ use crate::{BookmarkEntry, SCHEMA_VERSION, StorageError};
 use rusqlite::Connection;
 use tracing::debug;
 
+pub(crate) const SCHEMA_V8: &str = r#"
+ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+"#;
+
 pub(crate) const SCHEMA_V7: &str = r#"
 CREATE TABLE IF NOT EXISTS closed_tabs (
     id INTEGER PRIMARY KEY,
@@ -154,6 +158,14 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         current = 7;
         debug!("storage: migrated schema to v7 (closed-tab stacks)");
     }
+    if current < 8 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V8)?;
+        transaction.pragma_update(None, "user_version", 8)?;
+        transaction.commit()?;
+        current = 8;
+        debug!("storage: migrated schema to v8 (bookmark tags)");
+    }
     let _ = current;
     Ok(())
 }
@@ -188,11 +200,21 @@ pub(crate) fn now_epoch() -> i64 {
 }
 
 pub(crate) fn bookmark_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookmarkEntry> {
+    let raw: String = row.get(3)?;
     Ok(BookmarkEntry {
         url: row.get(0)?,
         title: row.get(1)?,
         created_at: row.get(2)?,
+        tags: decode_tags(&raw),
     })
+}
+
+pub(crate) fn encode_tags(tags: &[String]) -> String {
+    serde_json::to_string(tags).unwrap_or_else(|_| "[]".to_string())
+}
+
+fn decode_tags(raw: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
 }
 
 pub(crate) fn escape_like(input: &str) -> String {
