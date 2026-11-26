@@ -37,7 +37,10 @@ DISPLAY_NAME = "Min Next"
 VERSION = "0.1.0"
 FRAMEWORK = "Chromium Embedded Framework.framework"
 HELPERS = ["Helper (GPU)", "Helper (Renderer)", "Helper (Plugin)", "Helper (Alerts)", "Helper"]
-ICONS = pathlib.Path(__file__).resolve().parent.parent / "assets" / "icons"
+# Relative defaults resolve against the repository root, not the current
+# directory, so running this from anywhere (or from scripts/) finds them.
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+ICONS = REPO_ROOT / "assets" / "icons"
 ASSET_CATALOG = ICONS / "AppAssets.xcassets"
 ACTOOL = "/usr/bin/actool"
 # What AppAssets.xcassets must contribute, checked with `assetutil`: AppIcon holds
@@ -120,6 +123,42 @@ def compile_asset_catalog(resources: pathlib.Path) -> None:
         raise RuntimeError("actool produced no AppIcon.icns")
 
 
+# Locales Chromium ships: 220 .lproj folders (~50 MB) for every UI language.
+# This app has a single UI language, so only these stay in the bundle.
+KEEP_LOCALES = ("en", "zh_CN", "zh_TW", "zh_HK")
+# Chromium's SwiftShader is software GL/Vulkan (~16 MB) used only when no GPU
+# is available; macOS machines running this app have one.
+DROP_LIBRARIES = ("libvk_swiftshader.dylib", "libvulkan.dylib", "vk_swiftshader_icd.json")
+
+
+def trim_framework(framework: pathlib.Path) -> tuple[int, int]:
+    """Drops unused locales and the software rasteriser from a CEF.
+
+    Returns the bytes saved, so the build reports what it cost. These are
+    runtime resources, not code: Chromium only reads the locale matching the
+    app locale and falls back to en-US when a .lproj is missing.
+    """
+    saved = 0
+    resources = framework / "Resources"
+    if resources.is_dir():
+        for entry in resources.glob("*.lproj"):
+            if entry.stem in KEEP_LOCALES:
+                continue
+            saved += dir_size(entry)
+            shutil.rmtree(entry, ignore_errors=True)
+    libraries = framework / "Libraries"
+    for name in DROP_LIBRARIES:
+        target = libraries / name
+        if target.is_file():
+            saved += target.stat().st_size
+            target.unlink()
+    return saved, 0
+
+
+def dir_size(path: pathlib.Path) -> int:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
 def info_plist(executable: str, helper: bool) -> dict:
     display_name = executable if helper else DISPLAY_NAME
     data = {
@@ -175,13 +214,24 @@ def main() -> int:
         return 1
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=pathlib.Path, default=pathlib.Path("target/debug/min-next-app"))
+    # The CEF build lands in $CARGO_TARGET_DIR when it is set (this machine shares
+    # one across projects), so default to whatever cargo actually produced.
+    target_dir = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", REPO_ROOT / "target"))
+    parser.add_argument(
+        "--binary",
+        type=pathlib.Path,
+        default=target_dir / "debug/min-next-app",
+    )
     parser.add_argument(
         "--cef-dir",
         type=pathlib.Path,
         default=pathlib.Path(os.environ.get("CEF_PATH", pathlib.Path.home() / ".local/share/cef")),
     )
-    parser.add_argument("--output", type=pathlib.Path, default=pathlib.Path("target/bundle"))
+    parser.add_argument(
+        "--output",
+        type=pathlib.Path,
+        default=REPO_ROOT / "target/bundle",
+    )
     args = parser.parse_args()
 
     binary = args.binary.resolve()
@@ -193,26 +243,36 @@ def main() -> int:
         print(f"CEF framework not found: {framework} (set CEF_PATH or --cef-dir)", file=sys.stderr)
         return 1
 
-    name = binary.name
+    # Chromium derives its helper names from the main executable's basename
+    # (`<main> Helper.app`), and the macOS sandbox refuses to start helpers whose
+    # names do not match (`Sandbox setup failed`). The bundle therefore renames
+    # the copied executable to the display name, so the layout is consistent:
+    # `Min Next.app` -> `Min Next Helper*.app`. The cargo artifact keeps its own
+    # name; nothing at runtime depends on it.
+    executable = DISPLAY_NAME
     app = args.output.resolve() / f"{DISPLAY_NAME}.app"
     if app.exists():
         shutil.rmtree(app)
 
-    make_app(app, name, helper=False, binary=binary)
+    make_app(app, executable, helper=False, binary=binary)
     # Copy, do not symlink: the Chromium sandbox in helper processes cannot read
     # the framework through a link into the user's CEF distribution.
     framework_target = app / "Contents" / "Frameworks" / FRAMEWORK
     shutil.copytree(framework, framework_target, symlinks=True)
+    saved, _ = trim_framework(framework_target)
+    if saved:
+        print(f"trimmed {saved / 1024 / 1024:.1f} MB from the CEF framework")
 
     for helper in HELPERS:
+        helper_executable = f"{DISPLAY_NAME} {helper}"
         make_app(
-            app / "Contents" / "Frameworks" / f"{name} {helper}.app",
-            f"{name} {helper}",
+            app / "Contents" / "Frameworks" / f"{helper_executable}.app",
+            helper_executable,
             helper=True,
             binary=binary,
         )
 
-    print(f"{app}/Contents/MacOS/{name}")
+    print(f"{app}/Contents/MacOS/{executable}")
     return 0
 
 

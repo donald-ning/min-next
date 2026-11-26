@@ -18,3 +18,12 @@ serde_json = "1"
 base64 = "0.22"
 url = "2"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+# Distribution builds should be small: the app ships a full CEF framework, so
+# every megabyte of Rust code is paid twice (main app plus each helper).
+# `scripts/build-macos-app.sh --cef --release` produces the shippable bundle.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

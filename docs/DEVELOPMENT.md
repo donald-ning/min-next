@@ -192,6 +192,8 @@ Build, bundle and run:
 
 `CEF_PATH` is needed at build time (`cef-dll-sys`); `bundle-macos-app.py` then copies the framework into `Contents/Frameworks` and creates one `<name> Helper*.app` per CEF child type — the bundle is ~434 MB. Copy, not symlink: the Chromium sandbox in helper processes cannot read a framework that resolves outside the bundle.
 
+The bundle uses the display name throughout: `Min Next.app/Contents/MacOS/Min Next`, `CFBundleExecutable = Min Next`, and `Min Next Helper{, (GPU), (Renderer), (Plugin), (Alerts)}.app`. Renaming only the helpers is **not** safe — Chromium derives each helper's identity from the main executable's basename and the macOS sandbox then refuses the mismatch (`Sandbox setup failed`, then `GPU process isn't usable. Goodbye.` and a `Trace/BPT trap` crash). The cargo artifact keeps its own name (`min-next-app`); the bundler renames the copy, and nothing at runtime depends on the executable name — `current_exe` is only used to resolve the framework by relative path.
+
 Runtime behaviour:
 
 - Profile/cache: `~/Library/Application Support/Min-Next/cef`.
