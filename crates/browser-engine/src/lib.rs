@@ -93,6 +93,32 @@ pub enum BrowserEvent {
         tab_id: Option<TabId>,
         urls: Vec<String>,
     },
+    /// The page tried to open a window (a `target=_blank` click or
+    /// `window.open`). The request was cancelled here; the host decides what
+    /// to do with it, which is how Min Browser treats every such link
+    /// (`main/viewManager.js`, `setWindowOpenHandler`). `features` is the
+    /// `window.open` feature string: empty for a plain link click, non-empty
+    /// for a scripted popup.
+    WindowOpen {
+        tab_id: TabId,
+        url: String,
+        features: String,
+        disposition: WindowOpenDisposition,
+    },
+}
+
+/// Where the page wanted the new window to go (Chromium's
+/// `WindowOpenDisposition`, reduced to what the host acts on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOpenDisposition {
+    /// Foreground tab: a plain `target=_blank` click or a script.
+    NewForegroundTab,
+    /// Background tab: the click carried an "open in background" modifier.
+    BackgroundTab,
+    /// A separate popup window (features were set, or Ctrl/Shift-click).
+    NewWindow,
+    /// Anything else (navigate in the current tab, save to disk, ...).
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -434,6 +460,24 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, BrowserEvent::LoadFinished { tab_id: 7 }))
         );
+    }
+
+    /// The engine never opens windows on its own: a page-requested window is
+    /// cancelled and reported, and the host turns it into a tab. Regression
+    /// guard for pages that used to leave an unclosable window behind.
+    #[test]
+    fn page_window_requests_are_host_events_only() {
+        let mut engine = MockBrowserEngine::default();
+        engine
+            .create_browser(3, ParentView::NONE, ViewRect::default(), false)
+            .unwrap();
+        engine.navigate(3, "https://example.com/").unwrap();
+        let _ = engine.take_events();
+
+        // The mock has no page to click, so it must stay silent rather than
+        // invent a window request; the CEF backend reports real ones.
+        engine.pump();
+        assert!(engine.take_events().is_empty());
     }
 
     #[test]

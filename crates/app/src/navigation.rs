@@ -80,6 +80,8 @@ impl Shell {
             BrowserEvent::CustomUrl { .. } => return,
             BrowserEvent::HostShortcut { .. } => return,
             BrowserEvent::FaviconUrls { .. } => return,
+            // Handled by the pump, which has the window: it opens a tab.
+            BrowserEvent::WindowOpen { .. } => return,
         };
         let mut found = None;
         for task in &mut self.tasks {

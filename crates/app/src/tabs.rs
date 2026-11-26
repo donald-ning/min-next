@@ -2,6 +2,7 @@
 
 use crate::Shell;
 use crate::types::*;
+use browser_engine::WindowOpenDisposition;
 use gpui_kit::{Context, ScrollEvent, Window};
 
 impl Shell {
@@ -19,34 +20,89 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_tab(private, None, true, window, cx);
+    }
+
+    /// Opens a tab, optionally already navigating to `url` (Min's `tabs.add`).
+    /// A blank tab enters edit mode; one opened with a URL does not.
+    pub(crate) fn open_tab(
+        &mut self,
+        private: bool,
+        url: Option<&str>,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.blocked_in_focus(cx) {
             return;
         }
         self.close_find(cx);
-        self.set_page_focus(false);
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let task = self.task_mut();
-        let mut tab = TabInfo::new(id, "");
+        let mut tab = TabInfo::new(id, url.unwrap_or(""));
         tab.private = private;
         if private {
             tab.title = "New Private Tab".into();
         }
         task.tabs.push(tab);
-        task.active = task.tabs.len() - 1;
-        self.commands
-            .borrow_mut()
-            .push(Command::Activate { tab: id });
-        self.commands.borrow_mut().push(Command::Navigate {
-            tab: id,
-            url: "about:blank".into(),
-        });
-        self.refresh_top_sites();
-        self.mode = Mode::Search;
-        self.query.clear();
-        self.set_input(window, cx, "");
-        self.input.update(cx, |state, cx| state.focus(window, cx));
+        // A background tab is created without taking the selection: Min's
+        // `addTab(..., { openInBackground: true })`.
+        if focus {
+            task.active = task.tabs.len() - 1;
+            self.commands
+                .borrow_mut()
+                .push(Command::Activate { tab: id });
+        }
+        // A blank tab shows the new-tab page; navigating it to about:blank
+        // would abort whatever the view is already loading.
+        if let Some(url) = url {
+            self.commands.borrow_mut().push(Command::Navigate {
+                tab: id,
+                url: url.to_string(),
+            });
+        }
+        if !focus {
+            cx.notify();
+            return;
+        }
+        self.set_page_focus(false);
+        if url.is_some() {
+            self.refresh_top_sites();
+            self.mode = Mode::Tabs;
+            self.query.clear();
+            self.set_input(window, cx, url.unwrap_or_default());
+            self.set_page_focus(true);
+        } else {
+            self.refresh_top_sites();
+            self.mode = Mode::Search;
+            self.query.clear();
+            self.set_input(window, cx, "");
+            self.input.update(cx, |state, cx| state.focus(window, cx));
+        }
         cx.notify();
+    }
+
+    /// Min's `new-tab` view event (`js/browserUI.js`): a page asked for a
+    /// window and the engine cancelled it, so the link opens as a tab in the
+    /// current task. The private flag follows the requesting tab.
+    pub(crate) fn open_link_in_tab(
+        &mut self,
+        source: browser_engine::TabId,
+        url: &str,
+        foreground_disposition: WindowOpenDisposition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let private = self
+            .tabs()
+            .iter()
+            .find(|tab| tab.id == source)
+            .map(|tab| tab.private)
+            .unwrap_or(false);
+        let (foreground, private) = link_open_plan(foreground_disposition, private);
+        tracing::debug!("tabs: open {url} from tab {source} (foreground {foreground})");
+        self.open_tab(private, Some(url), foreground, window, cx);
     }
 
     pub(crate) fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -326,5 +382,54 @@ impl Shell {
         self.query.clear();
         self.set_input(window, cx, &url);
         cx.notify();
+    }
+}
+/// Where a page-requested window opens. Min's `setWindowOpenHandler` sends
+/// every link to the host as `new-tab` with
+/// `openInForeground: !(disposition === 'background-tab')`, and the host
+/// inherits the requesting tab's private session (`js/browserUI.js`).
+pub(crate) fn link_open_plan(disposition: WindowOpenDisposition, private: bool) -> (bool, bool) {
+    let foreground = !matches!(disposition, WindowOpenDisposition::BackgroundTab);
+    (foreground, private)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link_open_plan;
+    use browser_engine::WindowOpenDisposition;
+
+    #[test]
+    fn link_clicks_open_a_foreground_tab() {
+        for disposition in [
+            WindowOpenDisposition::NewForegroundTab,
+            WindowOpenDisposition::NewWindow,
+            WindowOpenDisposition::Other,
+        ] {
+            assert_eq!(
+                link_open_plan(disposition, false),
+                (true, false),
+                "{disposition:?} should take the foreground"
+            );
+        }
+    }
+
+    #[test]
+    fn background_requests_stay_in_the_background() {
+        assert_eq!(
+            link_open_plan(WindowOpenDisposition::BackgroundTab, false),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn links_inherit_the_private_session() {
+        assert_eq!(
+            link_open_plan(WindowOpenDisposition::NewForegroundTab, true),
+            (true, true)
+        );
+        assert_eq!(
+            link_open_plan(WindowOpenDisposition::BackgroundTab, true),
+            (false, true)
+        );
     }
 }

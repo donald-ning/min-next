@@ -73,6 +73,20 @@ Min 通过 `darkMode` 设置切换 Electron 的 `nativeTheme`（auto/light/dark�
 - 若当前标签为空且新标签带 URL/私密，会先销毁当前空标签（37–43 行）。**未做**。
 - 新标签页在 Min 中是 `min://newtab`（可设背景图）。本仓库**部分**：空白标签在编辑框后显示 GPUI 新标签页——当前任务名 + 最多 8 个按访问次数排序的站点（字母头像、标题、域名，点击打开）；无背景图、固定站点、拖拽排序，favicon 仍缺失。
 
+## 4.5 链接与新窗口（`main/viewManager.js` 91–137 行、`js/browserUI.js` 250–260 行）
+
+Min 用 `setWindowOpenHandler` 接管页面的每一次开窗请求，**从不创建浏览器窗口**：
+
+1. `details.url` 为空或被 `filterPopups` 拒绝 → 直接 `deny`。
+2. 有 URL、不是 `about:blank`、且 `features` 为空（即普通链接点击，含 `target=_blank`）→ 向当前窗口发送 `new-tab` 事件，参数 `[url, !(disposition === 'background-tab')]`，然后 `deny`。因此按住修饰键得到后台标签，其余都是前台标签。
+3. 其余情况（脚本 `window.open` 带 features；Ctrl/Shift 点击产生的 `new-window`/`new_popup`）→ `allow`，但通过 `createWindow` 把内容塞进一个**不属于任何窗口**的临时 `WebContentsView`（`temporaryPopupViews`），由宿主按需展示。
+
+`browserUI.js` 的 `new-tab` 处理：`newTab = tabs.add({ url, private: tabs.get(tabId).private })`——新标签**继承来源标签的私密状态**，`addTab(..., { enterEditMode: false, openInBackground: !settings.get('openTabsInForeground') && !openInForeground })`，即带 URL 的新标签不进入编辑模式，后台标签不抢选中态。
+
+本仓库实现（2026-11-26）：`LifeSpanHandler::on_before_popup` 对**任何**开窗请求都返回取消，并上报 `BrowserEvent::WindowOpen { tab_id, url, features, disposition }`；pump 收到后调用 `Shell::open_link_in_tab`，在当前任务里新建标签、继承私密状态，`NewForegroundTab`/`NewWindow` 以前台打开，`BackgroundTab` 在后台打开（当前标签保持选中，不进入编辑模式）。因为挂载的是原生 CEF 视图，本仓库没有独立弹窗窗口可关——所有链接都落到标签栏里，与 Min 对普通链接的处理一致。`about:blank` 与空 URL 被丢弃（`filterPopups` 对应的行为）。
+
+与 Min 的差异：脚本 `window.open` 带 features 的请求在 Min 里进入临时视图而非标签，本仓库统一按标签处理；`openTabsInForeground` 设置项未移植（始终遵循 disposition）；`Enter` 在新标签后焦点落在网页（Min 在 `min://newtab` 内）。
+
 ## 5. 专注模式（`js/focusMode.js` + `css/tabBar.css`）
 
 - 纯 UI 状态（`is-focus-mode`）：隐藏除菜单按钮外的导航按钮（`.navbar-action-button:not(#menu-button)`），由菜单/IPC 触发；非快捷键。

@@ -215,6 +215,63 @@ wrap_life_span_handler! {
         fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
             1
         }
+
+        /// Every window the page asks for is cancelled here and reported to
+        /// the host, mirroring Min's `setWindowOpenHandler`
+        /// (`main/viewManager.js`, revision ef39979):
+        ///
+        /// - a link click (`window.open` features unset) becomes a normal tab,
+        ///   foreground unless the click asked for a background tab;
+        /// - a scripted popup (`features` set) becomes a tab too, because this
+        ///   shell has no popup windows — Min keeps a separate temporary view,
+        ///   which would otherwise be a window nothing can close;
+        /// - `about:blank` and empty targets are dropped, as Min drops
+        ///   popups its `filterPopups` rejects.
+        fn on_before_popup(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: ::std::os::raw::c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let Some(tab_id) = browser.and_then(tab_for) else {
+                return 1;
+            };
+            let url = target_url.map(ToString::to_string).unwrap_or_default();
+            if url.is_empty() || url == "about:blank" {
+                return 1;
+            }
+            let disposition = match target_disposition {
+                WindowOpenDisposition::NEW_FOREGROUND_TAB => {
+                    crate::WindowOpenDisposition::NewForegroundTab
+                }
+                WindowOpenDisposition::NEW_BACKGROUND_TAB => {
+                    crate::WindowOpenDisposition::BackgroundTab
+                }
+                WindowOpenDisposition::NEW_WINDOW
+                | WindowOpenDisposition::NEW_POPUP => {
+                    crate::WindowOpenDisposition::NewWindow
+                }
+                _ => crate::WindowOpenDisposition::Other,
+            };
+            push_event(BrowserEvent::WindowOpen {
+                tab_id,
+                url,
+                features: String::new(),
+                disposition,
+            });
+            // Non-zero cancels the popup; the host opens a tab instead.
+            1
+        }
     }
 }
 

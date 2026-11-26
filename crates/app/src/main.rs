@@ -646,6 +646,26 @@ fn main() {
                                     }
                                 }
                             }
+                            BrowserEvent::WindowOpen {
+                                tab_id,
+                                url,
+                                disposition,
+                                ..
+                            } => {
+                                let (source, url, disposition) =
+                                    (*tab_id, url.clone(), *disposition);
+                                let _ = window.update(cx, |_view, window, cx| {
+                                    entity.update(cx, |shell, cx| {
+                                        shell.open_link_in_tab(
+                                            source,
+                                            &url,
+                                            disposition,
+                                            window,
+                                            cx,
+                                        )
+                                    });
+                                });
+                            }
                             BrowserEvent::LoadFinished { tab_id } => {
                                 if let Some((url, private)) = entity.update(cx, |shell, _cx| {
                                     shell.tab_url_and_private(*tab_id)
