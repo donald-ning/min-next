@@ -1,0 +1,99 @@
+# Min-Next
+
+Rust + GPUI Kit + CEF desktop browser, rebuilding the interaction model and visual language of [Min Browser](https://minbrowser.org) on a native macOS shell.
+
+> Status: **M0 + first integration step**. The GPUI shell now has Min-style chrome (tab band + centered address/search field), a platform-neutral `BrowserEngine` contract, and a macOS CEF backend behind an optional feature. Input, focus, IME, resize and DPI on the embedded web view are not validated yet.
+
+## Current decision
+
+- UI: [GPUI Kit](https://github.com/longbridge/gpui-kit) (`gpui-kit`) — desktop application layer on top of GPUI, bundling GPUI, GPUI Base, GPUI Component and default assets behind one dependency. Pinned at `gpui-kit 0.11.0` in `Cargo.lock`.
+- Front end: replicate Min Browser's layout, styling and behaviour; prefer `gpui_kit::component` widgets and native macOS affordances over custom re-implementations (see `docs/TECHNICAL_DESIGN.md` §4.6).
+- Web engine: CEF / Chromium behind `browser-engine`, enabled with `--features cef` (macOS only for now).
+- Data: SQLite later; not part of M0.
+- Search: FTS5 first, Tantivy behind a replaceable interface if needed.
+
+## Repository layout
+
+```text
+Cargo.toml                    Cargo workspace (edition 2024, version 0.1.0, MIT)
+rust-toolchain.toml           stable channel + rustfmt + clippy
+crates/app/                   package `min-next-app`: GPUI shell, Min-style chrome
+  src/main.rs                 window, tab band, address field, command pump
+  src/appkit.rs               macOS: makes GPUI's NSApplication class CEF-compatible
+crates/browser-engine/        package `browser-engine`
+  src/lib.rs                  BrowserEngine contract, types, mock backend
+  src/cef_backend.rs          CEF backend (feature `cef`, macOS)
+scripts/verify-m0.sh          cargo fmt --check + cargo check + cargo test
+scripts/bundle-macos-app.py   assembles the macOS .app bundle with CEF helpers
+docs/                         guides, technical design, M0 checklist, ADRs
+```
+
+## Quick start (mock engine)
+
+```sh
+cargo run -p min-next-app
+```
+
+You get a 1120×760 window (minimum 560×360) with:
+
+- A 34 px tab band: traffic lights inset on macOS, tab pills with titles and close buttons, a "+" button, drag region for the window.
+- A 36 px toolbar with a centered 620 px address/search field (`gpui_kit::component` input).
+- Editing the field and pressing Enter navigates; without a scheme, text containing a dot becomes `https://…`, anything else becomes a DuckDuckGo search.
+- The mock engine answers immediately, so the tab title/url updates without any web content.
+
+Logging goes to stdout at `info` level; `RUST_LOG=debug` also logs browser events.
+
+## CEF backend (optional, macOS)
+
+```sh
+export CEF_PATH="$HOME/.local/share/cef"    # one-time, see docs/DEVELOPMENT.md
+cargo build -p min-next-app --features cef
+python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
+./target/bundle/min-next-app.app/Contents/MacOS/min-next-app
+```
+
+The bundled app renders real pages in the area below the chrome (verified: `https://example.com/` loads with title "Example Domain"). macOS requires this bundle layout; running the bare binary fails because CEF cannot find `icudtl.dat`. The bundle copies the CEF framework and creates one Helper app per child-process type (~434 MB).
+
+Limitations today: the address bar is always visible (Min hides it and reveals it on demand), tabs keep only the active CEF view alive (switching tabs reloads the page), keyboard shortcuts are not bound yet, and input/focus/IME/resize/DPI inside the web view are unverified.
+
+## Dependencies
+
+Direct dependencies are versioned in `[workspace.dependencies]` (`Cargo.toml`) and inherited with `.workspace = true`; `gpui-kit` is declared in `crates/app/Cargo.toml` and `cef` is an optional dependency of `browser-engine`. Refresh everything the requirements allow with `cargo update`, then re-run `./scripts/verify-m0.sh`. Last refreshed 2026-11-26 (`gpui-kit` 0.11.0, `cef` 156.7.0 / CEF 156.0.31).
+
+## Verification
+
+```sh
+./scripts/verify-m0.sh
+```
+
+Runs formatting, workspace checks and tests. Results and open items are in `docs/M0-CHECKLIST.md`. There is no CI workflow and no git remote yet; every result is a local macOS (arm64) run.
+
+## Documentation
+
+| Document                                                          | Purpose                                                                     |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)                        | Toolchain, build commands, CEF setup and bundle, integration constraints    |
+| [docs/TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md)              | Architecture, module boundaries, UI spec, data and search design (中文)      |
+| [docs/M0-CHECKLIST.md](docs/M0-CHECKLIST.md)                      | M0 acceptance checklist, verification log, known gaps                       |
+| [docs/ADR/0001-gpui.md](docs/ADR/0001-gpui.md)                    | ADR 0001: GPUI Kit as the native UI layer                                   |
+| [docs/ADR/0002-cef.md](docs/ADR/0002-cef.md)                      | ADR 0002: CEF as the browser engine                                         |
+| [docs/ADR/0003-sqlite.md](docs/ADR/0003-sqlite.md)                | ADR 0003: SQLite as the primary store                                       |
+| [docs/ADR/0004-search-backend.md](docs/ADR/0004-search-backend.md) | ADR 0004: Replaceable full-text search backend                             |
+
+## M0 completion status
+
+- [x] Cargo workspace and module boundaries created
+- [x] GPUI Kit shell prototype source added
+- [x] Browser engine interface and mock implementation added
+- [x] `cargo fmt`, `cargo check`, `cargo test` pass; app launches on macOS (arm64)
+- [x] CEF runtime launches on macOS (upstream `cefsimple`, CEF 156.0.31, 2026-11-26)
+- [x] CEF renders inside a GPUI window on macOS (CEF backend behind `--features cef`, page load verified)
+- [x] Min-style chrome: tab band, address/search field, tab switch/close/new (active tab only)
+- [ ] Validate input, focus, IME, resize and DPI for the embedded view
+- [ ] Keep one persistent CEF view per tab instead of reloading on switch
+- [ ] Keyboard shortcuts (Cmd+T/W/L, Cmd+1-9) and hidden-on-demand address bar
+- [ ] CI workflow (none exists)
+- [ ] CEF runtime launches on Windows / Linux
+- [ ] Confirm graceful shutdown and helper-process lifecycle (only forced termination tested)
+
+**Do not call M0 complete until the unchecked platform integration items pass.**

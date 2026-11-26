@@ -1,0 +1,18 @@
+[package]
+name = "browser-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Optional CEF backend (macOS only). Building it requires the CEF binaries;
+# set CEF_PATH to a CEF distribution (see docs/DEVELOPMENT.md).
+cef = ["dep:cef"]
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+cef = { version = "156.7.0", optional = true, default-features = false, features = [
+    "sandbox",
+] }

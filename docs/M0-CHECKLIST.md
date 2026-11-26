@@ -1,0 +1,149 @@
+# M0 checklist and results
+
+This file is the single source of truth for M0 status. `README.md` and §12 of `TECHNICAL_DESIGN.md` summarize it and must not claim more than what is recorded here.
+
+## Verification log
+
+Newest entry first. Every entry is a local run; the repository has no CI workflow.
+
+### 2026-11-26 — macOS (arm64), Rust 1.100.0 (`stable`), `gpui-kit` 0.11.0
+
+Sequence of this session, so the numbers below are read against the right version:
+
+1. Re-verified the existing state on `gpui-kit` 0.8.1: all checks passed.
+2. Raised the requirement in `crates/app/Cargo.toml` to `gpui-kit = "0.11"`.
+3. Ran `cargo update`, which moved every locked dependency to the latest compatible version (821 packages in `Cargo.lock`).
+
+Results for step 3, the current state:
+
+- `./scripts/verify-m0.sh` — pass:
+  - `cargo fmt --all -- --check` — pass
+  - `cargo check --workspace` — pass
+  - `cargo test --workspace` — pass (2 tests in `browser-engine`, 0 in `app`)
+- `cargo run -p min-next-app` — process starts and keeps running (15 s observed). The window content was not visually inspected in this run; the rendering claim comes from the 2026-10-27 entry, which was made on `gpui-kit` 0.8.1.
+
+Locked versions of the direct dependencies: `gpui-kit` / `gpui-base` / `gpui-component` 0.11.0, `anyhow` 1.0.105, `thiserror` 2.0.21, `tracing` 0.1.44, `tracing-subscriber` 0.3.23, `serde` 1.0.229, `serde_json` 1.0.154. Two transitive packages stay behind the latest release because another crate's requirement pins them: `generic-array` 0.14.7 (0.14.9 available) and `wgpu` 30.0.1 (30.0.2 available).
+
+Warnings reported by Cargo during the run (none blocking):
+
+- `browser-engine`: unused dependency `anyhow` (the crate only uses `thiserror`).
+- Workspace: unused workspace dependencies `serde` and `serde_json` (no crate inherits them yet).
+- Workspace: `workspace.package.repository` is declared but not inherited by any member.
+
+#### CEF `cefsimple` smoke test (same machine)
+
+Run from an upstream `cef-rs` checkout in `/tmp/cef-rs-smoke` (`dev`, revision `7b6bf84`), not from this workspace. Steps and commands are in `DEVELOPMENT.md`, "CEF validation".
+
+- CEF 156.0.31 / Chromium 156.0.8078.100, macOS arm64 minimal archive, 353 MB extracted to `~/.local/share/cef`; `cefsimple.app` bundle 332 MB.
+- Browser process stays up and spawns six helpers: GPU, network service, storage service, three renderers.
+- `SIGTERM` to the browser process: all seven processes exit within one second, no leftovers.
+- Not verified: the page content (no visual inspection; the default URL is `https://www.google.com/`), and graceful shutdown via CEF's message loop or Cmd+Q.
+- CEF warns that `CefSettings.root_cache_path` is unset and writes to `~/Library/Application Support/CEF`; the adapter must override this.
+- Windows and Linux are untested.
+
+#### GPUI + CEF same-window spike (same machine)
+
+Throwaway crate in `/tmp/gpui-cef-spike` (not part of this workspace), against the same CEF 156.0.31 and `gpui-kit` 0.11.0. A 1000×700 GPUI window with a 40 px toolbar hosts a CEF child view (`WindowInfo::set_as_child`) covering the remaining 1000×660.
+
+What worked:
+
+- CEF initialized with `external_message_pump`, pumped by `do_message_loop_work()` from a GPUI foreground task every 8 ms on the main thread. No separate CEF message loop; GPUI keeps owning NSApplication.
+- Browser created as an NSView subview of GPUI's window view, addressing the view through `raw_window_handle` (`AppKitWindowHandle::ns_view`). GPUI's view is not flipped, so bounds use a bottom-left origin.
+- `https://example.com/` loaded end-to-end inside the window: `on_load_end` with HTTP 200, three renderers plus GPU/network/storage helpers, main process stable for 25 s.
+- `SIGTERM` to the browser process: all six processes exit within one second.
+
+Constraints discovered (apply to the real adapter):
+
+- On macOS, CEF requires NSApp to conform to `CrAppProtocol`/`CrAppControlProtocol` (via `CefAppProtocol`). GPUI registers `GPUIApplication` as an `NSApplication` subclass and panics if NSApp is any other class, so the spike added the protocols and `isHandlingSendEvent`/`setHandlingSendEvent:` to `GPUIApplication` at runtime instead of substituting the class. `objc_getProtocol("CefAppProtocol")` returned null in the spike, so only the `Cr*` protocols were added; CEF accepted it, but conformance should be verified against the CEF version in use.
+- NSApp must exist before `cef::initialize`. The spike creates it through `GPUIApplication` early; letting CEF create it yields a plain `NSApplication` and breaks GPUI.
+- A macOS build needs a real `.app`: main bundle, `Contents/Frameworks` with the CEF framework, and one `<name> Helper*.app` per CEF child type. Helper processes must resolve the framework with `LibraryLoader::new(exe, helper = true)`.
+- The spike disables the CEF sandbox (`no_sandbox: 1`) because it is unsigned and hand-assembled. A shippable build must keep the sandbox enabled.
+
+Not verified: whether the page was visibly painted (no screen inspection), input, focus, IME, resize, DPI scaling, and graceful shutdown through CEF's own message loop. The spike covers embedding feasibility only.
+
+#### Engine contract + CEF adapter + Min-style chrome (same day, later)
+
+The spike was moved into the workspace as an optional backend, and the shell got its first Min-style chrome.
+
+- `browser-engine` gained `initialize` / `shutdown` / `is_ready` / `pump`, `create_browser(tab_id, parent: ParentView, bounds: ViewRect)`, `resize`, and `take_events` (synchronous `BrowserEvent` queue). Both `MockBrowserEngine` (default) and `CefEngine` (`--features cef`) implement it; 2 mock tests pass.
+- Default build (`cargo fmt`, `cargo check`, `cargo test`) is unchanged and needs no CEF. CEF feature build requires `CEF_PATH` at build time.
+- `scripts/bundle-macos-app.py` assembles the `.app`: framework **copied** into `Contents/Frameworks` (a symlink breaks the sandboxed helper processes) plus one Helper app per child type; total ~434 MB.
+- Startup order that works: load libcef (registers `Cr*` protocols) → patch `GPUIApplication` with CEF protocols (`CefAppProtocol` is created manually; libcef does not register it) and `isHandlingSendEvent`/`setHandlingSendEvent:` → create NSApp through `GPUIApplication` → `cef::initialize`.
+- Helper processes exit from `main` before any AppKit/GPUI work (`CefEngine::helper_process()`); letting them continue caused the `SystemAppearance not found` crash.
+- CEF run verified: bundle launched, tab 1 attached to the GPUI view, `https://example.com/` loaded with title "Example Domain" (events observed), GPU/network/storage/two renderers alive, main process stable 30 s, `SIGTERM` stopped all processes within one second.
+- Chrome updated to a Min-style layout: 34 px tab band (traffic lights inset, tab pills, close buttons, "+"), 36 px toolbar with a centered 620 px address/search `Input` (gpui-component), URL-vs-search normalization on Enter. Mock and CEF backends both drive the same UI through the command queue.
+- Not verified this round: visual inspection of the window, input/focus/IME inside the web view, resize/DPI sync (GPUI resize events not wired), keyboard shortcuts, per-tab persistent views (switching tabs closes and reloads the browser).
+
+### 2026-10-27 — macOS (arm64), Rust 1.99.0, `gpui-kit` 0.8.1
+
+- `cargo fmt --all -- --check` — pass
+- `cargo check --workspace` — pass (gpui-kit 0.8.1, ~75 s cold)
+- `cargo test --workspace` — pass (2 tests in `browser-engine`, 0 in `app`)
+- `cargo run -p min-rust-app` — window opens and renders the GPUI Kit shell
+
+(The package was recorded under the name `min-rust-app` at the time; its manifest name is `min-next-app`.)
+
+## Required commands
+
+- [x] `cargo fmt --all -- --check`
+- [x] `cargo check --workspace`
+- [x] `cargo test --workspace`
+- [x] `cargo run -p min-next-app` (macOS)
+- [ ] Visually confirm the shell window on `gpui-kit` 0.11 (title bar, traffic lights, address-bar row)
+- [ ] `cargo run -p min-next-app` (Windows)
+- [ ] `cargo run -p min-next-app` (Linux)
+- [ ] CI workflow running `fmt` / `check` / `test` on macOS, Windows and Linux (none exists)
+- [x] CEF upstream `cefsimple` smoke test (macOS arm64, 2026-11-26; page content not visually inspected)
+- [x] GPUI Kit + CEF same-window integration spike on macOS (child view, page load 200; visual/input unchecked)
+- [x] Move the spike into `browser-engine` behind the `cef` feature (macOS; page load verified)
+- [x] Min-style chrome: tab band, address/search field, tab switch/close/new (active tab only)
+- [ ] Visually confirm the embedded CEF view inside the GPUI window
+- [ ] Validate input, focus, IME, scrolling, resize and DPI for the embedded view
+- [ ] Keep one persistent CEF view per tab (switching currently reloads)
+- [ ] Keyboard shortcuts (Cmd+T/W/L, Cmd+1-9) and on-demand address bar
+- [ ] Repeat build/run on Windows
+- [ ] Repeat build/run on Linux
+
+Windows and Linux have not been built or run on any machine so far. A passing CI run would not be a substitute for CEF graphics integration.
+
+## What is implemented
+
+### Shell (`crates/app`)
+
+- Window: 1120×760, minimum 560×360, centered.
+- Tab band: 34 px; macOS transparent title bar with traffic lights at (14, 10), 84 px left inset, drag region; tab pills (title + close), "+" button; loading titles end with "…".
+- Toolbar: 36 px; centered 620 px address/search field backed by `gpui_kit::component::input::InputState`; Enter normalizes to a URL or a DuckDuckGo search.
+- Tabs live in the UI (`Vec<TabInfo>`); the engine hosts only the active tab. Switching tabs closes the old CEF view and recreates the new one.
+- `src/appkit.rs` (macOS): patches GPUI's `GPUIApplication` with CEF's protocols and creates NSApp through it.
+- Not present: keyboard shortcuts, hidden/on-demand address bar, tab drag-reorder, favicons, tasks, command palette, focus mode, theme switching.
+
+### Engine contract (`crates/browser-engine`)
+
+| Item                                                   | State                                                                    |
+| ------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `TabId`, `NavigationState`, `BrowserEvent`             | Events are delivered through `take_events()` after `pump()`              |
+| `BrowserError`                                         | `UnknownTab`, `NotInitialized`, `NotImplemented`, `Startup`              |
+| `ParentView`, `ViewRect`                               | Host view handle (macOS `NSView*`) and DIP rect                          |
+| `BrowserEngine` trait                                  | lifecycle, `pump`, `create_browser(parent, bounds)`, navigation, `resize`, `take_events` |
+| `MockBrowserEngine`                                    | In-memory; default backend                                               |
+| `CefEngine` (`--features cef`, macOS)                  | CEF backend: child view, events, navigation, close, shutdown             |
+
+Mock behaviour to keep in mind when wiring real code against it:
+
+- `create_browser` ignores `parent`/`bounds` and inserts a tab at `about:blank` / "New Tab"; calling it twice for the same id is a no-op.
+- `navigate` sets `url`, `title`, emits `NavigationChanged` (loading), then `LoadFinished` and a settled `NavigationChanged`.
+- `go_back`, `go_forward`, `reload` return `NotImplemented`.
+- Any call for an unknown tab returns `UnknownTab`.
+
+Not in the contract yet (see `TECHNICAL_DESIGN.md` §5.1 and §4.6):
+
+- Explicit key / mouse / wheel forwarding (native subview path relies on AppKit; unverified).
+- Per-tab persistent views (hide/show instead of close/recreate).
+- View resize/DPI sync on window resize.
+- Profile and multi-window lifecycle.
+
+## Decision gate
+
+M0 is complete only after the GPUI Kit app and CEF browser surface are integrated and the platform-specific lifecycle tests pass. A GPUI Kit shell plus a mocked engine is scaffolding, not a completed browser integration.
+
+The UI dependency is `gpui-kit` (locked at 0.11.0). Do not reintroduce `gpui-ce` / `gpui_ce_platform` or a second GPUI runtime.

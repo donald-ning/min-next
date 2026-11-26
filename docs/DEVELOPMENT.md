@@ -1,0 +1,165 @@
+# Development setup
+
+## Required toolchain
+
+- Rust via `rustup`. `rust-toolchain.toml` pins the `stable` channel with the `rustfmt` and `clippy` components, so `rustup` installs the right toolchain automatically inside the repository.
+- Git
+- Platform-native build prerequisites:
+  - macOS: Xcode Command Line Tools; Xcode is recommended for native Apple toolchain integration.
+  - Windows: Visual Studio Build Tools with MSVC and Windows SDK.
+  - Linux: a C/C++ compiler, CMake, Ninja, and the desktop libraries required by GPUI and CEF.
+
+Last verified: macOS (arm64), `stable` = Rust 1.100.0, 2026-11-26. Windows and Linux have not been built.
+
+## Commands
+
+```sh
+./scripts/verify-m0.sh      # the three checks below, in order
+cargo fmt --all -- --check
+cargo check --workspace
+cargo test --workspace
+cargo run -p min-next-app   # opens the GPUI shell
+cargo clippy --workspace    # optional; not part of verify-m0.sh
+```
+
+`crates/app` is the package `min-next-app`; `-p min-next-app` is the correct selector. A first `verify-m0.sh` run compiles the whole GPUI dependency tree (about four minutes, measured once on the arm64 Mac used for verification); later runs are incremental.
+
+Only `browser-engine` contains tests so far (2 unit tests); `app` has none.
+
+## Updating dependencies
+
+Direct dependencies are declared in `[workspace.dependencies]` (`Cargo.toml`) and inherited by the crates with `.workspace = true`; `gpui-kit` is declared in `crates/app/Cargo.toml`.
+
+```sh
+cargo search gpui-kit --limit 1   # latest published version of one crate
+cargo update                      # move Cargo.lock to the latest compatible versions
+./scripts/verify-m0.sh            # re-verify
+cargo run -p min-next-app         # confirm the window still opens
+```
+
+`cargo update` only moves within the semver ranges of the manifests. Packages it prints as `Unchanged X (available: Y)` are held back by another crate's requirement and cannot be bumped without changing that crate. Last refreshed 2026-11-26: `gpui-kit` 0.11.0, `anyhow` 1.0.105, `thiserror` 2.0.21, `tracing` 0.1.44, `tracing-subscriber` 0.3.23, `serde` 1.0.229, `serde_json` 1.0.154.
+
+A GPUI / GPUI Kit bump is a UI change, not just a dependency change: re-run the app and check the window after it.
+
+## Logging
+
+The app initializes `tracing` with an `EnvFilter` that reads `RUST_LOG` and falls back to `info`:
+
+```sh
+cargo run -p min-next-app
+RUST_LOG=debug cargo run -p min-next-app
+```
+
+Launched bare from `target/debug`, the binary logs `system notifications disabled: not running from an app bundle` on macOS. This is informational; an app bundle is a packaging-stage concern.
+
+## GPUI dependency policy
+
+The UI layer targets [GPUI Kit](https://github.com/longbridge/gpui-kit) (`gpui-kit`) as the single GPUI entry dependency; it bundles matching GPUI, GPUI Base, GPUI Component and default assets. Do not add a second GPUI distribution (`gpui-ce`, `gpui_ce_platform`, or a direct Zed revision) alongside it.
+
+`crates/app/Cargo.toml` declares `gpui-kit = "0.11"`; `Cargo.lock` resolves it to `0.11.0` (with `gpui-base 0.11.0` and `gpui-component 0.11.0`). The app entry in `crates/app/src/main.rs` is:
+
+```rust
+gpui_kit::application().run(move |cx: &mut App| {
+    gpui_kit::init(cx);
+    open_window(window_options(cx), cx, |_window, cx| {
+        cx.new(|_| BrowserShell { .. })
+    })
+    .expect("failed to open GPUI window");
+    cx.activate(true);
+});
+```
+
+Import GPUI types and `prelude` from `gpui_kit`, never from a second GPUI crate. Upstream's README on the default branch is not a version reference: on 2026-11-26 it still showed `gpui-kit = "0.7"` while `0.11.0` was resolvable. Treat `Cargo.lock` plus a successful build as the source of truth, and verify a version compiles and opens a window on macOS, Windows and Linux before relying on it; only macOS is verified.
+
+## CEF backend (optional feature)
+
+The workspace builds without CEF by default (mock engine). The CEF backend lives in `browser-engine` behind the `cef` feature and is macOS-only so far.
+
+One-time setup: put the CEF binaries in a stable directory (see "CEF validation" below for the upstream flow):
+
+```sh
+cargo run -p export-cef-dir -- --force $HOME/.local/share/cef   # inside a cef-rs checkout
+export CEF_PATH="$HOME/.local/share/cef"
+```
+
+Build, bundle and run:
+
+```sh
+cargo build -p min-next-app --features cef
+python3 scripts/bundle-macos-app.py --binary target/debug/min-next-app
+./target/bundle/min-next-app.app/Contents/MacOS/min-next-app
+```
+
+`CEF_PATH` is needed at build time (`cef-dll-sys`); `bundle-macos-app.py` then copies the framework into `Contents/Frameworks` and creates one `<name> Helper*.app` per CEF child type — the bundle is ~434 MB. Copy, not symlink: the Chromium sandbox in helper processes cannot read a framework that resolves outside the bundle.
+
+Runtime behaviour:
+
+- Profile/cache: `~/Library/Application Support/Min-Next/cef`.
+- CEF runs with `external_message_pump`; the app's 8 ms pump task calls `do_message_loop_work()` on the main thread. `run_message_loop()` is never used.
+- Helper processes (`--type=...`) are detected at the very start of `main`, run `CefEngine::helper_process()` (sandbox init → load libcef → `execute_process`) and exit. They never create NSApp or start GPUI.
+- Sandbox stays enabled; there is no `--no-sandbox` switch or `no_sandbox` setting.
+- Startup order is fixed: load libcef (it registers the `Cr*` protocols) → patch `GPUIApplication` with the CEF protocols and `isHandlingSendEvent` methods → create NSApp through it → `cef::initialize`. Changing the order reintroduces the NSApp crash/panic recorded in `M0-CHECKLIST.md`.
+
+Known gaps: input, focus, IME, resize and DPI inside the web view are unverified; only the active tab keeps a live CEF browser (switching tabs reloads); keyboard shortcuts and Min's on-demand address bar are not implemented.
+
+## CEF validation
+
+CEF is not a dependency of this workspace yet. Before embedding the browser surface into GPUI, validate the candidate Rust bindings and their `cefsimple` example as a separate smoke test.
+
+Candidate project: <https://github.com/tauri-apps/cef-rs> (an upstream community project, not CEF's own distribution). It lists x86_64 and ARM64 on Linux, macOS and Windows as supported targets.
+
+The steps below are transcribed from that README and were executed on macOS arm64 on 2026-11-26 against the `dev` branch at revision `7b6bf84` (`cef` 156.7.0, CEF 156.0.31 / Chromium 156.0.8078.100). Results are at the end of this section. Re-check the upstream README for the revision you use.
+
+1. Clone `cef-rs` and decide where the CEF binaries live. By default the `cef-dll-sys` build script downloads them into its `OUT_DIR`, re-downloading for every new version. To share them instead:
+
+   ```sh
+   cargo run -p export-cef-dir -- --force $HOME/.local/share/cef
+   export CEF_PATH="$HOME/.local/share/cef"
+   export DYLD_FALLBACK_LIBRARY_PATH="$DYLD_FALLBACK_LIBRARY_PATH:$CEF_PATH:$CEF_PATH/Chromium Embedded Framework.framework/Libraries"
+   ```
+
+   The two `export` lines are the macOS variant; Linux uses `LD_LIBRARY_PATH`, Windows uses `$env:CEF_PATH` and `$env:PATH`. CEF binaries are large and platform-specific.
+
+2. Bundle and launch the example:
+
+   ```sh
+   cargo run --bin bundle-cef-app -- cefsimple -o target/bundle
+   open target/bundle/cefsimple.app
+   ```
+
+   On Linux run `./target/bundle/cefsimple.exe` instead; `--release` gives a much smaller bundle there. The macOS helper name and bundled resource directory are configured through `[package.metadata.cef.bundle]` in the example's `Cargo.toml`.
+
+Do not commit downloaded CEF runtime binaries into this repository.
+
+### Smoke test result (macOS arm64, 2026-11-26)
+
+- `export-cef-dir` downloaded `cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_macosarm64_minimal` (SHA1-verified by the tool); 353 MB extracted to `~/.local/share/cef`.
+- `bundle-cef-app` produced `target/bundle/cefsimple.app`, 332 MB.
+- The browser process stays up and spawns six helpers: GPU, network service, storage service and three renderers. CEF multi-process startup works.
+- `SIGTERM` to the browser process: all seven processes exit within one second, no leftovers.
+- Not verified: whether the initial page (`https://www.google.com/`) actually painted (no visual inspection), and graceful quit through CEF's own message-loop shutdown or Cmd+Q. The termination above is forced, not graceful.
+- CEF warns `Please customize CefSettings.root_cache_path for your application` and writes a default profile to `~/Library/Application Support/CEF`. The real adapter must set an app-owned cache path; the spike did not.
+
+The checkout lived in `/tmp/cef-rs-smoke`; nothing was added to this workspace.
+
+### Same-window embedding notes (macOS, 2026-11-26)
+
+The adapter in `browser-engine` follows these findings, originally proven by a throwaway spike in `/tmp/gpui-cef-spike` (`gpui-kit` 0.11.0 + CEF 156.0.31) that loaded `https://example.com/` in a GPUI window:
+
+- **NSApp ownership.** GPUI registers `GPUIApplication`, an `NSApplication` subclass with a `platform` ivar, and panics if NSApp is any other class. CEF wants NSApp to conform to `CrAppProtocol` / `CrAppControlProtocol`. The spike adds those protocols and `isHandlingSendEvent` / `setHandlingSendEvent:` to `GPUIApplication` at runtime, then creates NSApp through it before `cef::initialize`; CEF accepts the existing app object. In this run `objc_getProtocol("CefAppProtocol")` returned null, so only the `Cr*` protocols were added — re-check conformance when the CEF version changes.
+- **Message loop.** Set `Settings { external_message_pump: 1, .. }` and call `do_message_loop_work()` on the main thread, for example from a GPUI foreground task every 8 ms. Do not call `run_message_loop()`: GPUI owns the NSApplication run loop.
+- **Bundle layout.** macOS needs `<app>.app/Contents/{MacOS,Resources,Frameworks}`, the CEF framework under `Contents/Frameworks`, and one `<name> Helper*.app` per CEF child type. Helper processes must resolve the framework with `LibraryLoader::new(&current_exe, true)`; the browser process passes `false`. A bare binary fails with "icudtl.dat not found in bundle".
+- **View handle.** Obtain `ns_view` from `window.window_handle()` (`raw_window_handle` 0.6, `AppKitWindowHandle`). GPUI's view is not flipped, so CEF rects use a bottom-left origin: a view at `y = 0, height = h - 40` sits below a 40 px toolbar row.
+- **Sandbox.** The spike disabled the sandbox; the workspace adapter keeps it enabled and ships helper apps, which the sandbox requires. Do not add a `no_sandbox` escape hatch for release builds.
+
+Open items from the spike: visual confirmation, input/focus/IME, resize, DPI, and shutdown through CEF's own message loop.
+
+## Required integration experiments
+
+1. Start GPUI and CEF independently on the same platform.
+2. Decide whether native child-window embedding or CEF off-screen rendering (OSR) is the viable bridge. macOS: native child-view embedding is implemented and working.
+3. Test keyboard focus, IME/input method, mouse wheel, pointer capture, resizing and high-DPI scaling.
+4. Test renderer process crash and browser shutdown.
+5. Repeat on macOS, Windows and Linux before claiming cross-platform M0 completion.
+
+Record each result in [M0-CHECKLIST.md](M0-CHECKLIST.md); design rationale is in [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md) §5.

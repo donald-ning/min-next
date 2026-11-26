@@ -1,0 +1,273 @@
+//! Platform-neutral browser engine contract.
+//!
+//! Keep CEF types and unsafe FFI out of the application/UI crates. The default
+//! backend is a mock for wiring and tests; the CEF backend lives behind the
+//! `cef` feature and is macOS-only for now.
+
+use thiserror::Error;
+
+pub type TabId = u64;
+
+/// Opaque handle to the platform view that hosts a browser.
+///
+/// On macOS this is an `NSView *`. It must be created and used on the platform's
+/// main thread, and the caller keeps the view alive for the browser's lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParentView(*mut std::ffi::c_void);
+
+impl ParentView {
+    pub const NONE: Self = Self(std::ptr::null_mut());
+
+    /// # Safety
+    /// `view` must be a valid, retained `NSView` pointer on macOS.
+    #[cfg(target_os = "macos")]
+    pub unsafe fn from_ns_view(view: *mut std::ffi::c_void) -> Self {
+        Self(view)
+    }
+
+    pub fn is_null(&self) -> bool {
+        self.0.is_null()
+    }
+
+    pub fn as_raw(&self) -> *mut std::ffi::c_void {
+        self.0
+    }
+}
+
+/// Browser view bounds in the parent view's coordinate space, device-independent
+/// pixels. On macOS the origin is the parent view's bottom-left corner unless the
+/// host view is flipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ViewRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NavigationState {
+    pub url: String,
+    pub title: String,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub is_loading: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserEvent {
+    NavigationChanged {
+        tab_id: TabId,
+        state: NavigationState,
+    },
+    LoadFinished {
+        tab_id: TabId,
+    },
+    LoadFailed {
+        tab_id: TabId,
+        message: String,
+    },
+}
+
+#[derive(Debug, Error)]
+pub enum BrowserError {
+    #[error("tab {0} does not exist")]
+    UnknownTab(TabId),
+    #[error("browser engine is not ready")]
+    NotInitialized,
+    #[error("operation is not implemented by this backend")]
+    NotImplemented,
+    #[error("browser engine failed to start: {0}")]
+    Startup(String),
+}
+
+pub trait BrowserEngine {
+    /// Process-wide startup. Must run on the main thread before any browser is
+    /// created. In a CEF helper process this call does not return.
+    fn initialize(&mut self) -> Result<(), BrowserError>;
+
+    fn shutdown(&mut self);
+
+    /// True once a browser can be created (CEF: browser-process context ready).
+    fn is_ready(&self) -> bool;
+
+    /// Drives engine-internal work on the calling UI thread.
+    fn pump(&mut self);
+
+    fn create_browser(
+        &mut self,
+        tab_id: TabId,
+        parent: ParentView,
+        bounds: ViewRect,
+    ) -> Result<(), BrowserError>;
+
+    fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<(), BrowserError>;
+    fn go_back(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+    fn go_forward(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+    fn reload(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+    fn stop(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+    fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+
+    /// Tell the engine the host view changed size. Resizing the platform view is
+    /// the host's responsibility.
+    fn resize(&mut self, tab_id: TabId, bounds: ViewRect) -> Result<(), BrowserError>;
+
+    /// Drains pending events. Call after `pump`.
+    fn take_events(&mut self) -> Vec<BrowserEvent>;
+}
+
+#[derive(Default)]
+pub struct MockBrowserEngine {
+    tabs: std::collections::BTreeMap<TabId, NavigationState>,
+    events: Vec<BrowserEvent>,
+}
+
+impl MockBrowserEngine {
+    fn update(
+        &mut self,
+        tab_id: TabId,
+        update: impl FnOnce(&mut NavigationState),
+    ) -> Result<NavigationState, BrowserError> {
+        let state = self
+            .tabs
+            .get_mut(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        update(state);
+        let state = state.clone();
+        self.events.push(BrowserEvent::NavigationChanged {
+            tab_id,
+            state: state.clone(),
+        });
+        Ok(state)
+    }
+}
+
+impl BrowserEngine for MockBrowserEngine {
+    fn initialize(&mut self) -> Result<(), BrowserError> {
+        Ok(())
+    }
+
+    fn shutdown(&mut self) {}
+
+    fn is_ready(&self) -> bool {
+        true
+    }
+
+    fn pump(&mut self) {}
+
+    fn create_browser(
+        &mut self,
+        tab_id: TabId,
+        _parent: ParentView,
+        _bounds: ViewRect,
+    ) -> Result<(), BrowserError> {
+        self.tabs.entry(tab_id).or_insert(NavigationState {
+            url: "about:blank".into(),
+            title: "New Tab".into(),
+            can_go_back: false,
+            can_go_forward: false,
+            is_loading: false,
+        });
+        Ok(())
+    }
+
+    fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<(), BrowserError> {
+        let state = self.update(tab_id, |state| {
+            state.url = url.to_owned();
+            state.title = url.to_owned();
+            state.is_loading = true;
+        })?;
+        self.tabs.get_mut(&tab_id).expect("tab exists").is_loading = false;
+        self.events.push(BrowserEvent::LoadFinished { tab_id });
+        self.events.push(BrowserEvent::NavigationChanged {
+            tab_id,
+            state: NavigationState {
+                is_loading: false,
+                ..state
+            },
+        });
+        Ok(())
+    }
+
+    fn go_back(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Err(BrowserError::NotImplemented)
+    }
+
+    fn go_forward(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Err(BrowserError::NotImplemented)
+    }
+
+    fn reload(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Err(BrowserError::NotImplemented)
+    }
+
+    fn stop(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.update(tab_id, |state| state.is_loading = false)?;
+        Ok(())
+    }
+
+    fn close_browser(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.tabs
+            .remove(&tab_id)
+            .map(|_| ())
+            .ok_or(BrowserError::UnknownTab(tab_id))
+    }
+
+    fn resize(&mut self, tab_id: TabId, _bounds: ViewRect) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Ok(())
+    }
+
+    fn take_events(&mut self) -> Vec<BrowserEvent> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+#[cfg(all(feature = "cef", target_os = "macos"))]
+mod cef_backend;
+
+#[cfg(all(feature = "cef", target_os = "macos"))]
+pub use cef_backend::CefEngine;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mock_creates_and_navigates_tab() {
+        let mut engine = MockBrowserEngine::default();
+        engine
+            .create_browser(7, ParentView::NONE, ViewRect::default())
+            .unwrap();
+        engine.navigate(7, "https://example.com").unwrap();
+
+        let events = engine.take_events();
+        assert!(matches!(
+            events.last(),
+            Some(BrowserEvent::NavigationChanged { tab_id: 7, state })
+                if state.url == "https://example.com" && !state.is_loading
+        ));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, BrowserEvent::LoadFinished { tab_id: 7 }))
+        );
+    }
+
+    #[test]
+    fn missing_tab_returns_error() {
+        let mut engine = MockBrowserEngine::default();
+        assert!(matches!(engine.stop(99), Err(BrowserError::UnknownTab(99))));
+    }
+}
