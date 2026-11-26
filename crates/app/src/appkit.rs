@@ -113,3 +113,57 @@ pub fn create_application_instance() {
     let app: *mut AnyObject = unsafe { objc2::msg_send![class, sharedApplication] };
     info!("NSApp created: {app:?}");
 }
+
+/// Gives keyboard input back to GPUI's own view.
+///
+/// The CEF browser is a plain subview, not a GPUI native view, so GPUI never
+/// reconciles first responder for it: once Chromium's view owns keyboard input,
+/// a focused GPUI text field still receives nothing. Called whenever a GPUI
+/// editor/overlay opens.
+pub fn focus_host_view(window: &mut gpui_kit::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
+    unsafe {
+        let ns_window: *mut AnyObject = objc2::msg_send![view, window];
+        if ns_window.is_null() {
+            return;
+        }
+        let _: Bool = objc2::msg_send![ns_window, makeFirstResponder: view];
+    }
+}
+
+/// Class name of the window's first responder, for focus diagnostics.
+pub fn first_responder_name() -> String {
+    unsafe {
+        let Some(app_class) = AnyClass::get(c"NSApplication") else {
+            return "no NSApplication".into();
+        };
+        let app: *mut AnyObject = objc2::msg_send![app_class, sharedApplication];
+        let mut window: *mut AnyObject = objc2::msg_send![app, mainWindow];
+        if window.is_null() {
+            window = objc2::msg_send![app, keyWindow];
+        }
+        if window.is_null() {
+            let windows: *mut AnyObject = objc2::msg_send![app, windows];
+            let count: usize = objc2::msg_send![windows, count];
+            if count > 0 {
+                window = objc2::msg_send![windows, objectAtIndex: 0usize];
+            }
+        }
+        if window.is_null() {
+            return "no window".into();
+        }
+        let responder: *mut AnyObject = objc2::msg_send![window, firstResponder];
+        if responder.is_null() {
+            return "nil".into();
+        }
+        (*responder).class().name().to_string_lossy().into_owned()
+    }
+}

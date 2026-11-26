@@ -101,8 +101,7 @@ impl Shell {
                             shell.push_find(!shift, false);
                         }
                     }
-                    InputEvent::Focus => shell.find_focused = true,
-                    InputEvent::Blur => shell.find_focused = false,
+                    _ => {}
                 },
             );
 
@@ -187,6 +186,7 @@ impl Shell {
         let initial_url = tasks[selected].tabs[tasks[selected].active].url.clone();
         // A blank tab opens straight into the address editor, like Min's new tab.
         let start_in_editor = initial_url.is_empty() || initial_url == "about:blank";
+        let content_focus = cx.focus_handle();
         commands
             .borrow_mut()
             .push(Command::Activate { tab: initial_tab });
@@ -234,7 +234,6 @@ impl Shell {
             find_matches: 0,
             find_active: 0,
             find_tab: None,
-            find_focused: false,
             custom_bangs,
             bang_counts,
             pending_fill: None,
@@ -249,6 +248,7 @@ impl Shell {
             palette_input,
             bang_input,
             find_input,
+            content_focus,
             commands,
             _input_subscription: subscription,
             _task_subscription: task_subscription,
@@ -270,6 +270,13 @@ impl Shell {
         self.commands
             .borrow_mut()
             .push(Command::SetPageFocus { tab, focused });
+    }
+
+    /// Keeps key bindings dispatching while no text field owns focus. Key
+    /// bindings are matched against the focused node; with no focus at all
+    /// `⌘` keys sit in GPUI's pending-input queue until the next key arrives.
+    pub(crate) fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.content_focus.focus(window, cx);
     }
 
     pub(crate) fn task(&self) -> &Task {

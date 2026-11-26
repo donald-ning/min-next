@@ -110,8 +110,6 @@ pub(crate) struct Shell {
     find_matches: i32,
     find_active: i32,
     find_tab: Option<TabId>,
-    /// Tracks the find field's focus so the pump can hand it back to the page.
-    find_focused: bool,
     /// Custom bangs (Min's `customBangs` setting) and their usage counts.
     custom_bangs: Vec<CustomBang>,
     bang_counts: BTreeMap<String, u32>,
@@ -130,6 +128,8 @@ pub(crate) struct Shell {
     palette_input: Entity<InputState>,
     bang_input: Entity<InputState>,
     find_input: Entity<InputState>,
+    /// Focus target that keeps key bindings live while the page has keyboard input.
+    content_focus: gpui_kit::FocusHandle,
     commands: Rc<RefCell<Vec<Command>>>,
     _input_subscription: Subscription,
     _task_subscription: Subscription,
@@ -310,7 +310,11 @@ fn main() {
                                 for key in keys {
                                     match gpui_kit::Keystroke::parse_with_os(&key, os) {
                                         Ok(keystroke) => {
-                                            window.dispatch_keystroke(keystroke, cx);
+                                            let dispatched = window.dispatch_keystroke(keystroke, cx);
+                                            info!(
+                                                "[script] dispatched {key:?}: {dispatched} (focus {})",
+                                                window.focused(cx).is_some()
+                                            );
                                         }
                                         Err(error) => {
                                             info!("[script] bad keystroke {key:?}: {error}")
@@ -349,14 +353,6 @@ fn main() {
                             let _ = window.update(cx, |_view, _window, cx| cx.quit());
                         }
                     }
-                }
-                // Give focus back to the page once the find bar closes (Min's
-                // `findinpage.end()` refocuses the web view).
-                let blur_find =
-                    entity.update(cx, |shell, _cx| shell.find_focused && !shell.find_open);
-                if blur_find {
-                    let _ = window.update(cx, |_view, window, cx| window.blur(cx));
-                    entity.update(cx, |shell, _cx| shell.find_focused = false);
                 }
                 task_engine.borrow_mut().pump();
 
@@ -422,6 +418,24 @@ fn main() {
                         }
                         Command::SetPageFocus { tab, focused } => {
                             let _ = task_engine.borrow_mut().set_focus(tab, focused);
+                            if focused {
+                                let _ = window.update(cx, |_view, window, cx| {
+                                    entity.update(cx, |shell, cx| shell.focus_content(window, cx));
+                                });
+                            }
+                            #[cfg(all(feature = "cef", target_os = "macos"))]
+                            {
+                                if !focused {
+                                    let _ = window.update(cx, |_view, window, _cx| {
+                                        appkit::focus_host_view(window)
+                                    });
+                                }
+                                tracing::debug!(
+                                    "focus: {} → first responder {}",
+                                    if focused { "page" } else { "host UI" },
+                                    appkit::first_responder_name()
+                                );
+                            }
                         }
                         Command::Close { tab } => {
                             let _ = task_engine.borrow_mut().close_browser(tab);
@@ -458,6 +472,23 @@ fn main() {
                                     let editor_open =
                                         entity.update(cx, |shell, _cx| shell.mode == Mode::Search);
                                     let _ = task_engine.borrow_mut().set_focus(tab, !editor_open);
+                                    if editor_open {
+                                        #[cfg(all(feature = "cef", target_os = "macos"))]
+                                        let _ = window.update(cx, |_view, window, _cx| {
+                                            appkit::focus_host_view(window)
+                                        });
+                                    } else {
+                                        let _ = window.update(cx, |_view, window, cx| {
+                                            entity.update(cx, |shell, cx| {
+                                                shell.focus_content(window, cx)
+                                            });
+                                        });
+                                    }
+                                    #[cfg(all(feature = "cef", target_os = "macos"))]
+                                    tracing::debug!(
+                                        "focus: attach (editor {editor_open}) → first responder {}",
+                                        appkit::first_responder_name()
+                                    );
                                     let url = urls
                                         .get(&tab)
                                         .cloned()

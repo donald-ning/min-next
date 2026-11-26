@@ -17,6 +17,7 @@ impl Render for Shell {
             .flex_col()
             .bg(rgb(PAGE_BG))
             .text_color(rgb(TEXT))
+            .track_focus(&self.content_focus)
             .on_action(cx.listener(|shell, _: &NewTab, window, cx| shell.new_tab(window, cx)))
             .on_action(cx.listener(|shell, _: &CloseTab, window, cx| {
                 let index = shell.active_index();

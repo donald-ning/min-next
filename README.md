@@ -4,7 +4,7 @@
 
 Rust + GPUI Kit + CEF desktop browser, rebuilding the interaction model and visual language of [Min Browser](https://minbrowser.org) on a native macOS shell.
 
-> Status: **M0 + first integration step**. The GPUI shell now has Min-style chrome (tab band + centered address/search field), a platform-neutral `BrowserEngine` contract, and a macOS CEF backend behind an optional feature. Input, focus, IME, resize and DPI on the embedded web view are not validated yet.
+> Status: **M0 + first integration step**. The GPUI shell now has Min-style chrome (tab band + centered address/search field), a platform-neutral `BrowserEngine` contract, and a macOS CEF backend behind an optional feature. First-responder handoff between the chrome and the page is wired and verified through debug logs; typing/IME inside the page, resize and DPI are not validated yet.
 
 ## Current decision
 
@@ -90,7 +90,7 @@ export CEF_PATH="$HOME/.local/share/cef"    # one-time, see docs/DEVELOPMENT.md
 
 The bundled app renders real pages in the area below the chrome (verified: `https://example.com/` loads with title "Example Domain"). macOS requires this bundle layout; running the bare binary fails because CEF cannot find `icudtl.dat`. The bundle copies the CEF framework and creates one Helper app per child-process type (~434 MB).
 
-Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page); suggestions cover calculator, history (FTS5), bookmarks, open tabs, built-in and custom bangs, but not network instant answers, remote (DuckDuckGo) bang autocomplete or grouped results; the `!history` / `!bookmarks` views cap at the 10 newest entries (no scrolling, no `#tag` filtering, no bookmark editing/import, no Clear History button) and group by UTC day boundaries; bangs autocomplete at most 8 rows, custom bangs need `%s` and use the phrase as their snippet, and only a subset of Min's command bangs exists (task/screenshot/import/export/content-blocking bangs are not ported); find in page lacks Cmd+Enter follow-link and the PDF path, and its bar is a GPUI overlay whose look is unverified; zoom is per tab (0.5–3.0 in 0.2 steps) but is not persisted across launches and has no Cmd+scroll gesture or zoom indicator; tasks persist (including collapse, creation date, the private flag and the closed-tab stack); private tabs run in an isolated in-memory CEF request context (shared within one run, dropped on exit); focus mode covers the core rules only (no fullscreen/settings menu items beyond the native menu bar); the command palette has no arrow-key selection or grouping yet; input/focus/IME/resize/DPI inside the web view are unverified. `docs/MIN-INTERACTION.md` tracks each behaviour against Min's source.
+Limitations today: tabs keep only the active CEF view alive (switching tabs reloads the page); suggestions cover calculator, history (FTS5), bookmarks, open tabs, built-in and custom bangs, but not network instant answers, remote (DuckDuckGo) bang autocomplete or grouped results; the `!history` / `!bookmarks` views cap at the 10 newest entries (no scrolling, no `#tag` filtering, no bookmark editing/import, no Clear History button) and group by UTC day boundaries; bangs autocomplete at most 8 rows, custom bangs need `%s` and use the phrase as their snippet, and only a subset of Min's command bangs exists (task/screenshot/import/export/content-blocking bangs are not ported); find in page lacks Cmd+Enter follow-link and the PDF path, and its bar is a GPUI overlay whose look is unverified; zoom is per tab (0.5–3.0 in 0.2 steps) but is not persisted across launches and has no Cmd+scroll gesture or zoom indicator; tasks persist (including collapse, creation date, the private flag and the closed-tab stack); private tabs run in an isolated in-memory CEF request context (shared within one run, dropped on exit); focus mode covers the core rules only (no fullscreen/settings menu items beyond the native menu bar); the command palette has no arrow-key selection or grouping yet; input/focus/IME/resize/DPI inside the web view are unverified, except that editors and the page now swap AppKit first responder correctly (`focus_host_view` / `CefBrowserHost::SetFocus`, verified through debug logs). `docs/MIN-INTERACTION.md` tracks each behaviour against Min's source.
 
 ## Dependencies
 
@@ -127,7 +127,8 @@ Runs formatting, workspace checks and tests. Results and open items are in `docs
 - [x] CEF renders inside a GPUI window on macOS (CEF backend behind `--features cef`, page load verified)
 - [x] Min-style chrome: single title bar, flat tabs, on-demand address/search field with suggestions (active tab only)
 - [x] Keyboard shortcuts: Cmd+T / Cmd+W / Cmd+L / Cmd+R / Cmd+[ / Esc
-- [ ] Validate input, focus, IME, resize and DPI for the embedded view
+- [x] Focus handoff: the chrome and the page swap AppKit first responder; ⌘ shortcuts dispatch while the page is focused (macOS; debug logs)
+- [ ] Validate typing, IME, resize and DPI for the embedded view
 - [ ] Keep one persistent CEF view per tab instead of reloading on switch
 - [ ] CI workflow (none exists)
 - [ ] CEF runtime launches on Windows / Linux

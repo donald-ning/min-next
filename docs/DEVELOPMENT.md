@@ -158,8 +158,9 @@ Runtime behaviour:
 - Helper processes (`--type=...`) are detected at the very start of `main`, run `CefEngine::helper_process()` (sandbox init → load libcef → `execute_process`) and exit. They never create NSApp or start GPUI.
 - Sandbox stays enabled; there is no `--no-sandbox` switch or `no_sandbox` setting.
 - Startup order is fixed: load libcef (it registers the `Cr*` protocols) → patch `GPUIApplication` with the CEF protocols and `isHandlingSendEvent` methods → create NSApp through it → `cef::initialize`. Changing the order reintroduces the NSApp crash/panic recorded in `M0-CHECKLIST.md`.
+- Focus: the CEF browser is a plain subview, so GPUI cannot reconcile first responder for it. `appkit::focus_host_view` makes GPUI's `NSView` first responder whenever a GPUI editor/overlay opens, and `CefBrowserHost::SetFocus(true)` hands it back to `RenderWidgetHostViewCocoa` when the page owns input. The shell keeps a root-tracked `content_focus` handle focused while the page is active so key bindings dispatch. `RUST_LOG=min_next_app=debug` logs the responder class after each switch.
 
-Known gaps: input, focus, IME, resize and DPI inside the web view are unverified; only the active tab keeps a live CEF browser (switching tabs reloads); keyboard shortcuts and Min's on-demand address bar are not implemented.
+Known gaps: typing and IME inside the web view, resize and DPI, and mouse-wheel edge cases are unverified; only the active tab keeps a live CEF browser (switching tabs reloads); non-⌘ shortcuts (Ctrl+Tab, Option+arrows, Esc) go to the page while it has first responder.
 
 ## CEF validation
 
