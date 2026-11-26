@@ -54,11 +54,14 @@ impl Shell {
             |shell, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
                     shell.palette_query = shell.palette_input.read(cx).value().to_string();
+                    shell.palette_selected = 0;
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
                     let matches = palette_matches(&shell.palette_query);
-                    shell.palette_pending = matches.first().map(|(command, _, _)| *command);
+                    shell.palette_pending = matches
+                        .get(shell.palette_selected)
+                        .map(|(command, _, _)| *command);
                     cx.notify();
                 }
                 _ => {}
@@ -223,6 +226,7 @@ impl Shell {
             record_history,
             history_entries,
             palette_query: String::new(),
+            palette_selected: 0,
             palette_pending: None,
             focus_mode: false,
             focus_warning: false,
@@ -435,12 +439,12 @@ impl Shell {
 fn register_actions(cx: &mut Context<Shell>, window: &mut Window) {
     use crate::{
         CloseTab, FindInPage, FocusLocation, GoBack, GoForward, MoveTabLeft, MoveTabRight,
-        NewPrivateTab, NewTab, NewTask, NextTab, NextTask, OpenPalette, OpenSettings, PlaceView,
-        PrevTab, PrevTask, QuitApp, ReloadPage, RestoreTab, SelectFirstTab, SelectLastTab,
-        SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7,
-        SelectTab8, ShowBookmarks, ShowHistory, StopOrDismiss, ToggleBookmark, ToggleDownloads,
-        ToggleFocusMode, ToggleFullscreen, ToggleReaderView, ToggleTasks, ZoomIn, ZoomOut,
-        ZoomReset,
+        NewPrivateTab, NewTab, NewTask, NextTab, NextTask, OpenPalette, OpenSettings, PaletteDown,
+        PaletteUp, PlaceView, PrevTab, PrevTask, QuitApp, ReloadPage, RestoreTab, SelectFirstTab,
+        SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
+        SelectTab7, SelectTab8, ShowBookmarks, ShowHistory, StopOrDismiss, ToggleBookmark,
+        ToggleDownloads, ToggleFocusMode, ToggleFullscreen, ToggleReaderView, ToggleTasks, ZoomIn,
+        ZoomOut, ZoomReset,
     };
 
     on_action::<NewTab>(cx, window, |shell, window, cx| shell.new_tab(window, cx));
@@ -527,6 +531,8 @@ fn register_actions(cx: &mut Context<Shell>, window: &mut Window) {
     on_action::<QuitApp>(cx, window, |_shell, _window, cx| cx.quit());
     on_action::<ToggleReaderView>(cx, window, |shell, _window, cx| shell.toggle_reader(cx));
     on_action::<ToggleDownloads>(cx, window, |shell, _window, cx| shell.toggle_downloads(cx));
+    on_action::<PaletteUp>(cx, window, |shell, _window, cx| shell.palette_move(-1, cx));
+    on_action::<PaletteDown>(cx, window, |shell, _window, cx| shell.palette_move(1, cx));
     on_action::<ToggleFullscreen>(cx, window, |_shell, window, _cx| {
         tracing::debug!("window: toggle fullscreen");
         window.toggle_fullscreen();

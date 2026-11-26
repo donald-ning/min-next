@@ -88,6 +88,8 @@ actions!([
     ToggleFullscreen,
     ToggleReaderView,
     ToggleDownloads,
+    PaletteUp,
+    PaletteDown,
     QuitApp
 ]);
 pub(crate) struct Shell {
@@ -103,6 +105,7 @@ pub(crate) struct Shell {
     record_history: bool,
     history_entries: i64,
     palette_query: String,
+    palette_selected: usize,
     palette_pending: Option<PaletteCommand>,
     focus_mode: bool,
     focus_warning: bool,
@@ -277,6 +280,9 @@ fn main() {
             KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
             KeyBinding::new("shift-cmd-r", ToggleReaderView, None),
             KeyBinding::new("shift-cmd-j", ToggleDownloads, None),
+            // Palette selection; ignored unless the palette is open.
+            KeyBinding::new("up", PaletteUp, None),
+            KeyBinding::new("down", PaletteDown, None),
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("shift-cmd-e", ToggleTasks, None),
             KeyBinding::new("cmd-]", NextTask, None),

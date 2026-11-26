@@ -253,7 +253,7 @@ gpui-kit = "0.11"
 3. 搜索模式（Cmd+L / Cmd+K、点击「≡」或新建标签、点击激活标签进入）：地址/搜索输入框覆盖标签区域，**无边框、无背景框**，16 px 字号（Min 的编辑器是覆盖在标签上的无框输入，标签淡出为 0）。下方浮出白色建议面板：行高 40 px、14/15 px 文本，插件顺序为历史（FTS5）→ 打开的标签 → 搜索行，第一条页面结果生成预览卡。回车导航并回到标签模式，Esc 取消，点击页面区域也关闭。
 4. 任务覆盖层（Shift+Cmd+E 或右上「≡」）：全窗口白底；顶部模拟导航栏内居中 450 px 任务搜索框（过滤任务与标签），右端「≡」关闭。每个任务一行：折叠箭头 + 名称（点击就地重命名，回车提交、Esc 取消）+ 日期（`YYYY-MM-DD`）+ 垃圾桶；折叠后隐藏标签行。标签行标题左、URL 右，点击切到该任务并激活该标签；底部通栏「New Task」。Esc 关闭。
 5. 菜单（右上「⋯」，始终可见）：New Tab / New Task / Reload / Focus Mode（勾选态）/ Quit Min-Next，右对齐浮层，Esc 或再次点击关闭。
-6. 命令面板（Cmd+E 或菜单「Command Palette」）：居中 520 px 浮层，顶部输入框实时过滤命令（新建标签/私有标签/任务、关闭标签、书签、刷新、任务面板、专注模式、上/下任务、上/下标签、退出），点击行或回车执行第一条匹配；Esc 关闭；行内显示快捷键。
+6. 命令面板（Cmd+E 或菜单「Command Palette」）：居中 520 px 浮层，顶部输入框实时过滤命令（新建标签/私有标签/任务、关闭标签、书签、下载、阅读视图、刷新、任务面板、专注模式、全屏、上/下任务、上/下标签、退出），↑/↓ 移动高亮行（环绕）、回车执行选中行，点击行执行；Esc 关闭；行内显示快捷键。
 7. 专注模式（菜单中的复选框）：隐藏后退/前进、「+」与任务按钮，保留菜单与标签；尝试新建标签/任务、恢复标签、切换任务或打开任务面板时弹出提示框（对齐 Min `focusMode.js` 的 `warn()`）。标签关闭、导航、地址栏仍可用。
 8. 原生 macOS 菜单栏（`App::set_menus`）：Min-Next（Settings…、Quit）、File（New Tab / New Private Tab / New Task / Bookmark / Reload / Close Tab / Command Palette / Settings…）、View（Task Sheet、Focus Mode 勾选）；专注模式切换后重建菜单以更新勾选态。
 9. 设置（Cmd+, 或菜单）：居中 460 px 卡片，含「Record browsing history」开关（存 `meta.record_history`，关闭后不写历史）与「History entries: N」+ Clear History（清空 `history`，FTS 触发器同步）。

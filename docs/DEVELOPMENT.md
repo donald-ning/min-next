@@ -54,7 +54,7 @@ cargo clippy --workspace    # optional; not part of verify-m0.sh
 
 `crates/storage` keeps the API in `lib.rs`, schema constants/migrations/helpers in `schema.rs` and unit tests in `tests.rs`. `browser-engine` stays in two files (`lib.rs` for the contract/mock, `cef_backend.rs` for CEF).
 
-Tests live in all three crates: 6 in `browser-engine` (mock contract incl. synthetic find, zoom storage, page focus and script recording), 29 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters) and 15 in `storage` (schema migrations incl. v7→v8, workspace round-trip, history/bookmark listing, tag merge/filter/ranking).
+Tests live in all three crates: 6 in `browser-engine` (mock contract incl. synthetic find, zoom storage, page focus and script recording), 30 in `app` (`suggestions`: plugins, places views, calculator parser, bang autocomplete/custom bangs/resolution incl. task `RunArg`; zoom step/level math; script parsing; instant-answer parsing and URL detection; remote suggestion parsing; reader script markers; download size/status; tag filters; palette selection) and 15 in `storage` (schema migrations incl. v7→v8, workspace round-trip, history/bookmark listing, tag merge/filter/ranking).
 
 ## Updating dependencies
 

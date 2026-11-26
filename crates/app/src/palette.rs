@@ -59,6 +59,24 @@ const PALETTE: &[(PaletteCommand, &str, &str)] = &[
     (PaletteCommand::Quit, "Quit Min Next", "⌘Q"),
 ];
 
+fn palette_label(command: PaletteCommand) -> &'static str {
+    PALETTE
+        .iter()
+        .find(|(entry, _, _)| *entry == command)
+        .map(|(_, label, _)| *label)
+        .unwrap_or("?")
+}
+
+/// Arrow-key movement with wraparound (the palette is a short list).
+pub(crate) fn move_selection(current: usize, len: usize, delta: isize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let len = len as isize;
+    let current = (current.min(len as usize - 1)) as isize;
+    (((current + delta) % len + len) % len) as usize
+}
+
 pub(crate) fn palette_matches(query: &str) -> Vec<(PaletteCommand, &'static str, &'static str)> {
     let needle = query.trim().to_lowercase();
     PALETTE
@@ -76,6 +94,7 @@ impl Shell {
             return;
         }
         self.palette_open = true;
+        self.palette_selected = 0;
         self.set_page_focus(false);
         self.palette_query.clear();
         self.palette_input
@@ -93,9 +112,23 @@ impl Shell {
         if self.palette_open {
             self.palette_open = false;
             self.palette_query.clear();
+            self.palette_selected = 0;
             self.set_page_focus(true);
             cx.notify();
         }
+    }
+
+    /// Up/Down while the palette is open; ignored everywhere else.
+    pub(crate) fn palette_move(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.palette_open {
+            return;
+        }
+        let len = palette_matches(&self.palette_query).len();
+        if len == 0 {
+            return;
+        }
+        self.palette_selected = move_selection(self.palette_selected, len, delta);
+        cx.notify();
     }
 
     pub(crate) fn run_palette(
@@ -106,6 +139,8 @@ impl Shell {
     ) {
         self.palette_open = false;
         self.palette_query.clear();
+        self.palette_selected = 0;
+        tracing::debug!("palette: run {}", palette_label(command));
         match command {
             PaletteCommand::NewTab => self.new_tab(window, cx),
             PaletteCommand::NewPrivateTab => self.new_private_tab(window, cx),
@@ -146,8 +181,10 @@ impl Shell {
         let matches = palette_matches(&self.palette_query);
         let rows: Vec<AnyElement> = matches
             .into_iter()
-            .map(|(command, label, shortcut)| {
-                div()
+            .enumerate()
+            .map(|(index, (command, label, shortcut))| {
+                let selected = index == self.palette_selected;
+                let mut row = div()
                     .id(label)
                     .cursor_pointer()
                     .flex()
@@ -167,8 +204,11 @@ impl Shell {
                             .text_size(px(12.))
                             .text_color(rgb(TEXT_DIM))
                             .child(shortcut),
-                    )
-                    .into_any_element()
+                    );
+                if selected {
+                    row = row.bg(rgb(0xf0f0ee));
+                }
+                row.into_any_element()
             })
             .collect();
         let body = if rows.is_empty() {
@@ -227,5 +267,19 @@ impl Shell {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_selection_wraps_and_clamps() {
+        assert_eq!(move_selection(0, 3, 1), 1);
+        assert_eq!(move_selection(2, 3, 1), 0);
+        assert_eq!(move_selection(0, 3, -1), 2);
+        assert_eq!(move_selection(7, 3, 0), 2);
+        assert_eq!(move_selection(0, 0, 1), 0);
     }
 }
