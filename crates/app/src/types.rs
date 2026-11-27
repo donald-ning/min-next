@@ -94,7 +94,7 @@ pub(crate) fn tab_display_label(title: &str, url: &str, loading: bool, show_url:
 
 /// Entries listed by the `!history` / `!bookmarks` views. Min lazily renders up
 /// to 1000; this panel has no scrolling yet, so it shows the newest few.
-pub(crate) const PLACE_VIEW_LIMIT: usize = 10;
+pub(crate) const PLACE_VIEW_LIMIT: usize = 200;
 
 pub(crate) const ENGINE_NAME: &str = if cfg!(all(feature = "cef", target_os = "macos")) {
     "CEF"

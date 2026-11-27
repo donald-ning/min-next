@@ -349,6 +349,7 @@ impl Shell {
             remote_generation: 0,
             hovered_tab: None,
             hovered_place: None,
+            place_scroll: gpui_kit::ScrollHandle::new(),
             find_open: false,
             find_query: String::new(),
             find_matches: 0,

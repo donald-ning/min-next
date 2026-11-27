@@ -141,7 +141,6 @@ pub(crate) struct Shell {
     history_entries: i64,
     /// Most visited pages shown on the new-tab page.
     new_tab_sites: Vec<storage::HistoryEntry>,
-    /// Page icons by origin, plus in-flight and failed origins.
     favicons: BTreeMap<String, std::sync::Arc<gpui_kit::Image>>,
     favicon_pending: BTreeSet<String>,
     favicon_missing: BTreeSet<String>,
@@ -178,6 +177,7 @@ pub(crate) struct Shell {
     remote_generation: u64,
     hovered_tab: Option<usize>,
     hovered_place: Option<usize>,
+    place_scroll: gpui_kit::ScrollHandle,
     /// Find-in-page bar (Min's `js/findinpage.js`).
     find_open: bool,
     find_query: String,

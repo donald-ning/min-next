@@ -596,14 +596,20 @@ impl Shell {
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(0.))
                         .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(15.))
                         .child(row.title.clone()),
                 )
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(0.))
                         .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(13.))
                         .text_color(rgb(text_dim()))
                         .child(url.clone()),
@@ -679,7 +685,14 @@ impl Shell {
                 .pl(px(52.))
                 .pr(px(16.))
                 .occlude()
-                .children(children)
+                .child(
+                    div()
+                        .id("place-rows")
+                        .max_h(px(420.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.place_scroll)
+                        .child(div().flex().flex_col().children(children)),
+                )
                 .into_any_element(),
         )
     }

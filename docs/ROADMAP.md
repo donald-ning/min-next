@@ -31,6 +31,8 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（启动）：`min_rules::startup_plan` 覆盖 Min `startupTabOption` 1/2/3；设置面板三选一；实机验证选项 1 保留选中任务、2 新建任务并保留旧任务、3 丢弃旧任务。
 - TDD 切片（键位）：`keymap_spec` 统一 `cx.bind_keys` 与审计；新增 duplicateTab / copyPageURL / closeAllTabs / showMenu / reloadIgnoringCache，`mod+enter`（completeSearchbar/followLink）、`shift+option+mod+1–9`（直接切任务）已实现；仅 `mod+\`、`shift+mod+m`、`shift+mod+n` 标注不支持。脚本验证复制标签、忽略缓存重载、关闭全部标签、直接切任务、Cmd+Enter 补全、find 跟随链接。
 - TDD 切片（URL）：新增 `suggestions/url`，先写 5 组失败测试，再按 Min `urlParser.js` 实现；`example.org` 实际导航为 `http://example.org`（CEF 再重定向 HTTPS），`niagara falls` 导航到 DuckDuckGo 搜索。`psl` crate 负责公共后缀。
+- TDD 切片（!history 滚动）：`PLACE_VIEW_LIMIT` 10 → 200；面板内容包在 420 px 高的 `overflow_y_scroll` 容器里（`ScrollHandle` 存入 Shell）；行标题/URL 加 `nowrap + ellipsis`，修掉长 URL 换行重叠。Mock 截图确认 `!history` 多行截断、面板高度受限。滚轮交互未做合成输入验证。
+- benchmark 采样：`snapshot` 在 `ps` 空表时重试一次并回退到 `pgrep` 枚举；最终为空则报错退出，不再输出 0 进程。实测短跑正常返回 6 进程。
 - 实际构建测试（release，280.9 MB）：启动到 attach 3.1–3.4 s；单实例干净测量 122 MB / 4.9% CPU（主进程 4.0%，GPU 0.5%）。CEF 实机 `example.com` 渲染正常（截图确认标题与页面）；Mock 截图确认标签标题 15 px 与字母 favicon。基准仍偶发 0 进程读数（应用实际存活 75 s 以上），记为测量缺陷。
 - TDD 切片（建议列表）：`palette::next_suggestion` 先测“无选中时任一方向选首项/随后环绕”；`suggestions_for` 从渲染中抽出供渲染、↑/↓、Enter 共用；选中行高亮、预览卡跟随选中、Enter 打开选中项。Mock 截图确认 `example` 列表首行高亮且预览卡显示 `https://example.com/`，Enter 后地址栏变为该 URL。
 - 跨任务移动提示：`move_tab_across` 给目标任务打 600 ms `drop_hint`，任务面板以选中色高亮并在定时器到期后清除；复用 `task_hint_active` 的 600 ms 规则。合成拖拽受环境限制，未做点击验证。

@@ -106,14 +106,35 @@ sleep "$settle"
 # `cputime` deltas give per-process CPU; top truncates the command column so it
 # cannot identify the main binary, and rounds idle to 0.0%.
 snapshot() {
-    ps -axo pid=,cputime=,rss=,command= | LC_ALL=C awk '
+    local out
+    out=$(ps -axo pid=,cputime=,rss=,command= | LC_ALL=C awk '
         /\.app\/Contents\/MacOS\/Min Next Helper/ ||
-        /\.app\/Contents\/MacOS\/Min Next( |$)/ { print }'
+        /\.app\/Contents\/MacOS\/Min Next( |$)/ { print }')
+    if [ -z "$out" ]; then
+        # ps occasionally returns an empty table for a live process; retry once,
+        # then enumerate the pids directly instead of reporting 0 processes.
+        sleep 0.2
+        out=$(ps -axo pid=,cputime=,rss=,command= | LC_ALL=C awk '
+            /\.app\/Contents\/MacOS\/Min Next Helper/ ||
+            /\.app\/Contents\/MacOS\/Min Next( |$)/ { print }')
+    fi
+    if [ -z "$out" ]; then
+        for p in $(pgrep -f 'Min Next Helper|Min Next\.app/Contents/MacOS/Min Next' 2>/dev/null); do
+            ps -o pid=,cputime=,rss=,command= -p "$p" 2>/dev/null
+        done
+    else
+        printf '%s\n' "$out"
+    fi
 }
 
 snapshot >"$before"
 sleep "$sample"
 snapshot >"$after"
+if [ ! -s "$before" ] || [ ! -s "$after" ]; then
+    echo "no Min Next processes to sample; aborting instead of reporting 0" >&2
+    kill "$pid" 2>/dev/null || true
+    exit 1
+fi
 
 report=$(python3 - "$before" "$after" "$sample" <<'PY'
 import sys

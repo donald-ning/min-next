@@ -41,7 +41,7 @@
 | 远程补全 | 最多 3 条，本地结果 ≤3 时显示 | 同左；仅 DuckDuckGo | 部分 |
 | Bangs | 内置 + 自定义 + 频次排序 | 内置 `!w/!wiki/!gh/!npm/!crates/!yt/!mdn`，自定义 bang，频次排序 | 已复刻 |
 | 任务命令 bang | `!task` / `!movetotask` / `!closetask` / `!nametask` | 同左，含补全 | 已复刻 |
-| `!history` / `!bookmarks` | 相对日期分组、★、hover 删除、标签筛选 | 同左；上限 10 条，无滚动；无书签导入 | 部分 |
+| `!history` / `!bookmarks` | 相对日期分组、★、hover 删除、标签筛选 | 同左；最多 200 条，超出 420 px 在面板内滚动；长标题/URL 省略；无书签导入 | 部分（无导入/导出） |
 | 搜索引擎 | 可配置 | DuckDuckGo / Google / Bing / Baidu，设置面板可选；非 DDG 时关闭即时答案/远程补全 | 已复刻 |
 
 ## 3. 任务（Tasks）
