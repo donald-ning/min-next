@@ -265,7 +265,11 @@ fn main() {
 
     let run_engine = engine.clone();
     let run_commands = commands.clone();
-    gpui_kit::application().run(move |cx: &mut App| {
+    // Without the asset source every SVG icon (task trash, folder, …) renders
+    // as blank space; GPUI silently draws nothing for unresolvable SVG paths.
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx: &mut App| {
         gpui_kit::init(cx);
         #[cfg(target_os = "macos")]
         crate::icon::install();

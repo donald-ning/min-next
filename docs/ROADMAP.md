@@ -31,6 +31,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（启动）：`min_rules::startup_plan` 覆盖 Min `startupTabOption` 1/2/3；设置面板三选一；实机验证选项 1 保留选中任务、2 新建任务并保留旧任务、3 丢弃旧任务。
 - TDD 切片（键位）：`keymap_spec` 统一 `cx.bind_keys` 与审计；新增 duplicateTab / copyPageURL / closeAllTabs / showMenu / reloadIgnoringCache，`mod+enter`（completeSearchbar/followLink）、`shift+option+mod+1–9`（直接切任务）已实现；仅 `mod+\`、`shift+mod+m`、`shift+mod+n` 标注不支持。脚本验证复制标签、忽略缓存重载、关闭全部标签、直接切任务、Cmd+Enter 补全、find 跟随链接。
 - TDD 切片（URL）：新增 `suggestions/url`，先写 5 组失败测试，再按 Min `urlParser.js` 实现；`example.org` 实际导航为 `http://example.org`（CEF 再重定向 HTTPS），`niagara falls` 导航到 DuckDuckGo 搜索。`psl` crate 负责公共后缀。
+- 界面图标：任务面板的 trash 图标此前空白。根因是 `gpui_kit::application()` 没有注册 `AssetSource`，GPUI 对无法加载的 SVG 路径静默不画；改用 `.with_assets(gpui_kit::assets::AllAssets)`（默认 `Assets` 不含 `icons/trash.svg`）。重建 Mock 后截图确认 trash 图标出现，日志不再有 `could not find asset`。
 - 空闲基线：release CEF bundle（279.9 MB），`HOME=$(mktemp -d)` 全新 profile、单空白标签、稳定 60 s。启动到 `view attached` 1878–2266 ms（三次，冷 CEF 缓存）。6 个进程 RSS 合计 127 MB（主 47、GPU 18、网络 22、存储 12、渲染 13+13）。30 s 采样 CPU 合计 3.3% 单核：主进程 3.1%，全部 helpers ≤0.1%。主进程每 8 ms 唤醒的主循环是空闲 CPU 的主要嫌疑；`benchmark-macos.sh` 现在按进程输出 RSS 与 cputime 差值 CPU，并支持 `--home`/`--sample`。
 - CI：新增 `.github/workflows/ci.yml`。macOS 任务直接运行 `verify-m0.sh`，与本地同一道闸；Windows 任务只做 `cargo check --workspace`（mock 引擎），标记为非阻塞，CEF 的 Windows 构建仍未做。`verify-m0.sh` 同时检查 bundler 的 Python 语法。
 - TDD 切片（下载动作）：`copy_download`（临时目录复制、目标目录缺失报错）与 `file_drag_payload`（`ExternalDragPayload::Files`，目录标记 false）先写失败测试；完成后行新增 `Save…`（NSSavePanel → 复制副本）与原生文件拖出（GPUI `on_drag` + `external_drag_payload`）。CEF 调试包用页面内 blob 触发真实下载，截图确认 `Completed` 行与 `Save…`；原生拖拽与保存面板的交互未在无合成输入的环境中点击验证。
@@ -67,7 +68,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 
 1. **网页内输入法 / 键盘 / 滚动 / resize / DPI 人工验收**。这是 macOS 上最关键的未知项，尤其对中文输入。
 2. **后台标签节流**。CEF Alloy 不支持 `WasHidden`；隐藏标签继续跑定时器。短期维持 10 视图 LRU；中期评估挂起/恢复或更低内存占用的 OSR 方案。
-3. **已建立空闲基线**（127 MB / 3.3% CPU，单空白标签 60 s）。下一步让主循环在无 CEF schedule、无待办命令时退避（当前每 8 ms 唤醒，主进程约 3.1% 单核）。
+3. **已建立空闲基线**（127 MB / 3.3% CPU，单空白标签 60 s）。主循环退避实验无收益：release 包启动后几乎不再收到 `OnScheduleMessagePumpWork`（180 s 仅 158 次），页面由 16 ms 兜底泵驱动；把主循环从 8 ms 放宽到 16–32 ms 后 CPU 仍为 3.8%，且降低兜底帧率，已回退。下一步要让兜底泵在页面静止时降频（需要“无加载、无输入、视图遮挡”一类信号），单改主循环无效。
 4. **崩溃恢复与退出流程**。崩溃页与 Reload 已完成；剩余：强制杀渲染进程后偶发新建标签/任务（需复现定位）、`RenderProcessTerminated` 的自动重试策略、Cmd+Q 的优雅关闭。
 
 ### P1：Min 体验补齐
