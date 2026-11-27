@@ -45,6 +45,7 @@ mod search_engine;
 mod search_panel;
 mod settings;
 mod shell;
+mod sites;
 mod suggestions;
 mod tabs;
 mod task_sheet;

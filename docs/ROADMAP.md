@@ -31,6 +31,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（启动）：`min_rules::startup_plan` 覆盖 Min `startupTabOption` 1/2/3；设置面板三选一；实机验证选项 1 保留选中任务、2 新建任务并保留旧任务、3 丢弃旧任务。
 - TDD 切片（键位）：`keymap_spec` 统一 `cx.bind_keys` 与审计；新增 duplicateTab / copyPageURL / closeAllTabs / showMenu / reloadIgnoringCache，`mod+enter`（completeSearchbar/followLink）、`shift+option+mod+1–9`（直接切任务）已实现；仅 `mod+\`、`shift+mod+m`、`shift+mod+n` 标注不支持。脚本验证复制标签、忽略缓存重载、关闭全部标签、直接切任务、Cmd+Enter 补全、find 跟随链接。
 - TDD 切片（URL）：新增 `suggestions/url`，先写 5 组失败测试，再按 Min `urlParser.js` 实现；`example.org` 实际导航为 `http://example.org`（CEF 再重定向 HTTPS），`niagara falls` 导航到 DuckDuckGo 搜索。`psl` crate 负责公共后缀。
+- TDD 切片（站点标识）：`sites::host/color/initial` 先写 3 个测试，新标签页与标签栏共用；无 favicon 的 http(s) 标签显示首字母色块。Mock 截图确认 `https://example.org` 标签显示蓝底 “E”。
 - 界面图标：任务面板的 trash 图标此前空白。根因是 `gpui_kit::application()` 没有注册 `AssetSource`，GPUI 对无法加载的 SVG 路径静默不画；改用 `.with_assets(gpui_kit::assets::AllAssets)`（默认 `Assets` 不含 `icons/trash.svg`）。重建 Mock 后截图确认 trash 图标出现，日志不再有 `could not find asset`。
 - 空闲基线：release CEF bundle（279.9 MB），`HOME=$(mktemp -d)` 全新 profile、单空白标签、稳定 60 s。启动到 `view attached` 1878–2266 ms（三次，冷 CEF 缓存）。6 个进程 RSS 合计 127 MB（主 47、GPU 18、网络 22、存储 12、渲染 13+13）。30 s 采样 CPU 合计 3.3% 单核：主进程 3.1%，全部 helpers ≤0.1%。主进程每 8 ms 唤醒的主循环是空闲 CPU 的主要嫌疑；`benchmark-macos.sh` 现在按进程输出 RSS 与 cputime 差值 CPU，并支持 `--home`/`--sample`。
 - CI：新增 `.github/workflows/ci.yml`。macOS 任务直接运行 `verify-m0.sh`，与本地同一道闸；Windows 任务只做 `cargo check --workspace`（mock 引擎），标记为非阻塞，CEF 的 Windows 构建仍未做。`verify-m0.sh` 同时检查 bundler 的 Python 语法。

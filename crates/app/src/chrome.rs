@@ -124,6 +124,23 @@ impl Shell {
                                     .flex_none()
                                     .object_fit(ObjectFit::Contain),
                             );
+                        } else if !tab.private && tab.url.starts_with("http") {
+                            // Min's fallback when the site has no icon: its
+                            // initial on a per-site colored square.
+                            let host = crate::sites::host(&tab.url);
+                            cell = cell.child(
+                                div()
+                                    .flex_none()
+                                    .size(px(14.))
+                                    .rounded(px(3.))
+                                    .bg(rgb(crate::sites::color(&host)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(9.))
+                                    .text_color(rgb(0xffffff))
+                                    .child(crate::sites::initial(&host).to_string()),
+                            );
                         }
                         cell = cell.child(div().flex_1().overflow_hidden().child(label));
                         if hovered == Some(index) {
