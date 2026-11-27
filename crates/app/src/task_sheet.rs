@@ -20,6 +20,7 @@ impl Shell {
         }
         let needle = self.task_query.trim().to_lowercase();
         let renaming = self.renaming;
+        let today_start = now_epoch().div_euclid(86_400) * 86_400;
 
         let mut sections: Vec<AnyElement> = Vec::new();
         for (task_index, task) in self.tasks.iter().enumerate() {
@@ -38,7 +39,17 @@ impl Shell {
                 continue;
             }
             let chevron = if task.collapsed { "▸" } else { "▾" };
-            let date = format_epoch(task.created_at);
+            let activities: Vec<i64> = task.tabs.iter().map(|tab| tab.last_activity).collect();
+            let date = crate::min_rules::task_date_label(
+                crate::min_rules::task_last_activity(&activities),
+                today_start,
+            );
+            let titles: Vec<(i64, &str)> = task
+                .tabs
+                .iter()
+                .map(|tab| (tab.last_activity, tab.title.as_str()))
+                .collect();
+            let last_title = crate::min_rules::last_tab_title(&titles);
 
             let mut header = div()
                 .flex()
@@ -85,33 +96,47 @@ impl Shell {
                         .child(task.name.clone()),
                 );
             }
-            header = header
-                .child(div().flex_1())
-                .child(
+            header = header.child(div().flex_1());
+            if !last_title.is_empty() {
+                header = header.child(
                     div()
+                        .max_w(px(240.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(13.))
+                        .text_color(rgb(text_dim()))
+                        .child(last_title),
+                );
+            }
+            if let Some(date) = date {
+                header = header.child(
+                    div()
+                        .whitespace_nowrap()
                         .text_size(px(13.))
                         .text_color(rgb(text_dim()))
                         .child(date),
-                )
-                .child(
-                    div()
-                        .id(("task-delete", task_index))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(28.))
-                        .rounded(px(6.))
-                        .hover(|style| style.bg(rgb(hover_bg())))
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.delete_task(task_index, window, cx)
-                        }))
-                        .child(
-                            Icon::new(IconName::Trash)
-                                .with_size(Size::Small)
-                                .text_color(rgb(text_dim())),
-                        ),
                 );
+            }
+            header = header.child(
+                div()
+                    .id(("task-delete", task_index))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded(px(6.))
+                    .hover(|style| style.bg(rgb(hover_bg())))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.delete_task(task_index, window, cx)
+                    }))
+                    .child(
+                        Icon::new(IconName::Trash)
+                            .with_size(Size::Small)
+                            .text_color(rgb(text_dim())),
+                    ),
+            );
 
             let task_id = task.id;
             let mut rows: Vec<AnyElement> = Vec::new();

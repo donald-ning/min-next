@@ -187,8 +187,13 @@ impl Shell {
             return;
         }
         if index != self.active_index() {
+            let now = now_epoch();
             let task = self.task_mut();
+            let previous = task.active;
+            // Min `TabList.select` stamps both the outgoing and incoming tab.
+            task.tabs[previous].last_activity = now;
             task.active = index;
+            task.tabs[index].last_activity = now;
             let tab = task.tabs[index].id;
             self.commands.borrow_mut().push(Command::Activate { tab });
         }
@@ -250,7 +255,9 @@ impl Shell {
             if self.tasks.len() > 1 {
                 self.tasks.remove(self.selected);
                 self.selected = self.selected.min(self.tasks.len() - 1);
-                let active = self.active_tab().id;
+                let next = self.active_index();
+                self.task_mut().tabs[next].last_activity = now_epoch();
+                let active = self.task_mut().tabs[next].id;
                 self.commands
                     .borrow_mut()
                     .push(Command::Activate { tab: active });
@@ -262,10 +269,12 @@ impl Shell {
             }
             return;
         }
+        let now = now_epoch();
         let task = self.task_mut();
         if index <= task.active {
             task.active = task.active.saturating_sub(1);
         }
+        task.tabs[task.active].last_activity = now;
         let active = self.active_tab().id;
         self.commands
             .borrow_mut()

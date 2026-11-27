@@ -206,6 +206,8 @@ pub(crate) struct TabInfo {
     pub(crate) zoom: f64,
     /// The renderer died; the page shows a reload surface until navigation.
     pub(crate) crashed: bool,
+    /// Min's per-tab `lastActivity` (Unix seconds): creation, selection.
+    pub(crate) last_activity: i64,
 }
 
 impl TabInfo {
@@ -224,6 +226,7 @@ impl TabInfo {
             private: false,
             zoom: 1.0,
             crashed: false,
+            last_activity: now_epoch(),
         }
     }
 }
@@ -289,11 +292,8 @@ pub(crate) fn now_epoch() -> i64 {
         .unwrap_or_default()
 }
 
-/// Formats a Unix timestamp as `YYYY-MM-DD` (civil-from-days, no dependencies).
-pub(crate) fn format_epoch(epoch: i64) -> String {
-    if epoch <= 0 {
-        return String::new();
-    }
+/// Civil date `(year, month, day)` for a Unix timestamp (Howard Hinnant).
+fn epoch_date(epoch: i64) -> (i64, i64, i64) {
     let days = epoch.div_euclid(86_400);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -304,8 +304,31 @@ pub(crate) fn format_epoch(epoch: i64) -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}")
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// `October 3, 2023`: Min's task date (`Intl.DateTimeFormat` long month).
+pub(crate) fn format_epoch_long(epoch: i64) -> String {
+    if epoch <= 0 {
+        return String::new();
+    }
+    let (y, m, d) = epoch_date(epoch);
+    format!("{} {d}, {y}", MONTHS[(m - 1) as usize])
 }
 
 /// Open `!bookmarks` editor: tags are edited here and saved on ✓.

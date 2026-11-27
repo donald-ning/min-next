@@ -161,7 +161,7 @@ pub fn relative_date(timestamp: i64, now: i64) -> String {
 }
 
 fn month_year(timestamp: i64) -> String {
-    // Civil-from-days (Howard Hinnant), matching the app's `format_epoch`.
+    // Civil-from-days (Howard Hinnant), like `types::format_epoch_long`.
     let z = timestamp.div_euclid(86_400) + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;

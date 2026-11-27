@@ -141,8 +141,14 @@ impl Shell {
                 let mut max_tab: TabId = 1;
                 let mut max_task: TaskId = 1;
                 let mut tasks = Vec::with_capacity(workspace.tasks.len());
+                let now = now_epoch();
                 for stored in workspace.tasks {
                     max_task = max_task.max(stored.id);
+                    let fallback_activity = if stored.created_at > 0 {
+                        stored.created_at
+                    } else {
+                        now
+                    };
                     let mut tabs: Vec<TabInfo> = stored
                         .tabs
                         .into_iter()
@@ -153,6 +159,11 @@ impl Shell {
                                 info.title = tab.title;
                             }
                             info.private = tab.private;
+                            info.last_activity = if tab.last_activity > 0 {
+                                tab.last_activity
+                            } else {
+                                fallback_activity
+                            };
                             info
                         })
                         .collect();
@@ -183,6 +194,21 @@ impl Shell {
                     .selected_task_id
                     .and_then(|id| tasks.iter().position(|task| task.id == id))
                     .unwrap_or(0);
+                // Min `tasks.isCollapsed`: a task idle for a week renders
+                // collapsed; the selected task always opens.
+                for (index, task) in tasks.iter_mut().enumerate() {
+                    if index == selected {
+                        continue;
+                    }
+                    let activities: Vec<i64> =
+                        task.tabs.iter().map(|tab| tab.last_activity).collect();
+                    if crate::min_rules::task_stale(
+                        crate::min_rules::task_last_activity(&activities),
+                        now,
+                    ) {
+                        task.collapsed = true;
+                    }
+                }
                 (tasks, selected, max_tab + 1, max_task + 1)
             }
             _ => (
@@ -413,13 +439,13 @@ impl Shell {
         let mut signature = format!("{};", self.tasks[self.selected].id);
         for task in &self.tasks {
             signature.push_str(&format!(
-                "{}:{}:{}|",
-                task.id, task.name, task.tabs[task.active].id
+                "{}:{}:{}:{}|",
+                task.id, task.name, task.tabs[task.active].id, task.collapsed
             ));
             for tab in &task.tabs {
                 signature.push_str(&format!(
-                    "{}:{}:{}:{}|",
-                    tab.id, tab.url, tab.title, tab.private
+                    "{}:{}:{}:{}:{}|",
+                    tab.id, tab.url, tab.title, tab.private, tab.last_activity
                 ));
             }
             for (url, title) in &task.closed {
@@ -458,6 +484,7 @@ impl Shell {
                             url: tab.url.clone(),
                             title: tab.title.clone(),
                             private: tab.private,
+                            last_activity: tab.last_activity,
                         })
                         .collect(),
                     active_tab_id: Some(task.tabs[task.active].id),

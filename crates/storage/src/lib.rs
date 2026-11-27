@@ -12,7 +12,7 @@ use thiserror::Error;
 mod schema;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i32 = 9;
+pub const SCHEMA_VERSION: i32 = 10;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -59,6 +59,8 @@ pub struct WorkspaceTab {
     pub title: String,
     /// Private tabs never enter history or suggestions.
     pub private: bool,
+    /// Min's per-tab `lastActivity` (Unix seconds); 0 when unknown.
+    pub last_activity: i64,
 }
 
 /// Min-style task group: named tabs with a selected tab.
@@ -290,14 +292,15 @@ impl Storage {
             )?;
             for (tab_position, tab) in task.tabs.iter().enumerate() {
                 transaction.execute(
-                    "INSERT INTO tabs (id, task_id, url, title, position, private) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT INTO tabs (id, task_id, url, title, position, private, last_activity) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         tab.id as i64,
                         task.id as i64,
                         tab.url,
                         tab.title,
                         tab_position as i64,
-                        tab.private as i64
+                        tab.private as i64,
+                        tab.last_activity
                     ],
                 )?;
             }
@@ -344,7 +347,7 @@ impl Storage {
         }
 
         let mut tab_statement = self.conn.prepare(
-            "SELECT id, url, title, private FROM tabs WHERE task_id = ?1 ORDER BY position ASC",
+            "SELECT id, url, title, private, last_activity FROM tabs WHERE task_id = ?1 ORDER BY position ASC",
         )?;
         let mut tasks = Vec::with_capacity(task_rows.len());
         for (id, name, active_tab_id, collapsed, created_at) in task_rows {
@@ -355,6 +358,7 @@ impl Storage {
                         url: row.get(1)?,
                         title: row.get(2)?,
                         private: row.get::<_, i64>(3)? != 0,
+                        last_activity: row.get(4)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

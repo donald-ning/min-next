@@ -4,6 +4,10 @@ use crate::{BookmarkEntry, SCHEMA_VERSION, StorageError};
 use rusqlite::Connection;
 use tracing::debug;
 
+pub(crate) const SCHEMA_V10: &str = r#"
+ALTER TABLE tabs ADD COLUMN last_activity INTEGER NOT NULL DEFAULT 0;
+"#;
+
 pub(crate) const SCHEMA_V9: &str = r#"
 CREATE TABLE IF NOT EXISTS passwords (
     id INTEGER PRIMARY KEY,
@@ -184,6 +188,14 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         transaction.commit()?;
         current = 9;
         debug!("storage: migrated schema to v9 (saved passwords)");
+    }
+    if current < 10 {
+        let transaction = conn.transaction()?;
+        transaction.execute_batch(SCHEMA_V10)?;
+        transaction.pragma_update(None, "user_version", 10)?;
+        transaction.commit()?;
+        current = 10;
+        debug!("storage: migrated schema to v10 (tab activity)");
     }
     let _ = current;
     Ok(())

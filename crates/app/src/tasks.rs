@@ -67,6 +67,9 @@ impl Shell {
         self.close_find(cx);
         if index != self.selected {
             self.selected = index;
+            let now = now_epoch();
+            let active_index = self.active_index();
+            self.task_mut().tabs[active_index].last_activity = now;
             let active = self.active_tab().id;
             self.commands
                 .borrow_mut()

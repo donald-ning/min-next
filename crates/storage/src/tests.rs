@@ -138,12 +138,14 @@ fn workspace_roundtrips() {
                         url: "https://example.com/".into(),
                         title: "Example Domain".into(),
                         private: false,
+                        last_activity: 1_700_000_010,
                     },
                     WorkspaceTab {
                         id: 2,
                         url: "https://niagara.example/".into(),
                         title: "Niagara".into(),
                         private: true,
+                        last_activity: 1_700_000_020,
                     },
                 ],
                 active_tab_id: Some(2),
@@ -162,6 +164,7 @@ fn workspace_roundtrips() {
                     url: String::new(),
                     title: "New Tab".into(),
                     private: false,
+                    last_activity: 1_700_000_030,
                 }],
                 active_tab_id: None,
                 collapsed: true,
@@ -189,6 +192,7 @@ fn workspace_save_replaces_previous() {
             url: "https://a.example/".into(),
             title: "A".into(),
             private: false,
+            last_activity: 1_700_000_040,
         }],
         active_tab_id: Some(1),
         collapsed: false,
@@ -203,6 +207,7 @@ fn workspace_save_replaces_previous() {
         url: "https://b.example/".into(),
         title: "B".into(),
         private: false,
+        last_activity: 1_700_000_050,
     });
     storage.save_workspace(&workspace).unwrap();
 
@@ -409,8 +414,13 @@ fn migrates_v8_database_with_passwords_table() {
     drop(storage);
     {
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("DROP TABLE passwords; PRAGMA user_version = 8;")
-            .unwrap();
+        // Rebuild the v8 shape: no password table, no tab activity column.
+        conn.execute_batch(
+            "DROP TABLE passwords;
+             ALTER TABLE tabs DROP COLUMN last_activity;
+             PRAGMA user_version = 8;",
+        )
+        .unwrap();
     }
     let storage = Storage::open(&path).unwrap();
     storage.save_password("https://a.example", "alice").unwrap();
@@ -419,7 +429,45 @@ fn migrates_v8_database_with_passwords_table() {
         .conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, SCHEMA_VERSION);
+    drop(storage);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir(&dir);
+}
+
+#[test]
+fn migrates_v3_database_with_tab_activity() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("min-next-activity-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{stamp}.db"));
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(super::schema::SCHEMA_V3).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, name, position, active_tab_id) VALUES (1, 'Old', 0, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tabs (id, task_id, url, title, position) VALUES (1, 1, 'https://a.example/', 'A', 0)",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+    }
+
+    let storage = Storage::open(&path).unwrap();
+    let version: i32 = storage
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    let workspace = storage.load_workspace().unwrap().unwrap();
+    assert_eq!(workspace.tasks[0].tabs[0].last_activity, 0);
     drop(storage);
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir(&dir);
@@ -437,6 +485,8 @@ fn migrates_v7_database_with_bookmark_tags() {
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(super::schema::SCHEMA_V5).unwrap();
+        // v7 also has the task/tab tables that later migrations touch.
+        conn.execute_batch(super::schema::SCHEMA_V3).unwrap();
         conn.execute(
             "INSERT INTO bookmarks (url, title, created_at) VALUES ('https://a.example/', 'A', 1)",
             [],

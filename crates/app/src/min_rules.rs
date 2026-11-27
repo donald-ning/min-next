@@ -64,6 +64,45 @@ pub(crate) fn task_number_index(collapsed: &[bool], number: usize) -> Option<usi
         .map(|(index, _)| index)
 }
 
+/// Min `tasks.getLastActivity`: the newest activity among a task's tabs.
+pub(crate) fn task_last_activity(activities: &[i64]) -> i64 {
+    activities.iter().copied().max().unwrap_or(0)
+}
+
+/// Min `getTaskRelativeDate`: recent tasks show no date (to save space); a task
+/// must be inactive since at least five days before today's midnight to show
+/// `Month D, YYYY`. `today_start` is the UTC midnight (the same simplification
+/// as `suggestions::places`).
+pub(crate) fn task_date_label(last_activity: i64, today_start: i64) -> Option<String> {
+    if last_activity <= 0 || last_activity > today_start - 5 * 86_400 {
+        return None;
+    }
+    Some(format_task_date(last_activity))
+}
+
+pub(crate) fn format_task_date(epoch: i64) -> String {
+    crate::types::format_epoch_long(epoch)
+}
+
+/// Min `tasks.isCollapsed`: seven days without activity collapses a task.
+pub(crate) fn task_stale(last_activity: i64, now: i64) -> bool {
+    now - last_activity > 7 * 86_400
+}
+
+/// Min's task info container: the most recently active tab's title, clipped to
+/// 40 characters with an ellipsis.
+pub(crate) fn last_tab_title(titles: &[(i64, &str)]) -> String {
+    let Some((_, title)) = titles.iter().max_by_key(|(activity, _)| *activity) else {
+        return String::new();
+    };
+    if title.chars().count() > 40 {
+        let clipped: String = title.chars().take(40).collect();
+        format!("{clipped}...")
+    } else {
+        (*title).to_string()
+    }
+}
+
 pub(crate) fn replaces_blank(
     current_url: &str,
     current_private: bool,
@@ -118,6 +157,53 @@ mod tests {
         assert_eq!(task_number_index(&[true, true], 1), None);
         assert_eq!(task_number_index(&[false], 2), None);
         assert_eq!(task_number_index(&[false], 0), None);
+    }
+
+    #[test]
+    fn task_activity_is_the_newest_tab() {
+        assert_eq!(task_last_activity(&[]), 0);
+        assert_eq!(task_last_activity(&[10, 30, 20]), 30);
+    }
+
+    #[test]
+    fn task_dates_only_appear_after_five_days() {
+        let today_start = 1_700_006_400;
+        let cutoff = today_start - 5 * 86_400;
+        assert_eq!(task_date_label(today_start, today_start), None);
+        assert_eq!(task_date_label(cutoff + 1, today_start), None);
+        assert_eq!(task_date_label(0, today_start), None, "unknown activity");
+        assert_eq!(
+            task_date_label(cutoff, today_start).as_deref(),
+            Some("November 10, 2023")
+        );
+    }
+
+    #[test]
+    fn formats_task_dates_like_min() {
+        assert_eq!(format_task_date(1_696_291_200), "October 3, 2023");
+        assert_eq!(format_task_date(1_700_006_400), "November 15, 2023");
+    }
+
+    #[test]
+    fn tasks_untouched_for_seven_days_are_stale() {
+        let now = 1_700_000_000;
+        assert!(!task_stale(now, now));
+        assert!(!task_stale(now - 7 * 86_400, now), "exactly seven days");
+        assert!(task_stale(now - 7 * 86_400 - 1, now));
+    }
+
+    #[test]
+    fn last_tab_title_is_the_most_recent_and_short() {
+        assert_eq!(last_tab_title(&[]), "");
+        assert_eq!(last_tab_title(&[(1, "First"), (3, "Latest")]), "Latest");
+        assert_eq!(last_tab_title(&[(1, "")]), "");
+        let forty = "x".repeat(40);
+        assert_eq!(last_tab_title(&[(1, &forty)]), forty, "40 chars fit");
+        let long = "x".repeat(41);
+        assert_eq!(
+            last_tab_title(&[(1, &long)]),
+            format!("{}...", "x".repeat(40))
+        );
     }
 
     #[test]
