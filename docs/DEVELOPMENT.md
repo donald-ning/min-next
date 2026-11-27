@@ -104,10 +104,11 @@ MIN_NEXT_SCRIPT="focus-location;type:example.com;enter;sleep:1500;cmd-f;sleep:80
 
 ```sh
 ./scripts/build-macos-app.sh --cef --release
-./scripts/benchmark-macos.sh --settle 6
+./scripts/benchmark-macos.sh --settle 60 --sample 10
+HOME=$(mktemp -d) ./scripts/benchmark-macos.sh --settle 60   # 单空白标签
 ```
 
-`benchmark-macos.sh` 测量启动到首个 `view attached` 的墙钟时间，并在稳定后汇总主进程与 CEF helpers 的 RSS。它只跑一次，不与 Min/Electron 做自动对比。比较不同版本时保持恢复的工作区一致。
+`benchmark-macos.sh` 测量启动到首个 `view attached` 的墙钟时间，稳定 `--settle` 秒后按进程列出 RSS，再用 `top` 的第二个样本给出 `--sample` 秒内的 CPU（占单核百分比）与合计。`--home`/`HOME` 指向空目录时是单空白标签的全新 profile；不传时恢复已保存工作区，比较不同版本要固定同一条件。它不与 Min/Electron 做自动对比。
 
 ## 8. 图标
 
@@ -155,6 +156,7 @@ GPUI 升级按 UI 变更处理，必须实际启动检查。
 | 标签保活、切换不重载 | 通过（日志） |
 | 焦点切换、页面内宿主快捷键 | 日志/单测；真实按键注入受环境限制 |
 | 查找栏、建议面板、空查询 top sites | 截图 |
+| Release 空闲基线（单空白标签，60 s） | 127 MB RSS / 3.3% CPU（ROADMAP 记录） |
 | 网页内输入法、滚动、resize、DPI | **未人工验收** |
 | 渲染进程崩溃 → 崩溃页 → Reload | 日志 + 截图；强制杀进程后有偶发多余标签/任务待查 |
 | Windows / Linux 构建 | 未验证 |

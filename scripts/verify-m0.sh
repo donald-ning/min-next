@@ -17,6 +17,7 @@ fi
 
 # The bundler is part of the build; catch syntax errors without a CEF tree.
 python3 -m py_compile scripts/bundle-macos-app.py
+bash -n scripts/benchmark-macos.sh
 
 cargo fmt --all -- --check
 cargo check --workspace

@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# Measure a packaged macOS build: startup-to-attach and settled RSS.
+# Measure a packaged macOS build: startup-to-attach, settled RSS and CPU.
 #
 #   scripts/benchmark-macos.sh                    # target/bundle/Min Next.app
-#   scripts/benchmark-macos.sh --app path/to/App --settle 10
+#   scripts/benchmark-macos.sh --settle 10 --sample 30
+#   HOME=$(mktemp -d) scripts/benchmark-macos.sh --settle 60   # fresh profile
 #
 # Build the bundle first (scripts/build-macos-app.sh --cef --release). The app
-# restores its saved workspace, so keep it comparable between runs. Numbers
-# cover the main process plus CEF helper processes and are not a comparison
-# with Min/Electron unless both are measured the same way.
+# restores its saved workspace, so keep runs comparable: pass `--home` (or a
+# fresh HOME) to measure the single blank tab. Numbers cover the main process
+# plus CEF helper processes and are not a comparison with Min/Electron unless
+# both are measured the same way.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 app="target/bundle/Min Next.app"
 settle=6
+sample=5
+home=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -25,8 +29,16 @@ while [ "$#" -gt 0 ]; do
             settle="$2"
             shift 2
             ;;
+        --sample)
+            sample="$2"
+            shift 2
+            ;;
+        --home)
+            home="$2"
+            shift 2
+            ;;
         -h|--help)
-            sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -36,15 +48,22 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-binary="$app/Contents/MacOS/min-next-app"
+binary="$app/Contents/MacOS/Min Next"
 if [ ! -x "$binary" ]; then
     echo "app binary not found: $binary" >&2
     echo "run scripts/build-macos-app.sh --cef --release first" >&2
     exit 1
 fi
 
+if [ -n "$home" ]; then
+    mkdir -p "$home"
+    export HOME="$home"
+fi
+
 log=$(mktemp "${TMPDIR:-/tmp}/min-next-bench.XXXXXX")
-trap 'rm -f "$log"' EXIT
+before=$(mktemp "${TMPDIR:-/tmp}/min-next-cpu-before.XXXXXX")
+after=$(mktemp "${TMPDIR:-/tmp}/min-next-cpu-after.XXXXXX")
+trap 'rm -f "$log" "$before" "$after"' EXIT
 
 now_ms() {
     python3 -c 'import time; print(time.time_ns() // 1000000)'
@@ -76,15 +95,65 @@ fi
 
 sleep "$settle"
 
-rss=$(ps -axo rss=,command= | awk '
-    /min-next-app Helper/ || /Min Next\.app\/Contents\/MacOS\/min-next-app/ {
-        sum += $1
-        count += 1
-    }
-    END { printf "%d %d", sum, count }
-')
-rss_kb=${rss% *}
-processes=${rss#* }
+# `cputime` deltas give per-process CPU; top truncates the command column so it
+# cannot identify the main binary, and rounds idle to 0.0%.
+snapshot() {
+    ps -axo pid=,cputime=,rss=,command= | LC_ALL=C awk '
+        /\.app\/Contents\/MacOS\/Min Next Helper/ ||
+        /\.app\/Contents\/MacOS\/Min Next( |$)/ { print }'
+}
+
+snapshot >"$before"
+sleep "$sample"
+snapshot >"$after"
+
+report=$(python3 - "$before" "$after" "$sample" <<'PY'
+import sys
+
+
+def seconds(stamp):
+    days = 0
+    if "-" in stamp:
+        days, stamp = stamp.split("-", 1)
+        days = int(days)
+    parts = [float(part) for part in stamp.split(":")]
+    if len(parts) == 3:
+        total = parts[0] * 3600 + parts[1] * 60 + parts[2]
+    elif len(parts) == 2:
+        total = parts[0] * 60 + parts[1]
+    else:
+        total = parts[0]
+    return days * 86400 + total
+
+
+def load(path):
+    rows = {}
+    with open(path) as handle:
+        for line in handle:
+            fields = line.split(None, 3)
+            if len(fields) < 4:
+                continue
+            pid, cputime, rss, command = fields
+            rows[int(pid)] = (seconds(cputime), int(rss), command.strip())
+    return rows
+
+
+before, after, window = load(sys.argv[1]), load(sys.argv[2]), float(sys.argv[3])
+total = 0.0
+for pid, (cputime, rss, command) in sorted(after.items()):
+    delta = max(0.0, cputime - before.get(pid, (cputime, 0, ""))[0])
+    percent = delta / window * 100.0
+    total += percent
+    print("  %-7s %6.1f%%  %5d MB  %s" % (pid, percent, rss / 1024, command))
+print("TOTAL %.1f" % total)
+PY
+)
+
+rss_kb=$(LC_ALL=C awk '{ sum += $3; count += 1 } END { printf "%d %d", sum, count }' "$after")
+processes=${rss_kb#* }
+rss_kb=${rss_kb% *}
+cpu_total=${report##*TOTAL }
+cpu_rows=${report%TOTAL *}
 
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
@@ -92,4 +161,6 @@ wait "$pid" 2>/dev/null || true
 echo "app:                 $app"
 echo "startup-to-attach:   $((attached - start)) ms"
 echo "rss (${processes} procs):  $((rss_kb / 1024)) MB"
+echo "cpu (${sample}s sample):   ${cpu_total}% of one core"
+[ -n "$cpu_rows" ] && echo "$cpu_rows"
 echo "settle:              ${settle}s"
