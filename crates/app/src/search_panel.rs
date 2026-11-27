@@ -238,74 +238,70 @@ impl Shell {
             };
             let row = row.when(selected, |this| this.bg(rgb(selection_bg())));
             rows.push(row.into_any_element());
-        }
-
-        // Min's preview card belongs to the focused result, not the first row.
-        if let Some(first) = self
-            .suggest_index
-            .and_then(|index| results.get(index))
-            .filter(|suggestion| {
-                matches!(
+            if selected
+                && matches!(
                     suggestion.kind,
                     SuggestionKind::History
                         | SuggestionKind::Bookmark
                         | SuggestionKind::OpenTab
                         | SuggestionKind::TopSite
                 )
-            })
-        {
-            let title = if first.title.is_empty() {
-                first.url.clone()
-            } else {
-                first.title.clone()
-            };
-            rows.push(
-                div()
-                    .id("suggest-preview")
-                    .cursor_pointer()
-                    .flex()
-                    .gap(px(12.))
-                    .px(px(9.))
-                    .py(px(8.))
-                    .hover(|style| style.bg(rgb(hover_bg())))
-                    .on_click(cx.listener({
-                        let url = first.url.clone();
-                        move |shell, _, _window, cx| shell.commit_location(&url, cx)
-                    }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(60.))
-                            .h(px(40.))
-                            .rounded(px(4.))
-                            .bg(rgb(selection_bg())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(text_dim()))
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(first.url.clone()),
-                            ),
-                    )
-                    .into_any_element(),
-            );
+            {
+                let title = if suggestion.title.is_empty() {
+                    suggestion.url.clone()
+                } else {
+                    suggestion.title.clone()
+                };
+                let url = suggestion.url.clone();
+                rows.push(
+                    div()
+                        .id("suggest-preview")
+                        .cursor_pointer()
+                        .flex()
+                        .gap(px(12.))
+                        .px(px(9.))
+                        .py(px(8.))
+                        .hover(|style| style.bg(rgb(hover_bg())))
+                        .on_click(
+                            cx.listener(move |shell, _, _window, cx| {
+                                shell.commit_location(&url, cx)
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(60.))
+                                .h(px(40.))
+                                .rounded(px(4.))
+                                .bg(rgb(selection_bg())),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(text_dim()))
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(suggestion.url.clone()),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
         }
 
         Some(

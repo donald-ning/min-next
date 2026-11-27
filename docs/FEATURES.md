@@ -34,7 +34,7 @@
 | 空查询建议 | 展示常用站点 | `TopSitesPlugin`：访问次数前 5，其后打开标签 | 已复刻 |
 | 建议顺序 | calculator → places → search suggestions → bangs | calculator → history(FTS5) → bookmarks → top sites → open tabs → bangs → search | 已复刻 |
 | 建议行样式 | 标题/URL、站点/搜索图标区分 | 平铺行；长 URL/标题省略；远程行不区分站点/搜索图标 | 部分 |
-| 预览卡 | 选中（↑/↓）的页面结果旁显示预览卡 | ↑/↓ 移动 `suggest_index`；仅当选中项是历史/书签/打开标签/常用站点时显示，Enter 打开选中项 | 已复刻（卡片在列表末尾，Min 紧邻选中行） |
+| 预览卡 | 选中（↑/↓）的页面结果旁显示预览卡 | ↑/↓ 移动 `suggest_index`；仅当选中项是历史/书签/打开标签/常用站点时显示，Enter 打开选中项 | 已复刻（卡片紧邻选中行） |
 | 计算器 | 三位以上算术，点击复制 | 同左，显示 “Click to copy” → “Copied!” | 已复刻 |
 | 历史/书签 | places 插件 | FTS5 前缀 + bm25；书签 LIKE | 已复刻 |
 | 即时答案 | DuckDuckGo API，卡片 | 180 ms 去抖、代际保护；无缩略图/汇率格式化 | 部分 |
