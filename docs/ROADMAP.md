@@ -14,7 +14,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 | 查找栏、下载面板、密码、阅读视图、设置、菜单 | 完成（各有偏差） |
 | 打包（Helper、框架裁剪、图标、DMG） | 完成；未签名 |
 | Windows / Linux | 未构建 |
-| CI | 无 |
+| CI | macOS：GitHub Actions 跑 `verify-m0.sh`（行数守卫 + fmt/check/test）；Windows：非阻塞 `cargo check` 早期信号 |
 
 ## 2. 本轮验证记录（2026-11-27）
 
@@ -31,6 +31,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（启动）：`min_rules::startup_plan` 覆盖 Min `startupTabOption` 1/2/3；设置面板三选一；实机验证选项 1 保留选中任务、2 新建任务并保留旧任务、3 丢弃旧任务。
 - TDD 切片（键位）：`keymap_spec` 统一 `cx.bind_keys` 与审计；新增 duplicateTab / copyPageURL / closeAllTabs / showMenu / reloadIgnoringCache，`mod+enter`（completeSearchbar/followLink）、`shift+option+mod+1–9`（直接切任务）已实现；仅 `mod+\`、`shift+mod+m`、`shift+mod+n` 标注不支持。脚本验证复制标签、忽略缓存重载、关闭全部标签、直接切任务、Cmd+Enter 补全、find 跟随链接。
 - TDD 切片（URL）：新增 `suggestions/url`，先写 5 组失败测试，再按 Min `urlParser.js` 实现；`example.org` 实际导航为 `http://example.org`（CEF 再重定向 HTTPS），`niagara falls` 导航到 DuckDuckGo 搜索。`psl` crate 负责公共后缀。
+- CI：新增 `.github/workflows/ci.yml`。macOS 任务直接运行 `verify-m0.sh`，与本地同一道闸；Windows 任务只做 `cargo check --workspace`（mock 引擎），标记为非阻塞，CEF 的 Windows 构建仍未做。`verify-m0.sh` 同时检查 bundler 的 Python 语法。
 - TDD 切片（下载动作）：`copy_download`（临时目录复制、目标目录缺失报错）与 `file_drag_payload`（`ExternalDragPayload::Files`，目录标记 false）先写失败测试；完成后行新增 `Save…`（NSSavePanel → 复制副本）与原生文件拖出（GPUI `on_drag` + `external_drag_payload`）。CEF 调试包用页面内 blob 触发真实下载，截图确认 `Completed` 行与 `Save…`；原生拖拽与保存面板的交互未在无合成输入的环境中点击验证。
 - TDD 切片（任务信息）：`task_last_activity`、`task_date_label`（5 天阈值、`Month D, YYYY`）、`task_stale`（7 天默认折叠）、`last_tab_title`（40 字符）先写失败测试；`TabInfo.last_activity` 在新建/切换/关闭后选中时打点，随 workspace 持久化（schema v10）；任务面板显示最近标签标题与日期。迁移测试覆盖 v3→v10 与 v8→v10。
 - TDD 切片（标签）：新增 `min_rules` 纯规则模块，先写 3 个失败测试（新标签插入位置、关闭后选中、空白标签替换），再实现并接入 `open_tab`/`new_task`；接入后脚本验证标签顺序为 `[example.com, 新空白, example.org]`。
@@ -115,6 +116,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - [ ] 人工验证网页内输入法、键盘、滚轮、resize、DPI。
 - [ ] 渲染进程崩溃恢复与优雅退出。
 - [ ] Windows / Linux 构建与 CEF 集成。
+- [x] macOS CI：行数守卫、bundler 语法、fmt/check/test。
 - [ ] 三平台 CI。
 
 **M0 未完成前不宣称跨平台可用。**
@@ -138,4 +140,4 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 2. 测稳定空闲基线；若后台标签明显耗电，再做节流/挂起。
 3. 渲染进程崩溃提示与重载。
 4. P1 下载项已完成（另存为副本、拖出、取消、暂停/恢复、完成后 120 秒自动隐藏）。
-5. 开始 Windows 构建验证；CI 至少覆盖 fmt/check/test。
+5. CI 已覆盖 macOS 的 fmt/check/test；Windows 只做 mock 引擎的 `cargo check`（非阻塞）。下一步是真正的 Windows/Linux 构建与 CEF 集成。

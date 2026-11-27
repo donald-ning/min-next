@@ -158,7 +158,7 @@ GPUI 升级按 UI 变更处理，必须实际启动检查。
 | 网页内输入法、滚动、resize、DPI | **未人工验收** |
 | 渲染进程崩溃 → 崩溃页 → Reload | 日志 + 截图；强制杀进程后有偶发多余标签/任务待查 |
 | Windows / Linux 构建 | 未验证 |
-| CI | 无 |
+| CI | macOS：GitHub Actions 运行 `verify-m0.sh`；Windows：非阻塞 `cargo check --workspace` |
 
 ## 12. 常见问题
 

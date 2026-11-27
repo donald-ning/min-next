@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      # One source of truth with local development: the 750-line guard,
+      # fmt --check, cargo check and cargo test.
+      - name: Verify
+        run: ./scripts/verify-m0.sh
+
+  windows:
+    # Early signal only. The mock engine and storage build on Windows, but the
+    # CEF backend has never been built there, so this job reports without
+    # blocking merges until Windows support is real (docs/ROADMAP.md).
+    continue-on-error: true
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check (mock engine)
+        run: cargo check --workspace
