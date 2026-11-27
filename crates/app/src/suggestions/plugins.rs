@@ -1,6 +1,7 @@
 //! History, bookmarks, open-tab and web-search suggestion plugins.
 
-use super::{Suggestion, SuggestionKind, SuggestionPlugin, normalize_location};
+use super::{Suggestion, SuggestionKind, SuggestionPlugin};
+use crate::search_engine::SearchEngine;
 use storage::Storage;
 
 /// Min's places plugin: SQLite history, FTS5-ranked.
@@ -57,6 +58,28 @@ impl SuggestionPlugin for BookmarkPlugin<'_> {
     }
 }
 
+/// Min's top sites: shown when the editor is empty, ranked by visit count.
+pub struct TopSitesPlugin<'a> {
+    pub sites: &'a [storage::HistoryEntry],
+}
+
+impl SuggestionPlugin for TopSitesPlugin<'_> {
+    fn suggestions(&self, query: &str, limit: usize) -> Vec<Suggestion> {
+        if !query.trim().is_empty() {
+            return Vec::new();
+        }
+        self.sites
+            .iter()
+            .take(limit)
+            .map(|site| Suggestion {
+                title: site.title.clone(),
+                url: site.url.clone(),
+                kind: SuggestionKind::TopSite,
+            })
+            .collect()
+    }
+}
+
 /// Pages that are already open in this window.
 pub struct OpenTabsPlugin<'a> {
     pub tabs: &'a [Suggestion],
@@ -82,7 +105,9 @@ impl SuggestionPlugin for OpenTabsPlugin<'_> {
 }
 
 /// The implicit "search the web" row.
-pub struct SearchPlugin;
+pub struct SearchPlugin {
+    pub engine: SearchEngine,
+}
 
 impl SuggestionPlugin for SearchPlugin {
     fn suggestions(&self, query: &str, _limit: usize) -> Vec<Suggestion> {
@@ -92,7 +117,7 @@ impl SuggestionPlugin for SearchPlugin {
         }
         vec![Suggestion {
             title: query.to_string(),
-            url: normalize_location(query),
+            url: self.engine.search_url(query),
             kind: SuggestionKind::Search,
         }]
     }

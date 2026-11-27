@@ -13,13 +13,14 @@
 mod handlers;
 mod platform_view;
 
+use crate::pump::fallback_interval_ms;
 use crate::{
     BrowserEngine, BrowserError, BrowserEvent, NavigationState, ParentView, TabId, ViewRect,
 };
 use cef::args::Args;
 use cef::*;
 use handlers::{
-    CefContextMenuHandler, CefDisplayHandler, CefDownloadHandler, CefFindHandler,
+    CefContextMenuHandler, CefDisplayHandler, CefDownloadHandler, CefFindHandler, CefFocusHandler,
     CefKeyboardHandler, CefLifeSpanHandler, CefLoadHandler, CefRequestHandler,
 };
 use std::cell::RefCell;
@@ -38,6 +39,8 @@ static PUMP_EPOCH: OnceLock<Instant> = OnceLock::new();
 static PUMP_DUE_MS: AtomicI64 = AtomicI64::new(-1);
 /// Last unconditional pump, used when CEF does not report a schedule.
 static LAST_FALLBACK_MS: AtomicI64 = AtomicI64::new(-1000);
+/// Last `OnScheduleMessagePumpWork`; negative until CEF calls it once.
+static LAST_SCHEDULE_MS: AtomicI64 = AtomicI64::new(-1);
 
 fn now_ms() -> i64 {
     PUMP_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as i64
@@ -46,11 +49,9 @@ fn now_ms() -> i64 {
 /// CEF tells the host when it next needs `DoMessageLoopWork`; a negative delay
 /// means "as soon as possible" and replaces any pending deadline.
 fn schedule_pump(delay_ms: i64) {
-    let due = if delay_ms <= 0 {
-        0
-    } else {
-        now_ms() + delay_ms
-    };
+    let now = now_ms();
+    LAST_SCHEDULE_MS.store(now, Ordering::Relaxed);
+    let due = if delay_ms <= 0 { 0 } else { now + delay_ms };
     tracing::trace!("cef: schedule pump delay={delay_ms} due={due}");
     PUMP_DUE_MS.store(due, Ordering::SeqCst);
 }
@@ -139,6 +140,10 @@ wrap_client! {
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(CefKeyboardHandler::new())
+        }
+
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(CefFocusHandler::new())
         }
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
@@ -314,7 +319,8 @@ impl BrowserEngine for CefEngine {
                 // Some release builds never receive OnScheduleMessagePumpWork;
                 // keep CEF advancing at ~60 Hz so pages still load and paint.
                 let now = now_ms();
-                if now - LAST_FALLBACK_MS.load(Ordering::Relaxed) >= 16 {
+                let interval = fallback_interval_ms(LAST_SCHEDULE_MS.load(Ordering::Relaxed), now);
+                if now - LAST_FALLBACK_MS.load(Ordering::Relaxed) >= interval {
                     LAST_FALLBACK_MS.store(now, Ordering::Relaxed);
                     tracing::trace!("cef: fallback pump at {now}");
                     do_message_loop_work();
@@ -471,6 +477,36 @@ impl BrowserEngine for CefEngine {
         })
     }
 
+    fn reload_ignore_cache(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        Self::with_browser(tab_id, |browser| {
+            browser.reload_ignore_cache();
+        })
+    }
+
+    fn pause_download(&mut self, file: &str) -> Result<(), BrowserError> {
+        if handlers::pause_download(file) {
+            Ok(())
+        } else {
+            Err(BrowserError::UnknownDownload(file.to_string()))
+        }
+    }
+
+    fn resume_download(&mut self, file: &str) -> Result<(), BrowserError> {
+        if handlers::resume_download(file) {
+            Ok(())
+        } else {
+            Err(BrowserError::UnknownDownload(file.to_string()))
+        }
+    }
+
+    fn cancel_download(&mut self, file: &str) -> Result<(), BrowserError> {
+        if handlers::cancel_download(file) {
+            Ok(())
+        } else {
+            Err(BrowserError::UnknownDownload(file.to_string()))
+        }
+    }
+
     fn set_zoom_level(&mut self, tab_id: TabId, level: f64) -> Result<(), BrowserError> {
         Self::with_browser(tab_id, |browser| {
             if let Some(host) = browser.host() {
@@ -482,6 +518,14 @@ impl BrowserEngine for CefEngine {
     fn set_focus(&mut self, tab_id: TabId, focused: bool) -> Result<(), BrowserError> {
         Self::with_browser(tab_id, |browser| {
             if let Some(host) = browser.host() {
+                if focused {
+                    // SetFocus only updates Chromium's internal focus; AppKit
+                    // still needs the view as first responder for key events and
+                    // the input method.
+                    let handle = host.window_handle();
+                    let ok = platform_view::make_first_responder(handle);
+                    tracing::debug!("cef: tab {tab_id} focus=true first_responder={ok}");
+                }
                 host.set_focus(i32::from(focused));
             }
         })
@@ -526,6 +570,15 @@ impl BrowserEngine for CefEngine {
     fn resize(&mut self, tab_id: TabId, bounds: ViewRect) -> Result<(), BrowserError> {
         let handle = self.view_handle(tab_id)?;
         platform_view::set_frame(handle, bounds);
+        // AppKit resizes the NSView, but Chromium's viewport and compositor
+        // only follow after WasResized; screen info covers Retina/DPI changes.
+        Self::with_browser(tab_id, |browser| {
+            if let Some(host) = browser.host() {
+                host.was_resized();
+                host.notify_screen_info_changed();
+            }
+        })?;
+        tracing::debug!("cef: tab {tab_id} resize {bounds:?}");
         Ok(())
     }
 

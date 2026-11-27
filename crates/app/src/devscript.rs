@@ -9,7 +9,7 @@
 //!
 //! Example: `MIN_NEXT_SCRIPT="type:niagara;enter;quit"`.
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Step {
     Keys(Vec<String>),
     Type(String),
@@ -18,6 +18,10 @@ pub(crate) enum Step {
     /// Run JavaScript in the active tab (`eval:<base64>` to keep the parser
     /// simple); used for page-level probes.
     Eval(String),
+    /// Resize the host window (diagnostics): `resize:900x600`.
+    Resize(f32, f32),
+    /// Post a synthetic host shortcut through AppKit: `post:cmd-t`.
+    Post(String),
     Sleep(u32),
     Quit,
 }
@@ -56,6 +60,25 @@ impl Script {
     }
 }
 
+/// Runs diagnostic steps that need only the host window.
+pub(crate) fn run_window_step(step: Step, window: &mut gpui_kit::Window) {
+    match step {
+        Step::Resize(width, height) => {
+            tracing::info!("[script] resize {width}x{height}");
+            window.resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height)));
+        }
+        Step::Post(token) => {
+            tracing::info!("[script] post {token}");
+            #[cfg(all(feature = "cef", target_os = "macos"))]
+            let posted = crate::appkit::post_test_shortcut(&token);
+            #[cfg(not(all(feature = "cef", target_os = "macos")))]
+            let posted = false;
+            tracing::info!("[script] posted {token}: {posted}");
+        }
+        _ => {}
+    }
+}
+
 fn parse(source: &str) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     for raw in source.split(';') {
@@ -69,6 +92,11 @@ fn parse(source: &str) -> Option<Vec<Step>> {
             steps.push(Step::Type(text.to_string()));
         } else if let Some(ms) = part.strip_prefix("sleep:") {
             steps.push(Step::Sleep(ms.parse().ok()?));
+        } else if let Some(size) = part.strip_prefix("resize:") {
+            let (width, height) = size.split_once('x')?;
+            steps.push(Step::Resize(width.parse().ok()?, height.parse().ok()?));
+        } else if let Some(token) = part.strip_prefix("post:") {
+            steps.push(Step::Post(token.to_string()));
         } else if part == "focus-location" {
             steps.push(Step::FocusLocation);
         } else if part == "quit" {
@@ -115,6 +143,11 @@ mod tests {
             parse("eval:Y29uc29sZS5sb2coMSk="),
             Some(vec![Step::Eval("Y29uc29sZS5sb2coMSk=".into())])
         );
+        assert_eq!(
+            parse("resize:900x600"),
+            Some(vec![Step::Resize(900.0, 600.0)])
+        );
+        assert_eq!(parse("resize:oops"), None);
         assert_eq!(parse("sleep:oops"), None);
     }
 }

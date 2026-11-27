@@ -13,8 +13,109 @@ use gpui_kit::{AnyElement, Context, FontWeight, div, px, rgb};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DownloadState {
     Active,
+    Paused,
     Done,
     Failed,
+}
+
+/// Min hides the download bar 120 s after the last completion when nothing is
+/// still progressing.
+pub(crate) fn downloads_auto_hide(
+    last_completed: Option<std::time::Instant>,
+    now: std::time::Instant,
+    any_active: bool,
+) -> bool {
+    if any_active {
+        return false;
+    }
+    last_completed.is_some_and(|done| now.saturating_duration_since(done).as_secs() >= 120)
+}
+
+/// Min's download state machine: finished/canceled are terminal, pause toggles
+/// only between active and paused.
+pub(crate) fn next_download_state(
+    current: DownloadState,
+    complete: bool,
+    canceled: bool,
+    interrupted: bool,
+    paused: bool,
+) -> DownloadState {
+    if matches!(current, DownloadState::Done | DownloadState::Failed) {
+        return current;
+    }
+    if complete {
+        return DownloadState::Done;
+    }
+    if canceled || interrupted {
+        return DownloadState::Failed;
+    }
+    if paused {
+        DownloadState::Paused
+    } else {
+        DownloadState::Active
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn download_panel_auto_hides_after_two_minutes() {
+        let now = std::time::Instant::now();
+        assert!(!downloads_auto_hide(None, now, false));
+        assert!(!downloads_auto_hide(
+            Some(now - std::time::Duration::from_secs(119)),
+            now,
+            false
+        ));
+        assert!(downloads_auto_hide(
+            Some(now - std::time::Duration::from_secs(120)),
+            now,
+            false
+        ));
+        assert!(!downloads_auto_hide(
+            Some(now - std::time::Duration::from_secs(300)),
+            now,
+            true
+        ));
+    }
+
+    #[test]
+    fn pause_and_resume_toggle_only_active_states() {
+        assert_eq!(
+            next_download_state(DownloadState::Active, false, false, false, true),
+            DownloadState::Paused
+        );
+        assert_eq!(
+            next_download_state(DownloadState::Paused, false, false, false, false),
+            DownloadState::Active
+        );
+    }
+
+    #[test]
+    fn terminal_states_never_revive() {
+        assert_eq!(
+            next_download_state(DownloadState::Done, false, false, false, true),
+            DownloadState::Done
+        );
+        assert_eq!(
+            next_download_state(DownloadState::Failed, false, false, false, false),
+            DownloadState::Failed
+        );
+        assert_eq!(
+            next_download_state(DownloadState::Paused, true, false, false, false),
+            DownloadState::Done
+        );
+        assert_eq!(
+            next_download_state(DownloadState::Active, false, true, false, false),
+            DownloadState::Failed
+        );
+        assert_eq!(
+            next_download_state(DownloadState::Active, false, false, true, false),
+            DownloadState::Failed
+        );
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,13 +134,6 @@ impl Shell {
         if event.file.is_empty() {
             return;
         }
-        let next = if event.complete {
-            DownloadState::Done
-        } else if event.canceled || event.interrupted {
-            DownloadState::Failed
-        } else {
-            DownloadState::Active
-        };
         let name = std::path::Path::new(&event.file)
             .file_name()
             .and_then(|name| name.to_str())
@@ -52,11 +146,13 @@ impl Shell {
         {
             entry.received = entry.received.max(event.received);
             entry.total = entry.total.max(event.total);
-            entry.state = match (entry.state, next) {
-                (DownloadState::Done, _) => DownloadState::Done,
-                (DownloadState::Failed, _) => DownloadState::Failed,
-                (_, next) => next,
-            };
+            entry.state = next_download_state(
+                entry.state,
+                event.complete,
+                event.canceled,
+                event.interrupted,
+                event.paused,
+            );
         } else {
             tracing::info!("download: {} -> {}", name, event.file);
             self.downloads.push(DownloadEntry {
@@ -64,20 +160,55 @@ impl Shell {
                 name: name.clone(),
                 received: event.received,
                 total: event.total,
-                state: next,
+                state: next_download_state(
+                    DownloadState::Active,
+                    event.complete,
+                    event.canceled,
+                    event.interrupted,
+                    event.paused,
+                ),
             });
             self.downloads_open = true;
         }
         if event.complete {
             tracing::info!("download: completed {name}");
+            self.last_download_completed = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Min's 120 s auto-hide leaves finished entries in place; the panel
+    /// reappears on the next download.
+    pub(crate) fn expire_download_panel(&mut self, cx: &mut Context<Self>) {
+        if self.downloads_open
+            && downloads_auto_hide(
+                self.last_download_completed,
+                std::time::Instant::now(),
+                self.active_downloads() > 0,
+            )
+        {
+            self.downloads_open = false;
+            cx.notify();
         }
     }
 
     pub(crate) fn active_downloads(&self) -> usize {
         self.downloads
             .iter()
-            .filter(|entry| entry.state == DownloadState::Active)
+            .filter(|entry| matches!(entry.state, DownloadState::Active | DownloadState::Paused))
             .count()
+    }
+
+    pub(crate) fn control_download(
+        &mut self,
+        file: &str,
+        action: DownloadAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.commands.borrow_mut().push(Command::ControlDownload {
+            file: file.to_string(),
+            action,
+        });
+        cx.notify();
     }
 
     pub(crate) fn toggle_downloads(&mut self, cx: &mut Context<Self>) {
@@ -87,8 +218,9 @@ impl Shell {
         self.query.clear();
         if !self.downloads_open {
             // Min removes finished items when the bar hides.
-            self.downloads
-                .retain(|entry| entry.state == DownloadState::Active);
+            self.downloads.retain(|entry| {
+                matches!(entry.state, DownloadState::Active | DownloadState::Paused)
+            });
         }
         cx.notify();
     }
@@ -96,7 +228,7 @@ impl Shell {
     fn close_downloads(&mut self, cx: &mut Context<Self>) {
         self.downloads_open = false;
         self.downloads
-            .retain(|entry| entry.state == DownloadState::Active);
+            .retain(|entry| matches!(entry.state, DownloadState::Active | DownloadState::Paused));
         cx.notify();
     }
 
@@ -133,9 +265,9 @@ impl Shell {
                         .text_color(rgb(text_dim()))
                         .hover(|style| style.bg(rgb(hover_bg())))
                         .on_click(cx.listener(|shell, _, _window, cx| {
-                            shell
-                                .downloads
-                                .retain(|entry| entry.state == DownloadState::Active);
+                            shell.downloads.retain(|entry| {
+                                matches!(entry.state, DownloadState::Active | DownloadState::Paused)
+                            });
                             cx.notify();
                         }))
                         .child("Clear"),
@@ -168,6 +300,7 @@ impl Shell {
             };
             let done = entry.state == DownloadState::Done;
             let failed = entry.state == DownloadState::Failed;
+            let paused = entry.state == DownloadState::Paused;
             let mut row = div()
                 .id(("download", index))
                 .flex()
@@ -200,6 +333,52 @@ impl Shell {
                         .text_color(rgb(text_dim()))
                         .child(status),
                 );
+            if !done && !failed {
+                let file = entry.file.clone();
+                let action = if paused {
+                    DownloadAction::Resume
+                } else {
+                    DownloadAction::Pause
+                };
+                let label = if paused { "Resume" } else { "Pause" };
+                title = title
+                    .child(
+                        div()
+                            .id(("download-toggle", index))
+                            .cursor_pointer()
+                            .px(px(4.))
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.))
+                            .text_size(px(12.))
+                            .hover(|style| style.bg(rgb(row_hover())))
+                            .on_click(cx.listener(move |shell, _, _window, cx| {
+                                cx.stop_propagation();
+                                shell.control_download(&file, action, cx);
+                            }))
+                            .child(label),
+                    )
+                    .child({
+                        let file = entry.file.clone();
+                        div()
+                            .id(("download-cancel", index))
+                            .cursor_pointer()
+                            .px(px(4.))
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.))
+                            .text_size(px(12.))
+                            .text_color(rgb(text_dim()))
+                            .hover(|style| style.bg(rgb(row_hover())))
+                            .on_click(cx.listener(move |shell, _, _window, cx| {
+                                cx.stop_propagation();
+                                shell.control_download(&file, DownloadAction::Cancel, cx);
+                            }))
+                            .child("Cancel")
+                    });
+            }
             if done || failed {
                 let path = entry.file.clone();
                 let reveal = done;
@@ -230,7 +409,7 @@ impl Shell {
                 );
             }
             row = row.child(title);
-            if entry.state == DownloadState::Active {
+            if matches!(entry.state, DownloadState::Active | DownloadState::Paused) {
                 row = row.child(
                     div()
                         .h(px(3.))
@@ -273,6 +452,7 @@ fn download_status(entry: &DownloadEntry) -> String {
     match entry.state {
         DownloadState::Done => "Completed".to_string(),
         DownloadState::Failed => "Failed".to_string(),
+        DownloadState::Paused => "Paused".to_string(),
         DownloadState::Active if entry.total > 0 => {
             let percent = (entry.received as f64 / entry.total as f64 * 100.0).round() as i64;
             format!(

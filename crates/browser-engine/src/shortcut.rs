@@ -18,6 +18,7 @@ const IS_REPEAT: u32 = 1 << 13;
 const MODIFIERS: u32 = SHIFT | CONTROL | ALT | COMMAND;
 
 const VK_TAB: i32 = 0x09;
+const VK_RETURN: i32 = 0x0D;
 const VK_0: i32 = 0x30;
 const VK_1: i32 = 0x31;
 const VK_2: i32 = 0x32;
@@ -29,6 +30,7 @@ const VK_7: i32 = 0x37;
 const VK_8: i32 = 0x38;
 const VK_9: i32 = 0x39;
 const VK_B: i32 = 0x42;
+const VK_C: i32 = 0x43;
 const VK_D: i32 = 0x44;
 const VK_E: i32 = 0x45;
 const VK_F: i32 = 0x46;
@@ -36,6 +38,7 @@ const VK_H: i32 = 0x48;
 const VK_J: i32 = 0x4A;
 const VK_K: i32 = 0x4B;
 const VK_L: i32 = 0x4C;
+const VK_M: i32 = 0x4D;
 const VK_N: i32 = 0x4E;
 const VK_P: i32 = 0x50;
 const VK_Q: i32 = 0x51;
@@ -57,6 +60,7 @@ const VK_F5: i32 = 0x74;
 const HOST_SHORTCUTS: &[(i32, u32, &str)] = &[
     (VK_T, COMMAND, "cmd-t"),
     (VK_W, COMMAND, "cmd-w"),
+    (VK_W, SHIFT | COMMAND, "shift-cmd-w"),
     (VK_L, COMMAND, "cmd-l"),
     (VK_K, COMMAND, "cmd-k"),
     (VK_R, COMMAND, "cmd-r"),
@@ -85,6 +89,21 @@ const HOST_SHORTCUTS: &[(i32, u32, &str)] = &[
     (VK_LEFT, ALT | SHIFT | COMMAND, "alt-cmd-shift-left"),
     (VK_RIGHT, ALT | SHIFT | COMMAND, "alt-cmd-shift-right"),
     (VK_D, COMMAND, "cmd-d"),
+    (VK_D, SHIFT | COMMAND, "shift-cmd-d"),
+    (VK_C, SHIFT | COMMAND, "shift-cmd-c"),
+    (VK_M, CONTROL, "ctrl-m"),
+    (VK_N, ALT | SHIFT | COMMAND, "alt-cmd-shift-n"),
+    (VK_F5, COMMAND, "cmd-f5"),
+    (VK_RETURN, COMMAND, "cmd-enter"),
+    (VK_1, ALT | SHIFT | COMMAND, "shift-alt-cmd-1"),
+    (VK_2, ALT | SHIFT | COMMAND, "shift-alt-cmd-2"),
+    (VK_3, ALT | SHIFT | COMMAND, "shift-alt-cmd-3"),
+    (VK_4, ALT | SHIFT | COMMAND, "shift-alt-cmd-4"),
+    (VK_5, ALT | SHIFT | COMMAND, "shift-alt-cmd-5"),
+    (VK_6, ALT | SHIFT | COMMAND, "shift-alt-cmd-6"),
+    (VK_7, ALT | SHIFT | COMMAND, "shift-alt-cmd-7"),
+    (VK_8, ALT | SHIFT | COMMAND, "shift-alt-cmd-8"),
+    (VK_9, ALT | SHIFT | COMMAND, "shift-alt-cmd-9"),
     (VK_B, SHIFT | COMMAND, "shift-cmd-b"),
     (VK_H, SHIFT | COMMAND, "shift-cmd-h"),
     (VK_F, COMMAND, "cmd-f"),
@@ -105,6 +124,58 @@ const HOST_SHORTCUTS: &[(i32, u32, &str)] = &[
     (VK_RIGHT_BRACKET, COMMAND, "cmd-]"),
     (VK_LEFT_BRACKET, COMMAND, "cmd-["),
 ];
+
+/// Maps an AppKit key event (NSEvent) to a host token.
+///
+/// `key` is `charactersIgnoringModifiers`; `key_code` covers the non-character
+/// keys (arrows, tab, page keys). Only Command combinations are considered:
+/// without Command there is no native menu accelerator to race with.
+pub fn keystroke_from_ns(
+    key: &str,
+    key_code: u16,
+    shift: bool,
+    control: bool,
+    alt: bool,
+    command: bool,
+) -> Option<&'static str> {
+    if !command {
+        return None;
+    }
+    let vk = match key_code {
+        0x30 => VK_TAB,
+        0x7B => VK_LEFT,
+        0x7C => VK_RIGHT,
+        0x74 => VK_PAGE_UP,
+        0x79 => VK_PAGE_DOWN,
+        0x60 => VK_F5,
+        _ => vk_from_char(key)?,
+    };
+    let mut modifiers = COMMAND;
+    if shift {
+        modifiers |= SHIFT;
+    }
+    if control {
+        modifiers |= CONTROL;
+    }
+    if alt {
+        modifiers |= ALT;
+    }
+    keystroke(vk, modifiers)
+}
+
+fn vk_from_char(key: &str) -> Option<i32> {
+    let ch = key.chars().next()?;
+    match ch {
+        'a'..='z' | 'A'..='Z' => Some(ch.to_ascii_uppercase() as i32),
+        '0'..='9' => Some(ch as i32),
+        '[' => Some(VK_LEFT_BRACKET),
+        ']' => Some(VK_RIGHT_BRACKET),
+        '=' => Some(VK_EQUALS),
+        '-' => Some(VK_MINUS),
+        ',' => Some(VK_COMMA),
+        _ => None,
+    }
+}
 
 /// Returns the GPUI token for a host shortcut, or `None` when the page should
 /// keep the key. Auto-repeat is ignored so held keys do not fire commands.
@@ -140,6 +211,31 @@ mod tests {
         assert_eq!(keystroke(VK_TAB, CONTROL | SHIFT), Some("ctrl-shift-tab"));
         assert_eq!(keystroke(VK_F5, 0), Some("f5"));
         assert_eq!(keystroke(VK_MINUS, COMMAND), Some("cmd--"));
+    }
+
+    #[test]
+    fn maps_appkit_keys() {
+        assert_eq!(
+            keystroke_from_ns("t", 0x11, false, false, false, true),
+            Some("cmd-t")
+        );
+        assert_eq!(
+            keystroke_from_ns("w", 0x0d, false, false, false, true),
+            Some("cmd-w")
+        );
+        assert_eq!(
+            keystroke_from_ns("q", 0x0c, false, false, false, true),
+            Some("cmd-q")
+        );
+        assert_eq!(
+            keystroke_from_ns("]", 0x1e, true, false, false, true),
+            Some("shift-cmd-]")
+        );
+        assert_eq!(
+            keystroke_from_ns("", 0x30, false, true, false, false),
+            None,
+            "ctrl-tab has no Command accelerator"
+        );
     }
 
     #[test]

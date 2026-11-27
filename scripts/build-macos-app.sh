@@ -7,7 +7,7 @@
 #   scripts/build-macos-app.sh --cef --run  # build + bundle + open the app
 #
 # The CEF build needs the runtime in $CEF_PATH (default ~/.local/share/cef);
-# see docs/DEVELOPMENT.md. The bundle is written to target/bundle/min-next-app.app.
+# see docs/DEVELOPMENT.md. The bundle is written to target/bundle/Min Next.app.
 set -euo pipefail
 
 usage() {
@@ -36,6 +36,10 @@ done
 
 cd "$(dirname "$0")/.."
 
+# cargo writes to $CARGO_TARGET_DIR when it is set (this machine shares one across
+# projects), so resolve the artifact the same way cargo did.
+target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
+
 if [ "$verify" -eq 1 ]; then
     ./scripts/verify-m0.sh
 fi
@@ -53,7 +57,13 @@ if [ "$engine" = cef ]; then
         exit 1
     fi
     cargo build "${cargo_args[@]}" --features cef
-    python3 scripts/bundle-macos-app.py --binary "target/$profile/min-next-app"
+    bundle_args=(--binary "$target_dir/$profile/min-next-app")
+    if [ "$profile" = debug ]; then
+        # The bundle hardlinks this one binary into all six executables, so a dev
+        # build costs ~8x the release binary; the bundler refuses it by default.
+        bundle_args+=(--debug)
+    fi
+    python3 scripts/bundle-macos-app.py "${bundle_args[@]}"
     app="target/bundle/Min Next.app"
     echo "built $app (CEF, $profile)"
     if [ "$run" -eq 1 ]; then
@@ -61,7 +71,7 @@ if [ "$engine" = cef ]; then
     fi
 else
     cargo build "${cargo_args[@]}"
-    binary="target/$profile/min-next-app"
+    binary="$target_dir/$profile/min-next-app"
     echo "built $binary (mock, $profile)"
     if [ "$run" -eq 1 ]; then
         exec "$binary"

@@ -19,11 +19,15 @@ use tracing::{error, info};
 
 static HANDLING_SEND_EVENT: AtomicBool = AtomicBool::new(false);
 
-/// True while GPUI UI (chrome, editor, overlays) should receive page-area
-/// clicks; false lets them fall through to the CEF view underneath.
-static PAGE_CAPTURES_INPUT: AtomicBool = AtomicBool::new(true);
+/// True while a GPUI surface covers the whole page area.
+static CAPTURE_ALL: AtomicBool = AtomicBool::new(true);
+/// Panel rectangles (window points, top-left) that keep clicks in GPUI.
+static CAPTURE_RECTS: std::sync::Mutex<Vec<crate::types::CaptureRect>> =
+    std::sync::Mutex::new(Vec::new());
 static SUPER_HIT_TEST: AtomicUsize = AtomicUsize::new(0);
 static HIT_TEST_INSTALLED: AtomicBool = AtomicBool::new(false);
+static SHORTCUT_MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
+static PENDING_SHORTCUTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 unsafe extern "C-unwind" fn is_handling_send_event(_this: &AnyObject, _cmd: Sel) -> Bool {
     Bool::new(HANDLING_SEND_EVENT.load(Ordering::Relaxed))
@@ -156,6 +160,171 @@ fn ns_view(window: &mut gpui_kit::Window) -> Option<*mut AnyObject> {
     Some(appkit.ns_view.as_ptr().cast::<AnyObject>())
 }
 
+/// True when the key window's first responder is CEF's web view.
+fn page_has_first_responder() -> bool {
+    unsafe {
+        let Some(app_class) = AnyClass::get(c"NSApplication") else {
+            return false;
+        };
+        let app: *mut AnyObject = objc2::msg_send![app_class, sharedApplication];
+        if app.is_null() {
+            return false;
+        }
+        let window: *mut AnyObject = objc2::msg_send![app, keyWindow];
+        if window.is_null() {
+            return false;
+        }
+        let responder: *mut AnyObject = objc2::msg_send![window, firstResponder];
+        if responder.is_null() {
+            return false;
+        }
+        let name = (*responder).class().name().to_string_lossy();
+        name.contains("RenderWidgetHostView") || name.contains("CefBrowserHostView")
+    }
+}
+
+/// Catches host Command shortcuts before AppKit's menu key equivalents.
+///
+/// GPUI builds native menu items with key equivalents (`cmd-t`, `cmd-w`,
+/// `cmd-q`, …). Once CEF's web view is first responder, the menu action never
+/// reaches GPUI, so those keys did nothing. A local monitor consumes the event
+/// and queues the same GPUI token the CEF keyboard handler would forward.
+pub fn install_shortcut_monitor() {
+    use block2::RcBlock;
+
+    if SHORTCUT_MONITOR_INSTALLED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    unsafe {
+        let Some(class) = AnyClass::get(c"NSEvent") else {
+            error!("NSEvent is not available");
+            return;
+        };
+        let block: RcBlock<dyn Fn(*mut AnyObject) -> *mut AnyObject> =
+            RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+                if event.is_null() {
+                    return event;
+                }
+                let kind: usize = objc2::msg_send![event, type];
+                if kind != 10 {
+                    return event;
+                }
+                let flags: u64 = objc2::msg_send![event, modifierFlags];
+                if flags & (1 << 20) == 0 {
+                    return event;
+                }
+                let key_code: u16 = objc2::msg_send![event, keyCode];
+                let chars: *mut AnyObject = objc2::msg_send![event, charactersIgnoringModifiers];
+                let key = if chars.is_null() {
+                    String::new()
+                } else {
+                    let utf8: *const std::ffi::c_char = objc2::msg_send![chars, UTF8String];
+                    if utf8.is_null() {
+                        String::new()
+                    } else {
+                        std::ffi::CStr::from_ptr(utf8)
+                            .to_string_lossy()
+                            .into_owned()
+                    }
+                };
+                let Some(token) = browser_engine::shortcut::keystroke_from_ns(
+                    &key,
+                    key_code,
+                    flags & (1 << 17) != 0,
+                    flags & (1 << 18) != 0,
+                    flags & (1 << 19) != 0,
+                    true,
+                ) else {
+                    return event;
+                };
+                // Close/open/quit must work regardless of which GPUI field or
+                // page owns focus; arrows and paging stay with text fields.
+                let always = matches!(token, "cmd-t" | "cmd-w" | "shift-cmd-w" | "cmd-q");
+                if !always && !page_has_first_responder() {
+                    return event;
+                }
+                PENDING_SHORTCUTS
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(token.to_string());
+                tracing::debug!("host shortcut queued: {token}");
+                std::ptr::null_mut()
+            });
+        let monitor: *mut AnyObject = objc2::msg_send![
+            class,
+            addLocalMonitorForEventsMatchingMask: (1u64 << 10),
+            handler: &*block
+        ];
+        if !monitor.is_null() {
+            // Keep the monitor installed for the process lifetime; an
+            // unreleased monitor is removed when it is deallocated.
+            let _: *mut AnyObject = objc2::msg_send![monitor, retain];
+        }
+        // AppKit retains the handler for the process lifetime.
+        std::mem::forget(block);
+        info!("installed host shortcut monitor");
+    }
+}
+
+/// Tokens captured before AppKit's menu handling; dispatch them on the pump.
+pub fn take_host_shortcuts() -> Vec<String> {
+    PENDING_SHORTCUTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .drain(..)
+        .collect()
+}
+
+/// Posts a synthetic AppKit key event for diagnostics (`post:cmd-t`).
+/// Goes through the same local monitor and menu handling as a real key.
+pub fn post_test_shortcut(token: &str) -> bool {
+    let (key, key_code, flags) = match token {
+        "cmd-t" => ("t", 0x11u16, 1u64 << 20),
+        "cmd-w" => ("w", 0x0du16, 1u64 << 20),
+        "cmd-q" => ("q", 0x0cu16, 1u64 << 20),
+        "cmd-1" => ("1", 0x12u16, 1u64 << 20),
+        "cmd-2" => ("2", 0x13u16, 1u64 << 20),
+        "shift-cmd-w" => ("w", 0x0du16, (1u64 << 20) | (1u64 << 17)),
+        _ => return false,
+    };
+    unsafe {
+        let (Some(string_class), Some(event_class)) =
+            (AnyClass::get(c"NSString"), AnyClass::get(c"NSEvent"))
+        else {
+            return false;
+        };
+        let Ok(key) = std::ffi::CString::new(key) else {
+            return false;
+        };
+        let chars: *mut AnyObject = objc2::msg_send![
+            string_class,
+            stringWithUTF8String: key.as_ptr()
+        ];
+        let event: *mut AnyObject = objc2::msg_send![
+            event_class,
+            keyEventWithType: 10usize,
+            location: objc2_core_foundation::CGPoint { x: 0.0, y: 0.0 },
+            modifierFlags: flags,
+            timestamp: 0f64,
+            windowNumber: 0isize,
+            context: std::ptr::null_mut::<AnyObject>(),
+            characters: chars,
+            charactersIgnoringModifiers: chars,
+            isARepeat: Bool::new(false),
+            keyCode: key_code
+        ];
+        if event.is_null() {
+            return false;
+        }
+        let Some(app_class) = AnyClass::get(c"NSApplication") else {
+            return false;
+        };
+        let app: *mut AnyObject = objc2::msg_send![app_class, sharedApplication];
+        let _: () = objc2::msg_send![app, postEvent: event, atStart: Bool::new(false)];
+        true
+    }
+}
+
 /// Overrides GPUIView's `hitTest:` so page-area clicks reach the CEF sibling
 /// view (which sits below GPUI's view) unless a GPUI overlay is open.
 pub fn install_page_hit_test(window: &mut gpui_kit::Window) -> bool {
@@ -211,7 +380,7 @@ unsafe extern "C-unwind" fn page_hit_test(
     let super_hit: unsafe extern "C-unwind" fn(&AnyObject, Sel, CGPoint) -> *mut AnyObject =
         unsafe { std::mem::transmute(raw) };
     let hit = unsafe { super_hit(this, sel!(hitTest:), point) };
-    if hit.is_null() || PAGE_CAPTURES_INPUT.load(Ordering::Relaxed) {
+    if hit.is_null() {
         return hit;
     }
     let bounds: CGRect = unsafe { objc2::msg_send![this, bounds] };
@@ -222,11 +391,51 @@ unsafe extern "C-unwind" fn page_hit_test(
     } else {
         point.y <= bounds.size.height - chrome
     };
-    if in_page { std::ptr::null_mut() } else { hit }
+    if !in_page {
+        return hit;
+    }
+    if CAPTURE_ALL.load(Ordering::Relaxed) {
+        return hit;
+    }
+    let rects = CAPTURE_RECTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if rects.is_empty() {
+        return std::ptr::null_mut();
+    }
+    // Regions use top-left window points; convert when the view is not flipped.
+    let x = point.x as f32;
+    let y = if flipped.as_bool() {
+        point.y as f32
+    } else {
+        (bounds.size.height - point.y) as f32
+    };
+    if rects.iter().any(|rect| rect.contains(x, y)) {
+        hit
+    } else {
+        std::ptr::null_mut()
+    }
 }
 
-pub fn set_page_capture(captures: bool) {
-    PAGE_CAPTURES_INPUT.store(captures, Ordering::Relaxed);
+/// Sets which part of the page area stays in GPUI this frame.
+pub fn set_page_capture(capture: crate::types::PageCapture) {
+    let mut rects = CAPTURE_RECTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match capture {
+        crate::types::PageCapture::All => {
+            CAPTURE_ALL.store(true, Ordering::Relaxed);
+            rects.clear();
+        }
+        crate::types::PageCapture::None => {
+            CAPTURE_ALL.store(false, Ordering::Relaxed);
+            rects.clear();
+        }
+        crate::types::PageCapture::Regions(regions) => {
+            CAPTURE_ALL.store(false, Ordering::Relaxed);
+            *rects = regions;
+        }
+    }
 }
 
 /// Keeps the window backing white while GPUI's own page area is transparent,
@@ -292,13 +501,13 @@ pub fn log_page_stack(window: &mut gpui_kit::Window) {
             x: bounds.size.width / 2.0,
             y: bounds.size.height - 10.0,
         };
-        let previous = PAGE_CAPTURES_INPUT.swap(false, Ordering::Relaxed);
+        let previous = CAPTURE_ALL.swap(false, Ordering::Relaxed);
         let relaxed_page = hit_class(view, page);
         let relaxed_content = hit_class(content, page);
-        PAGE_CAPTURES_INPUT.store(true, Ordering::Relaxed);
+        CAPTURE_ALL.store(true, Ordering::Relaxed);
         let captured_page = hit_class(view, page);
         let captured_chrome = hit_class(view, chrome);
-        PAGE_CAPTURES_INPUT.store(previous, Ordering::Relaxed);
+        CAPTURE_ALL.store(previous, Ordering::Relaxed);
         info!(
             "page hit-test: relaxed page={relaxed_page} content={relaxed_content}; captured page={captured_page} chrome={captured_chrome}"
         );

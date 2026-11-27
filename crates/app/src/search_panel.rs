@@ -94,15 +94,21 @@ impl Shell {
             storage: self.storage.as_ref(),
         };
         let tabs_plugin = OpenTabsPlugin { tabs: &open_tabs };
+        let top_sites_plugin = TopSitesPlugin {
+            sites: &self.new_tab_sites,
+        };
         let bang_plugin = BangPlugin;
         let custom_bang_plugin = CustomBangPlugin {
             custom: &self.custom_bangs,
         };
-        let search_plugin = SearchPlugin;
+        let search_plugin = SearchPlugin {
+            engine: self.search_engine,
+        };
         let plugins: Vec<&dyn SuggestionPlugin> = vec![
             &calculator_plugin,
             &history_plugin,
             &bookmark_plugin,
+            &top_sites_plugin,
             &tabs_plugin,
             &bang_plugin,
             &custom_bang_plugin,
@@ -114,7 +120,7 @@ impl Shell {
             // produced at most three rows.
             if results.len() <= 3 {
                 for text in self.current_remote_suggestions(&query).iter().take(3) {
-                    let url = normalize_location(text);
+                    let url = crate::suggestions::normalize_with(text, self.search_engine);
                     if results.iter().any(|existing| existing.url == url) {
                         continue;
                     }
@@ -241,7 +247,13 @@ impl Shell {
                     )
                     .child(div().text_size(px(15.)).child(suggestion.title.clone()))
             } else {
-                let mut url_cell = div().flex().items_center().gap(px(6.));
+                let mut url_cell = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden();
                 if suggestion.kind == SuggestionKind::Bookmark {
                     url_cell = url_cell.child(
                         div()
@@ -254,6 +266,8 @@ impl Shell {
                     div()
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .child(suggestion.url.clone()),
                 );
                 div()
@@ -273,7 +287,10 @@ impl Shell {
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(0.))
                             .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(15.))
                             .text_color(rgb(text_dim()))
                             .child(suggestion.title.clone()),
@@ -285,7 +302,10 @@ impl Shell {
         if let Some(first) = results.iter().find(|suggestion| {
             matches!(
                 suggestion.kind,
-                SuggestionKind::History | SuggestionKind::Bookmark | SuggestionKind::OpenTab
+                SuggestionKind::History
+                    | SuggestionKind::Bookmark
+                    | SuggestionKind::OpenTab
+                    | SuggestionKind::TopSite
             )
         }) {
             let title = if first.title.is_empty() {
@@ -319,11 +339,22 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(div().text_size(px(15.)).child(title))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(title),
+                            )
                             .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(rgb(text_dim()))
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .child(first.url.clone()),
                             ),
                     )

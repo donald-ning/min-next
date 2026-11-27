@@ -25,11 +25,13 @@ impl Shell {
                     .iter()
                     .enumerate()
                     .map(|(index, tab)| {
-                        let label = if tab.is_loading {
-                            format!("{}…", tab.title)
-                        } else {
-                            tab.title.clone()
-                        };
+                        let is_active = index == active;
+                        let label = tab_display_label(
+                            &tab.title,
+                            &tab.url,
+                            tab.is_loading,
+                            is_active && hovered == Some(index),
+                        );
                         let bookmarked = self
                             .storage
                             .as_ref()
@@ -47,7 +49,6 @@ impl Shell {
                         } else {
                             label
                         };
-                        let is_active = index == active;
                         // Min: clicking the active tab opens the tab editor; the close
                         // button appears on hover and middle-click closes any tab.
                         let mut cell = div()

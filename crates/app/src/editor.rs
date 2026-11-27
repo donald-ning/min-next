@@ -3,13 +3,31 @@
 use crate::Shell;
 use crate::suggestions::BangCommand;
 use crate::suggestions::{
-    BangMatch, BangMatchAction, BangResolution, CustomBang, PlaceView, normalize_location,
-    parse_place_view, place_rows, resolve_bang,
+    BangMatch, BangMatchAction, BangResolution, CustomBang, PlaceView, parse_place_view,
+    place_rows, resolve_bang,
 };
 use crate::types::*;
 use gpui_kit::{Context, Window};
 
 impl Shell {
+    /// Min `completeSearchbar` / `followLink` share Cmd+Enter.
+    pub(crate) fn cmd_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find_open {
+            self.follow_find_link(cx);
+            return;
+        }
+        if self.mode != Mode::Search {
+            return;
+        }
+        let text = self.input.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let target = crate::suggestions::complete(&text);
+        self.commit_location(&target, cx);
+        let _ = window;
+    }
+
     /// Min's custom-bang `fn`: Enter inside a places view opens the first match
     /// (`historyViewer.js` / `bookmarkManager.js`); a bare phrase appends the
     /// space Min needs before the argument. Everything else goes through the
@@ -228,7 +246,7 @@ impl Shell {
 
     pub(crate) fn commit_location(&mut self, text: &str, cx: &mut Context<Self>) {
         self.close_find(cx);
-        let url = normalize_location(text);
+        let url = crate::suggestions::normalize_with(text, self.search_engine);
         let index = self.active_index();
         let tab = self.tabs()[index].id;
         {

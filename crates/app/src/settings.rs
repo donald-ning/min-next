@@ -45,6 +45,32 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn set_startup_option(&mut self, option: u8, cx: &mut Context<Self>) {
+        self.startup_tab_option = option;
+        if let Some(storage) = &self.storage
+            && let Err(error) = storage.set_setting("startup_tab_option", &option.to_string())
+        {
+            tracing::debug!("startup option save: {error}");
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_search_engine(
+        &mut self,
+        engine: crate::search_engine::SearchEngine,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_engine = engine;
+        self.remote_suggestions.clear();
+        self.instant = None;
+        if let Some(storage) = &self.storage
+            && let Err(error) = storage.set_setting("search_engine", engine.id())
+        {
+            tracing::debug!("search engine save: {error}");
+        }
+        cx.notify();
+    }
+
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
         if let Some(storage) = &self.storage
             && let Err(error) = storage.clear_history()
@@ -115,6 +141,74 @@ impl Shell {
                                         }))
                                         .child(if record { "On" } else { "Off" }),
                                 ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(div().text_size(px(14.)).child("Search engine"))
+                                .children(
+                                    crate::search_engine::SearchEngine::ALL
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(index, engine)| {
+                                            let selected = self.search_engine == engine;
+                                            div()
+                                                .id(("search-engine", index))
+                                                .cursor_pointer()
+                                                .h(px(26.))
+                                                .px(px(10.))
+                                                .rounded(px(6.))
+                                                .flex()
+                                                .items_center()
+                                                .text_size(px(13.))
+                                                .bg(rgb(if selected {
+                                                    selection_bg()
+                                                } else {
+                                                    subtle_bg()
+                                                }))
+                                                .hover(|style| style.bg(rgb(subtle_hover())))
+                                                .on_click(cx.listener(
+                                                    move |shell, _, _window, cx| {
+                                                        shell.set_search_engine(engine, cx)
+                                                    },
+                                                ))
+                                                .child(engine.name())
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(div().text_size(px(14.)).child("On startup"))
+                                .children([1u8, 2, 3].map(|option| {
+                                    div()
+                                        .id(("startup-option", option as usize))
+                                        .cursor_pointer()
+                                        .h(px(26.))
+                                        .px(px(10.))
+                                        .rounded(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(13.))
+                                        .bg(rgb(if self.startup_tab_option == option {
+                                            selection_bg()
+                                        } else {
+                                            subtle_bg()
+                                        }))
+                                        .hover(|style| style.bg(rgb(subtle_hover())))
+                                        .on_click(cx.listener(move |shell, _, _window, cx| {
+                                            shell.set_startup_option(option, cx)
+                                        }))
+                                        .child(match option {
+                                            1 => "Reopen previous task",
+                                            3 => "New task, discard old tabs",
+                                            _ => "New task, keep old tabs",
+                                        })
+                                })),
                         )
                         .child(
                             div()

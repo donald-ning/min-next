@@ -16,9 +16,10 @@ impl Shell {
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
         let name = format!("Task {}", self.tasks.len() + 1);
+        let position = (self.selected + 1).min(self.tasks.len());
         self.tasks
-            .push(Task::new(task_id, name, TabInfo::new(tab_id, "")));
-        self.selected = self.tasks.len() - 1;
+            .insert(position, Task::new(task_id, name, TabInfo::new(tab_id, "")));
+        self.selected = position;
         self.commands
             .borrow_mut()
             .push(Command::Activate { tab: tab_id });
@@ -34,6 +35,22 @@ impl Shell {
         self.set_input(window, cx, "");
         self.input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
+    }
+
+    /// Min `shift+option+mod+N`: select the Nth non-collapsed task.
+    pub(crate) fn select_task_number(
+        &mut self,
+        number: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        let collapsed: Vec<bool> = self.tasks.iter().map(|task| task.collapsed).collect();
+        if let Some(index) = crate::min_rules::task_number_index(&collapsed, number) {
+            self.select_task(index, window, cx);
+        }
     }
 
     /// Switches tasks like Min's `switchToTask`; every tab keeps its CEF view.

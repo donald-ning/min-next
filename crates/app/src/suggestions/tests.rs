@@ -15,6 +15,38 @@ fn open_tab(url: &str, title: &str) -> Suggestion {
 }
 
 #[test]
+fn top_sites_lead_an_empty_query() {
+    let storage = Storage::open_in_memory().unwrap();
+    for _ in 0..3 {
+        storage
+            .record_visit("https://niagarafallstourism.com/", "Niagara Falls Canada")
+            .unwrap();
+    }
+    storage
+        .record_visit("https://example.com/", "Example Domain")
+        .unwrap();
+    let sites = storage.top_sites(5).unwrap();
+    let tabs = vec![open_tab("https://example.com/", "Example Domain")];
+    let top = TopSitesPlugin { sites: &sites };
+    let open = OpenTabsPlugin { tabs: &tabs };
+    let plugins: [&dyn SuggestionPlugin; 2] = [&top, &open];
+    let results = collect(&plugins, "", 3);
+
+    assert_eq!(results[0].kind, SuggestionKind::TopSite);
+    assert!(results[0].url.ends_with("niagarafallstourism.com/"));
+    assert!(results.iter().any(|s| s.kind == SuggestionKind::TopSite));
+}
+
+#[test]
+fn search_plugin_uses_the_selected_engine() {
+    let google = SearchPlugin {
+        engine: crate::search_engine::SearchEngine::Google,
+    };
+    let rows = google.suggestions("niagara falls", 1);
+    assert_eq!(rows[0].url, "https://www.google.com/search?q=niagara+falls");
+}
+
+#[test]
 fn history_wins_over_open_tabs_and_search() {
     let storage = Storage::open_in_memory().unwrap();
     storage
@@ -28,7 +60,13 @@ fn history_wins_over_open_tabs_and_search() {
         storage: Some(&storage),
     };
     let open = OpenTabsPlugin { tabs: &tabs };
-    let plugins: [&dyn SuggestionPlugin; 3] = [&history, &open, &SearchPlugin];
+    let plugins: [&dyn SuggestionPlugin; 3] = [
+        &history,
+        &open,
+        &SearchPlugin {
+            engine: crate::search_engine::SearchEngine::DuckDuckGo,
+        },
+    ];
     let results = collect(&plugins, "niagara", 10);
 
     assert!(!results.is_empty());
@@ -59,7 +97,13 @@ fn bookmarks_follow_history_and_dedupe() {
     let bookmarks = BookmarkPlugin {
         storage: Some(&storage),
     };
-    let plugins: [&dyn SuggestionPlugin; 3] = [&history, &bookmarks, &SearchPlugin];
+    let plugins: [&dyn SuggestionPlugin; 3] = [
+        &history,
+        &bookmarks,
+        &SearchPlugin {
+            engine: crate::search_engine::SearchEngine::DuckDuckGo,
+        },
+    ];
     let results = collect(&plugins, "niagara", 10);
 
     assert_eq!(results[0].kind, SuggestionKind::History);
@@ -256,7 +300,12 @@ fn task_bangs_fill_the_editor_in_autocomplete() {
 fn empty_query_has_no_search_row() {
     let tabs = vec![open_tab("https://a.example/", "A")];
     let open = OpenTabsPlugin { tabs: &tabs };
-    let plugins: [&dyn SuggestionPlugin; 2] = [&open, &SearchPlugin];
+    let plugins: [&dyn SuggestionPlugin; 2] = [
+        &open,
+        &SearchPlugin {
+            engine: crate::search_engine::SearchEngine::DuckDuckGo,
+        },
+    ];
     let results = collect(&plugins, "", 5);
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].kind, SuggestionKind::OpenTab);

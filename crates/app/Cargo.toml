@@ -17,10 +17,12 @@ serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
 url.workspace = true
+psl.workspace = true
 ureq.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 raw-window-handle = { version = "0.6", optional = true }
+block2 = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Non-optional: the dock icon is set through NSApplication even without CEF.

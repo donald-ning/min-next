@@ -8,6 +8,7 @@ mod bangs;
 mod calculator;
 mod places;
 mod plugins;
+mod url;
 
 #[cfg(test)]
 mod tests;
@@ -18,10 +19,12 @@ pub use bangs::{
 };
 pub use calculator::CalculatorPlugin;
 pub use places::{PlaceView, parse_place_view, parse_tag_filter, place_rows};
-pub use plugins::{BookmarkPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin};
+pub use plugins::{BookmarkPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin, TopSitesPlugin};
+pub use url::{complete, normalize as normalize_location, normalize_with};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {
+    TopSite,
     History,
     Bookmark,
     OpenTab,
@@ -72,22 +75,7 @@ pub fn collect(plugins: &[&dyn SuggestionPlugin], query: &str, limit: usize) -> 
     results
 }
 
-pub fn normalize_location(input: &str) -> String {
-    let text = input.trim();
-    if text.is_empty() {
-        return "about:blank".into();
-    }
-    if text.contains("://") || text.starts_with("about:") {
-        return text.into();
-    }
-    let looks_like_host = !text.contains(char::is_whitespace) && text.contains('.');
-    if looks_like_host {
-        return format!("https://{text}");
-    }
-    format!("https://duckduckgo.com/?q={}", encode_query(text))
-}
-
-fn encode_query(text: &str) -> String {
+pub(crate) fn encode_query(text: &str) -> String {
     encode(text, "+")
 }
 

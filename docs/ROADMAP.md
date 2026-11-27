@@ -1,0 +1,140 @@
+# 路线图与状态
+
+## 1. 当前状态
+
+M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF 多进程、真实网页、标签保活、焦点切换、托盘/打包都已跑通。尚未通过的门槛是**平台输入与后台行为验收**以及跨平台构建。
+
+| 能力 | 状态 |
+| --- | --- |
+| Cargo workspace、契约 + Mock | 完成 |
+| GPUI Kit 单行 chrome、标签、任务、地址栏、建议 | 完成（见 FEATURES 的“部分”项） |
+| CEF 真机加载 HTTPS、标题/favicon、右键菜单 | 完成 |
+| 标签保活、任务切换不重载 | 完成（上限 10 个视图） |
+| 焦点交接与页面内宿主快捷键 | 日志/单测通过；真实按键注入受环境限制 |
+| 查找栏、下载面板、密码、阅读视图、设置、菜单 | 完成（各有偏差） |
+| 打包（Helper、框架裁剪、图标、DMG） | 完成；未签名 |
+| Windows / Linux | 未构建 |
+| CI | 无 |
+
+## 2. 本轮验证记录（2026-11-27）
+
+已执行：
+
+- `cargo fmt --all`。
+- `cargo test --workspace`：browser-engine 15、app 83、storage 18，全部通过。
+- TDD 切片（缩放反馈）：`zoom_percent` 与 900 ms `zoom_hint_active` 先测；Cmd+/-/0 后显示百分比浮层，泵循环过期清除。
+- TDD 切片（搜索引擎）：`SearchEngine` 先测 id/URL，再接入地址栏搜索行与设置面板；Google/Bing/Baidu 下禁用 DuckDuckGo 即时答案与补全；实机 Google 搜索 URL 与设置截图验证。
+- TDD 切片（密码）：Apple Passwords 无法直接读取：`ASAuthorizationPasswordProvider` 需要逐站点的 `com.apple.developer.associated-domains` entitlement + AASA，浏览器无法满足。已提供“System Passwords…”深链到系统密码设置；站点级 “Never for this site” 已实现。
+- TDD 切片（密码历史）：`passwordsNeverSaveDomains` 等价的 站点级忽略列表，先测唯一性再接入 capture/autofill；页内新增 “Never for this site”，实机验证设置写入且不再弹保存条。
+- TDD 切片（下载自动隐藏）：`downloads_auto_hide` 先测 120 秒、无进行中、无完成三类边界；完成事件记录时间，泵循环隐藏面板但保留条目。
+- TDD 切片（页面能力）：下载状态机（Active/Paused/Done/Failed，终态不可复活）先写测试；新增 CEF pause/resume/cancel 回调与面板按钮；find 计数 `active=0` 归一化为 1；实机限速下载截图显示 Pause/Cancel。
+- TDD 切片（启动）：`min_rules::startup_plan` 覆盖 Min `startupTabOption` 1/2/3；设置面板三选一；实机验证选项 1 保留选中任务、2 新建任务并保留旧任务、3 丢弃旧任务。
+- TDD 切片（键位）：`keymap_spec` 统一 `cx.bind_keys` 与审计；新增 duplicateTab / copyPageURL / closeAllTabs / showMenu / reloadIgnoringCache，`mod+enter`（completeSearchbar/followLink）、`shift+option+mod+1–9`（直接切任务）已实现；仅 `mod+\`、`shift+mod+m`、`shift+mod+n` 标注不支持。脚本验证复制标签、忽略缓存重载、关闭全部标签、直接切任务、Cmd+Enter 补全、find 跟随链接。
+- TDD 切片（URL）：新增 `suggestions/url`，先写 5 组失败测试，再按 Min `urlParser.js` 实现；`example.org` 实际导航为 `http://example.org`（CEF 再重定向 HTTPS），`niagara falls` 导航到 DuckDuckGo 搜索。`psl` crate 负责公共后缀。
+- TDD 切片（标签）：新增 `min_rules` 纯规则模块，先写 3 个失败测试（新标签插入位置、关闭后选中、空白标签替换），再实现并接入 `open_tab`/`new_task`；接入后脚本验证标签顺序为 `[example.com, 新空白, example.org]`。
+- `CEF_PATH=… cargo check -p min-next-app --features cef`：通过。
+- `./scripts/verify-m0.sh`：通过（含 750 行守卫）。
+- Debug CEF bundle：
+  - 截图确认查找栏位于标签栏下方、页面仍在其下渲染。
+  - 截图确认新标签空查询建议面板：常用站点 5 行 + 预览卡，长 URL 不再溢出右边缘。
+  - 空白标签标题显示 “New Tab”。
+  - `shift-cmd-w` 日志 `window: close (last window)`，应用以 0 退出。
+- 消息泵 trace（13 秒）：兜底泵从 425 次/14 秒降到 46 次/13 秒（约 30/s → 3.5/s），CEF 自身 schedule 仍在到达。
+- 强制杀掉渲染进程（`SIGSEGV`）：CEF 回调 → `RenderProcessTerminated` → 标签标题变为 “Page crashed”，页面中央显示崩溃页与 Reload；按 ⌘R 后目标 URL 重新加载为 Example Domain。截图确认崩溃页与恢复结果。
+- 焦点交接：页面导航后日志为 `focus: page → first responder RenderWidgetHostViewCocoa`，CEF 的 `on_got_focus` 到达；此前 `focus_content` 在 `SetFocus` 之后执行，会把 first responder 抢回 GPUIView。
+- 窗口缩放：`resize:900x600` 后 CGWindowList 报告窗口 `900×600`，CEF frame `900×564`；窗口截图确认页面填满内容区并随窄宽度重排，无空白条带。
+- 标签视图错配：监控会话里出现“标签标题 Example Domain、页面却是百度”。原因是多个 CEF 兄弟视图同时可见，旧页面位于新页面之上；`ViewRuntime::activate` 现在隐藏所有其他 live 视图并维护 `visible` 集合。三标签脚本验证切换后标题与页面一致，单元测试 `activate_hides_every_other_live_view` 覆盖该回归。
+- 启动策略：按 Min 默认选项 2，已保存工作区会在前台新建任务，旧任务/标签保留在后台；数据库 `selected_task` 指向新的空白任务，前台不再闪回上次网址。
+- 标签关闭/新建：脚本验证 `⌘W` 隐藏并关闭旧视图、显示相邻标签，`⌘T` 新建空白标签且不残留旧页面。
+- AppKit 菜单快捷键：`post:cmd-t` / `post:cmd-w` / `post:cmd-q` 经 `NSEvent` 队列验证，日志出现 `host shortcut queued`，随后创建标签、关闭标签、进程退出（0）。这覆盖了“页面聚焦时 ⌘T/W/Q 被原生菜单吞掉”的路径。
+- 页面渲染实测：百度首页完整（Logo/搜索框/热搜/底部）；Google 首页完整渲染（google.com.hk），标签标题与页面一致；切换后无旧页面残留。
+
+未验证：
+
+- 真实鼠标点击穿过新的区域命中逻辑（环境阻止合成点击）。
+- **网页内中文输入法、触控板滚动/惯性**：已在监控会话中留给人工测试。
+- 跨显示器移动时的 DPI 变化（需要第二块屏幕或改分辨率）。
+- Release 包在稳定空页面下的 CPU/RSS 基线（恢复的多标签工作区会持续加载页面，不能作为空闲值）。
+- 渲染进程崩溃与优雅退出。
+
+## 3. 差距与优先级
+
+### P0：直接影响日常使用
+
+1. **网页内输入法 / 键盘 / 滚动 / resize / DPI 人工验收**。这是 macOS 上最关键的未知项，尤其对中文输入。
+2. **后台标签节流**。CEF Alloy 不支持 `WasHidden`；隐藏标签继续跑定时器。短期维持 10 视图 LRU；中期评估挂起/恢复或更低内存占用的 OSR 方案。
+3. **建立空闲基线**。固定“单空白标签 + 稳定 60 秒”的条件测主进程与 helpers 的 CPU/RSS，作为后续回归指标。
+4. **崩溃恢复与退出流程**。崩溃页与 Reload 已完成；剩余：强制杀渲染进程后偶发新建标签/任务（需复现定位）、`RenderProcessTerminated` 的自动重试策略、Cmd+Q 的优雅关闭。
+
+### P1：Min 体验补齐
+
+- 地址编辑时页面占位层与标签淡出动画。
+- 查找：⌘Enter follow-link、PDF 查看器路径。
+- 下载：另存为、拖出（取消、暂停/恢复、完成后 120 秒自动隐藏已完成）。
+- 密码：站点级忽略、System Passwords 深链已完成；Apple Passwords 凭据导入不可行（entitlement 限制）；仍缺编辑/查看、外部管理器、HTTP basic-auth。
+- 标签栏：15 px 标题、关闭滑出动画、宽度自适应收缩、无 favicon 时首字母。
+- 建议面板：预览卡只在选中时出现；远程补全区分站点/搜索图标。
+- 书签：导入/导出、标签重命名与整组删除。
+- 任务：最近活动排序、相对日期、移动后 600 ms 提示。
+- 专注模式使用系统原生说明框；隐私/站点权限相关菜单。
+- 私密会话的持久化策略（当前仅运行期隔离）。
+
+### P2：跨平台与长期
+
+- Windows / Linux 的 CEF 嵌入与打包；三平台 CI。
+- 包体继续裁剪（可选 `.pak` 约 2 MB，意义有限）。
+- 阅读视图自动进入规则、字号/打印。
+- 应用内 light/dark/auto 覆盖、站点主题色。
+- 命令面板分组与滚动跟随。
+- 新标签页背景图、固定/排序。
+- 广告/追踪拦截、站点权限、扩展（明确非第一阶段目标）。
+- 搜索后端抽象与 Tantivy 评估（需真实多语料与延迟基线）。
+
+## 4. 里程碑
+
+| 里程碑 | 内容 | 状态 |
+| --- | --- | --- |
+| M0 | 技术可行性：GPUI + CEF、契约/Mock、真实网页、打包 | macOS 基本完成；输入/DPI/崩溃/跨平台未完成 |
+| M1 | 最小浏览器：地址栏、导航、标签、窗口 | 完成（已超出） |
+| M2 | Min 核心体验：标签栏、Tasks、快捷键、专注模式、命令面板 | 基本完成 |
+| M3 | 本地数据：SQLite、历史、书签、会话、设置 | 完成（schema v9） |
+| M4 | 全文搜索 | FTS5 历史搜索完成；书签/正文/Tantivy 未做 |
+| M5 | 隐私与下载 | 下载/密码/私密标签部分完成；拦截/权限未做 |
+| M6 | 稳定性与发行 | 打包完成；崩溃恢复、CI、跨平台未做 |
+
+## 5. M0 验收清单（当前）
+
+- [x] Cargo workspace 与 crate 边界。
+- [x] GPUI Kit 窗口在 macOS 启动。
+- [x] `BrowserEngine` trait + Mock 可测试。
+- [x] CEF 在 macOS 加载 HTTPS 页面并渲染到 GPUI 窗口。
+- [x] 标签保活、切换不重载、任务切换保持页面。
+- [x] Finder/bundle 布局、Helper、图标、DMG。
+- [x] 焦点交接与页面内快捷键转发（日志/单测）。
+- [ ] 人工验证网页内输入法、键盘、滚轮、resize、DPI。
+- [ ] 渲染进程崩溃恢复与优雅退出。
+- [ ] Windows / Linux 构建与 CEF 集成。
+- [ ] 三平台 CI。
+
+**M0 未完成前不宣称跨平台可用。**
+
+## 6. TDD 推进顺序（Min 逻辑）
+
+测试先行的切片按依赖排序：
+
+1. 标签/任务纯规则：新标签插入、关闭后选中、空白标签替换、任务插入位置 —— 已完成（`min_rules`，3 个规则测试）。
+2. 键位表：Min `keyMap.js` 逐条审计 —— 已完成（`keymap_spec`；每个键必须“已绑定”或“明确不支持+原因”，页面聚焦键还必须在 CEF 白名单）。
+3. 地址栏与建议：输入归一化（已完成 Min `urlParser` + PSL + HTTPS 升级名单）、bang 解析、插件顺序、空查询常用站点。
+4. 任务与启动：启动模式设置（选项 1/2/3，已完成）、关闭历史栈、跨任务拖动后的选中。
+5. 页面能力：查找计数、缩放步进、下载状态机、登录凭据校验。
+6. UI 集成：用 `MIN_NEXT_SCRIPT` + `post:` 驱动真实窗口，断言标签/标题/页面一致。
+
+每片先加失败测试，再实现；`verify-m0.sh` 作为总闸。
+
+## 7. 下一步顺序
+
+1. 在真实机器上完成网页输入法/滚动/resize/DPI 验收，记录到本文“验证记录”。
+2. 测稳定空闲基线；若后台标签明显耗电，再做节流/挂起。
+3. 渲染进程崩溃提示与重载。
+4. 按 P1 顺序补下载另存为/拖出；搜索引擎设置、缩放提示、下载自动隐藏已完成。
+5. 开始 Windows 构建验证；CI 至少覆盖 fmt/check/test。

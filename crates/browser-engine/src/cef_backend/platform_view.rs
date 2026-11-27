@@ -25,6 +25,22 @@ pub(super) fn set_hidden(handle: *mut c_void, hidden: bool) {
     }
 }
 
+/// Makes CEF's NSView the window's first responder so AppKit routes key
+/// events (and the input method) to the page.
+pub(super) fn make_first_responder(handle: *mut c_void) -> bool {
+    let Some(view) = view(handle) else {
+        return false;
+    };
+    unsafe {
+        let window: *mut AnyObject = objc2::msg_send![view, window];
+        if window.is_null() {
+            return false;
+        }
+        let ok: Bool = objc2::msg_send![window, makeFirstResponder: view];
+        ok.as_bool()
+    }
+}
+
 /// Keeps the page below the host's own view: the browser is a sibling of the
 /// GPUI view, and overlays must paint above it.
 pub(super) fn send_to_back(handle: *mut c_void) {

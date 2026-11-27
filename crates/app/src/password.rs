@@ -19,6 +19,21 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 pub(crate) const CHANNEL: &str = "https://minnextpass.invalid/q/";
+/// System Settings → Passwords (macOS 15+) / Passwords app deep link.
+pub(crate) const PASSWORDS_PANEL_URL: &str =
+    "x-apple.systempreferences:com.apple.Passwords-Settings.extension";
+
+/// Opens Apple's Passwords UI. It cannot hand credentials back to Min Next:
+/// `ASAuthorizationPasswordProvider` requires associated-domain entitlements
+/// for each site, which a general browser cannot satisfy.
+pub(crate) fn open_system_passwords() {
+    match Command::new("open").arg(PASSWORDS_PANEL_URL).spawn() {
+        Ok(mut child) => {
+            let _ = child.wait();
+        }
+        Err(error) => tracing::debug!("open Passwords app: {error}"),
+    }
+}
 const KEYCHAIN_SERVICE: &str = "dev.min-next.passwords";
 
 #[derive(Debug, Deserialize)]
@@ -50,6 +65,20 @@ pub(crate) fn decode_query(url: &str) -> Option<PasswordQuery> {
         .decode(payload)
         .ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// Min `passwordsNeverSaveDomains`: exact saved-origin match.
+pub(crate) fn is_ignored(ignored: &[String], origin: &str) -> bool {
+    ignored.iter().any(|entry| entry == origin)
+}
+
+/// Adds an origin once; returns whether the list changed.
+pub(crate) fn add_ignored(ignored: &mut Vec<String>, origin: &str) -> bool {
+    if origin.is_empty() || is_ignored(ignored, origin) {
+        return false;
+    }
+    ignored.push(origin.to_string());
+    true
 }
 
 fn keychain_service(origin: &str) -> String {
@@ -141,11 +170,16 @@ impl Shell {
                 }));
             }
         }
-        if entries.is_empty() {
+        let flag = if is_ignored(&self.passwords_never_save, &origin) {
+            "window.minNextPassNeverSave = true;"
+        } else {
+            ""
+        };
+        if entries.is_empty() && flag.is_empty() {
             return None;
         }
         Some(format!(
-            "window.minNextPassAutofill({});",
+            "{flag}window.minNextPassAutofill({});",
             serde_json::Value::Array(entries)
         ))
     }
@@ -155,6 +189,10 @@ impl Shell {
             return;
         };
         if query.password.is_empty() {
+            return;
+        }
+        if is_ignored(&self.passwords_never_save, &origin) {
+            tracing::debug!("passwords: {origin} is marked never-save");
             return;
         }
         let Some(storage) = self.storage.as_ref() else {
@@ -170,6 +208,22 @@ impl Shell {
             tracing::warn!("passwords: keychain save failed for {origin}");
         }
         self.refresh_passwords();
+    }
+
+    pub(crate) fn ignore_password_site(&mut self, frame_url: &str) {
+        let Some(origin) = origin_of(frame_url) else {
+            return;
+        };
+        if !add_ignored(&mut self.passwords_never_save, &origin) {
+            return;
+        }
+        if let Some(storage) = &self.storage
+            && let Ok(json) = serde_json::to_string(&self.passwords_never_save)
+            && let Err(error) = storage.set_setting("passwords_never_save_domains", &json)
+        {
+            tracing::debug!("password never-save save: {error}");
+        }
+        tracing::info!("passwords: never save for {origin}");
     }
 
     pub(crate) fn refresh_passwords(&mut self) {
@@ -335,6 +389,24 @@ impl Shell {
                                 )
                                 .child(
                                     div()
+                                        .id("open-system-passwords")
+                                        .cursor_pointer()
+                                        .px(px(8.))
+                                        .h(px(26.))
+                                        .mr(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(5.))
+                                        .text_size(px(13.))
+                                        .bg(rgb(subtle_bg()))
+                                        .hover(|style| style.bg(rgb(subtle_hover())))
+                                        .on_click(cx.listener(|_shell, _, _window, _cx| {
+                                            open_system_passwords()
+                                        }))
+                                        .child("System Passwords…"),
+                                )
+                                .child(
+                                    div()
                                         .id("passwords-close")
                                         .cursor_pointer()
                                         .px(px(8.))
@@ -419,7 +491,7 @@ pub(crate) const SCRIPT: &str = r#"
   };
   var lastKey = '';
   function promptSave(username, password) {
-    if (!password) { return; }
+    if (!password || window.minNextPassNeverSave) { return; }
     var key = username + '\u0000' + password;
     if (key === lastKey) { return; }
     lastKey = key;
@@ -438,6 +510,15 @@ pub(crate) const SCRIPT: &str = r#"
       send('capture', { username: username, password: password });
       bar.remove();
     });
+    var neverSite = document.createElement('button');
+    neverSite.id = 'minnextpass-never-site';
+    neverSite.textContent = 'Never for this site';
+    neverSite.style.cssText = 'border:none;background:transparent;color:#666;padding:5px 8px;cursor:pointer;font:inherit;';
+    neverSite.addEventListener('click', function () {
+      window.minNextPassNeverSave = true;
+      send('ignore', {});
+      bar.remove();
+    });
     var later = document.createElement('button');
     later.id = 'minnextpass-never';
     later.textContent = 'Not now';
@@ -445,6 +526,7 @@ pub(crate) const SCRIPT: &str = r#"
     later.addEventListener('click', function () { bar.remove(); });
     bar.appendChild(label);
     bar.appendChild(save);
+    bar.appendChild(neverSite);
     bar.appendChild(later);
     document.body.appendChild(bar);
   }
@@ -467,6 +549,24 @@ pub(crate) const SCRIPT: &str = r#"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_passwords_deep_link_targets_settings_extension() {
+        assert_eq!(
+            PASSWORDS_PANEL_URL,
+            "x-apple.systempreferences:com.apple.Passwords-Settings.extension"
+        );
+    }
+
+    #[test]
+    fn never_save_origins_are_unique() {
+        let mut ignored = Vec::new();
+        assert!(add_ignored(&mut ignored, "https://a.example"));
+        assert!(!add_ignored(&mut ignored, "https://a.example"));
+        assert!(add_ignored(&mut ignored, "https://b.example"));
+        assert!(is_ignored(&ignored, "https://a.example"));
+        assert!(!is_ignored(&ignored, "https://c.example"));
+    }
 
     #[test]
     fn derives_http_origins_only() {
@@ -502,6 +602,8 @@ mod tests {
     fn script_marks_its_messages() {
         assert!(SCRIPT.contains("min-next-pass: autofilled"));
         assert!(SCRIPT.contains("minnextpass-save"));
+        assert!(SCRIPT.contains("minnextpass-never-site"));
+        assert!(SCRIPT.contains("minNextPassNeverSave"));
         assert!(SCRIPT.contains("input[type=\"password\"]"));
     }
 }

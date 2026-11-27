@@ -3,7 +3,7 @@
 use crate::Shell;
 use crate::types::*;
 use browser_engine::WindowOpenDisposition;
-use gpui_kit::{Context, ScrollEvent, Window};
+use gpui_kit::{ClipboardItem, Context, ScrollEvent, Window};
 
 impl Shell {
     pub(crate) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -39,17 +39,43 @@ impl Shell {
         self.close_find(cx);
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        let task = self.task_mut();
         let mut tab = TabInfo::new(id, url.unwrap_or(""));
         tab.private = private;
         if private {
             tab.title = "New Private Tab".into();
         }
-        task.tabs.push(tab);
-        // A background tab is created without taking the selection: Min's
-        // `addTab(..., { openInBackground: true })`.
+        let (insert_at, replaced) = {
+            let task = self.task_mut();
+            let selected = task.active;
+            let len_before = task.tabs.len();
+            let replace = task.tabs.get(selected).is_some_and(|current| {
+                crate::min_rules::replaces_blank(
+                    &current.url,
+                    current.private,
+                    url,
+                    private,
+                    !focus,
+                )
+            });
+            let replaced = if replace {
+                let current = task.tabs.remove(selected);
+                task.active =
+                    crate::min_rules::selected_after_close(selected, selected, len_before);
+                Some(current.id)
+            } else {
+                None
+            };
+            let insert_at = crate::min_rules::insert_after(task.active, task.tabs.len());
+            task.tabs.insert(insert_at, tab);
+            if focus {
+                task.active = insert_at;
+            }
+            (insert_at, replaced)
+        };
+        if let Some(old) = replaced {
+            self.commands.borrow_mut().push(Command::Close { tab: old });
+        }
         if focus {
-            task.active = task.tabs.len() - 1;
             self.commands
                 .borrow_mut()
                 .push(Command::Activate { tab: id });
@@ -66,6 +92,7 @@ impl Shell {
             cx.notify();
             return;
         }
+        debug_assert_eq!(self.active_index(), insert_at);
         self.set_page_focus(false);
         if url.is_some() {
             self.refresh_top_sites();
@@ -81,6 +108,55 @@ impl Shell {
             self.input.update(cx, |state, cx| state.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Min `duplicateTab`: copy the active tab beside it, no edit mode.
+    pub(crate) fn duplicate_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        let index = self.active_index();
+        let (url, private) = {
+            let tab = &self.tabs()[index];
+            (tab.url.clone(), tab.private)
+        };
+        let url = (!url.is_empty() && url != "about:blank").then_some(url.as_str());
+        self.open_tab(private, url, true, window, cx);
+    }
+
+    /// Min `closeAllTabs`: destroy every tab and open one blank tab.
+    pub(crate) fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
+        let ids: Vec<_> = self.tabs().iter().map(|tab| tab.id).collect();
+        for id in ids {
+            self.commands.borrow_mut().push(Command::Close { tab: id });
+        }
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let task = self.task_mut();
+        task.tabs.clear();
+        task.tabs.push(TabInfo::new(id, ""));
+        task.active = 0;
+        self.commands
+            .borrow_mut()
+            .push(Command::Activate { tab: id });
+        self.mode = Mode::Search;
+        self.query.clear();
+        self.overlay = false;
+        self.set_page_focus(false);
+        self.set_input(window, cx, "");
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Min `copyPageURL`.
+    pub(crate) fn copy_page_url(&mut self, cx: &mut Context<Self>) {
+        let url = self.active_tab().url.clone();
+        if !url.is_empty() && url != "about:blank" {
+            cx.write_to_clipboard(ClipboardItem::new_string(url));
+        }
     }
 
     /// Min's `new-tab` view event (`js/browserUI.js`): a page asked for a
@@ -133,6 +209,7 @@ impl Shell {
         let tab = self.tabs()[index].id;
         let factor = zoom_step(self.task().tabs[index].zoom, delta);
         self.task_mut().tabs[index].zoom = factor;
+        self.zoom_hint = Some((factor, std::time::Instant::now()));
         self.commands.borrow_mut().push(Command::Zoom {
             tab,
             level: zoom_level(factor),
@@ -144,6 +221,7 @@ impl Shell {
         let index = self.active_index();
         let tab = self.tabs()[index].id;
         self.task_mut().tabs[index].zoom = 1.0;
+        self.zoom_hint = Some((1.0, std::time::Instant::now()));
         self.commands
             .borrow_mut()
             .push(Command::Zoom { tab, level: 0.0 });
@@ -351,6 +429,16 @@ impl Shell {
     pub(crate) fn select_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.tabs().len().saturating_sub(1);
         self.activate(last, window, cx);
+    }
+
+    /// Clears the zoom hint once its 900 ms lifetime elapsed.
+    pub(crate) fn expire_zoom_hint(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, shown)) = self.zoom_hint
+            && !zoom_hint_active(shown, std::time::Instant::now())
+        {
+            self.zoom_hint = None;
+            cx.notify();
+        }
     }
 
     /// Min's restoreTab: pop the closed-tab history and reopen it inactive-free.

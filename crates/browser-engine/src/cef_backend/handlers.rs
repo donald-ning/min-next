@@ -4,7 +4,71 @@
 use super::{push_event, tab_for, update_state};
 use crate::{BrowserEvent, DownloadEvent};
 use cef::*;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+thread_local! {
+    /// Live download callbacks for pause/resume/cancel.
+    static DOWNLOAD_CALLBACKS: RefCell<BTreeMap<String, DownloadItemCallback>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+pub(super) fn pause_download(file: &str) -> bool {
+    DOWNLOAD_CALLBACKS.with(|callbacks| {
+        callbacks
+            .borrow()
+            .get(file)
+            .map(|callback| {
+                callback.pause();
+                true
+            })
+            .unwrap_or(false)
+    })
+}
+
+pub(super) fn resume_download(file: &str) -> bool {
+    DOWNLOAD_CALLBACKS.with(|callbacks| {
+        callbacks
+            .borrow()
+            .get(file)
+            .map(|callback| {
+                callback.resume();
+                true
+            })
+            .unwrap_or(false)
+    })
+}
+
+pub(super) fn cancel_download(file: &str) -> bool {
+    DOWNLOAD_CALLBACKS.with(|callbacks| {
+        callbacks
+            .borrow_mut()
+            .remove(file)
+            .map(|callback| {
+                callback.cancel();
+                true
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// Human-readable CEF termination status for logs and the crash page.
+fn termination_label(status: TerminationStatus) -> &'static str {
+    if status == TerminationStatus::PROCESS_CRASHED {
+        "crashed"
+    } else if status == TerminationStatus::PROCESS_WAS_KILLED {
+        "killed"
+    } else if status == TerminationStatus::PROCESS_OOM {
+        "out of memory"
+    } else if status == TerminationStatus::LAUNCH_FAILED {
+        "launch failed"
+    } else if status == TerminationStatus::INTEGRITY_FAILURE {
+        "integrity failure"
+    } else {
+        "abnormal"
+    }
+}
 
 wrap_keyboard_handler! {
     pub(super) struct CefKeyboardHandler;
@@ -25,15 +89,44 @@ wrap_keyboard_handler! {
             if event.type_ != KeyEventType::KEYDOWN {
                 return 0;
             }
-            let Some(token) =
-                crate::shortcut::keystroke(event.windows_key_code, event.modifiers)
-            else {
+            let token =
+                crate::shortcut::keystroke(event.windows_key_code, event.modifiers);
+            tracing::debug!(
+                "page key: vk={} mods={:#x} host={:?}",
+                event.windows_key_code,
+                event.modifiers,
+                token
+            );
+            let Some(token) = token else {
                 return 0;
             };
             push_event(BrowserEvent::HostShortcut {
                 keystroke: token.to_string(),
             });
             1
+        }
+    }
+}
+
+wrap_focus_handler! {
+    pub(super) struct CefFocusHandler;
+    impl FocusHandler {
+        fn on_set_focus(
+            &self,
+            _browser: Option<&mut Browser>,
+            source: FocusSource,
+        ) -> ::std::os::raw::c_int {
+            let source = if source == FocusSource::SYSTEM {
+                "system"
+            } else {
+                "navigation"
+            };
+            tracing::debug!("focus: CEF set ({source})");
+            0
+        }
+
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            tracing::debug!("focus: CEF got");
         }
     }
 }
@@ -69,6 +162,26 @@ wrap_find_handler! {
 wrap_request_handler! {
     pub(super) struct CefRequestHandler;
     impl RequestHandler {
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: i32,
+            _error_string: Option<&CefString>,
+        ) {
+            let Some(tab_id) = browser.and_then(tab_for) else {
+                return;
+            };
+            let label = termination_label(status);
+            tracing::warn!(
+                "tab {tab_id}: renderer terminated ({label}, code {error_code})"
+            );
+            push_event(BrowserEvent::RenderProcessTerminated {
+                tab_id,
+                status: label.to_string(),
+            });
+        }
+
         fn on_before_browse(
             &self,
             browser: Option<&mut Browser>,
@@ -139,6 +252,7 @@ wrap_download_handler! {
                 complete: false,
                 canceled: false,
                 interrupted: false,
+                paused: false,
             }));
             1
         }
@@ -147,7 +261,7 @@ wrap_download_handler! {
             &self,
             browser: Option<&mut Browser>,
             item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
+            callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = item else {
                 return;
@@ -156,6 +270,18 @@ wrap_download_handler! {
             if file.is_empty() {
                 return;
             }
+            let complete = item.is_complete() != 0;
+            let canceled = item.is_canceled() != 0;
+            if let Some(callback) = callback {
+                DOWNLOAD_CALLBACKS.with(|callbacks| {
+                    let mut callbacks = callbacks.borrow_mut();
+                    if complete || canceled {
+                        callbacks.remove(&file);
+                    } else {
+                        callbacks.insert(file.clone(), callback.clone());
+                    }
+                });
+            }
             push_event(BrowserEvent::Download(DownloadEvent {
                 tab_id: browser.and_then(tab_for),
                 url: userfree_string(item.url()),
@@ -163,9 +289,10 @@ wrap_download_handler! {
                 mime: userfree_string(item.mime_type()),
                 received: item.received_bytes(),
                 total: item.total_bytes(),
-                complete: item.is_complete() != 0,
-                canceled: item.is_canceled() != 0,
+                complete,
+                canceled,
                 interrupted: item.is_interrupted() != 0,
+                paused: item.is_paused() != 0,
             }));
         }
     }

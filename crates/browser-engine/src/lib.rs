@@ -6,6 +6,7 @@
 
 use thiserror::Error;
 
+mod pump;
 pub mod shortcut;
 
 pub type TabId = u64;
@@ -83,6 +84,12 @@ pub enum BrowserEvent {
         frame_url: String,
         url: String,
     },
+    /// The tab's renderer process died; the page must be reloaded.
+    RenderProcessTerminated {
+        tab_id: TabId,
+        /// `crashed`, `killed`, `out of memory`, `launch failed`, …
+        status: String,
+    },
     /// A host shortcut pressed while the page had keyboard focus. `keystroke`
     /// is a GPUI-style token (`cmd-t`); the backend already consumed the key.
     HostShortcut {
@@ -132,6 +139,7 @@ pub struct DownloadEvent {
     pub complete: bool,
     pub canceled: bool,
     pub interrupted: bool,
+    pub paused: bool,
 }
 
 #[derive(Debug, Error)]
@@ -142,6 +150,8 @@ pub enum BrowserError {
     NotInitialized,
     #[error("operation is not implemented by this backend")]
     NotImplemented,
+    #[error("download {0} is not tracked")]
+    UnknownDownload(String),
     #[error("browser engine failed to start: {0}")]
     Startup(String),
 }
@@ -173,6 +183,10 @@ pub trait BrowserEngine {
     fn go_back(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     fn go_forward(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     fn reload(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+    fn reload_ignore_cache(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
+    fn pause_download(&mut self, file: &str) -> Result<(), BrowserError>;
+    fn resume_download(&mut self, file: &str) -> Result<(), BrowserError>;
+    fn cancel_download(&mut self, file: &str) -> Result<(), BrowserError>;
     fn stop(&mut self, tab_id: TabId) -> Result<(), BrowserError>;
     /// Starts or advances an in-page search. `find_next` continues from the
     /// current match instead of restarting the session.
@@ -328,6 +342,25 @@ impl BrowserEngine for MockBrowserEngine {
         self.tabs
             .get(&tab_id)
             .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Err(BrowserError::NotImplemented)
+    }
+
+    fn reload_ignore_cache(&mut self, tab_id: TabId) -> Result<(), BrowserError> {
+        self.tabs
+            .get(&tab_id)
+            .ok_or(BrowserError::UnknownTab(tab_id))?;
+        Err(BrowserError::NotImplemented)
+    }
+
+    fn pause_download(&mut self, _file: &str) -> Result<(), BrowserError> {
+        Err(BrowserError::NotImplemented)
+    }
+
+    fn resume_download(&mut self, _file: &str) -> Result<(), BrowserError> {
+        Err(BrowserError::NotImplemented)
+    }
+
+    fn cancel_download(&mut self, _file: &str) -> Result<(), BrowserError> {
         Err(BrowserError::NotImplemented)
     }
 

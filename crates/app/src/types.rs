@@ -14,6 +14,84 @@ pub(crate) const TITLEBAR_LEFT_INSET: f32 = 75.;
 #[cfg(not(target_os = "macos"))]
 pub(crate) const TITLEBAR_LEFT_INSET: f32 = 5.;
 
+/// A page-area rectangle (window points, top-left origin) that keeps clicks in
+/// GPUI instead of passing them to the CEF view below.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CaptureRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// What the page area may receive: everything (a GPUI surface is on top),
+/// nothing (the CEF view owns it), or only the panel regions.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) enum PageCapture {
+    /// Page-area clicks go to the CEF view.
+    #[default]
+    None,
+    /// A GPUI surface covers the whole page area.
+    All,
+    /// Only these rectangles stay in GPUI; the rest goes to the page.
+    Regions(Vec<CaptureRect>),
+}
+
+impl CaptureRect {
+    pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+/// Regions owned by floating panels that do not block the rest of the page.
+/// The find bar is a full-width strip under the title bar; the downloads panel
+/// is a 304 px strip on the right.
+pub(crate) fn page_capture_regions(
+    find_open: bool,
+    downloads_open: bool,
+    width: f32,
+    height: f32,
+) -> Vec<CaptureRect> {
+    let mut regions = Vec::new();
+    if find_open {
+        regions.push(CaptureRect {
+            x: 0.0,
+            y: CHROME_HEIGHT,
+            width: width.max(1.0),
+            height: 36.0,
+        });
+    }
+    if downloads_open {
+        const PANEL_WIDTH: f32 = 304.0;
+        let panel_width = PANEL_WIDTH.min(width.max(1.0));
+        regions.push(CaptureRect {
+            x: width - panel_width,
+            y: CHROME_HEIGHT,
+            width: panel_width,
+            height: (height - CHROME_HEIGHT).max(1.0),
+        });
+    }
+    regions
+}
+
+/// Label shown in a tab. Blank tabs read "New Tab"; hovering the active tab
+/// shows its URL (Min's tab bar behaviour) unless the page is still blank.
+pub(crate) fn tab_display_label(title: &str, url: &str, loading: bool, show_url: bool) -> String {
+    let url_is_page = !url.is_empty() && url != "about:blank";
+    if show_url && url_is_page {
+        return url.to_string();
+    }
+    let mut label = if title.is_empty() || title == "about:blank" {
+        "New Tab".to_string()
+    } else {
+        title.to_string()
+    };
+    if loading {
+        label.push('…');
+    }
+    label
+}
+
 /// Entries listed by the `!history` / `!bookmarks` views. Min lazily renders up
 /// to 1000; this panel has no scrolling yet, so it shows the newest few.
 pub(crate) const PLACE_VIEW_LIMIT: usize = 10;
@@ -29,6 +107,13 @@ pub(crate) const ENGINE_NAME: &str = if cfg!(all(feature = "cef", target_os = "m
 pub(crate) use crate::theme::*;
 
 /// UI -> engine commands. Tabs live in the UI; the engine only hosts the active tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DownloadAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
 pub(crate) enum Command {
     Activate {
         tab: TabId,
@@ -44,6 +129,9 @@ pub(crate) enum Command {
         tab: TabId,
     },
     Reload {
+        tab: TabId,
+    },
+    ReloadIgnoringCache {
         tab: TabId,
     },
     Stop {
@@ -73,6 +161,10 @@ pub(crate) enum Command {
     },
     Close {
         tab: TabId,
+    },
+    ControlDownload {
+        file: String,
+        action: DownloadAction,
     },
 }
 
@@ -112,6 +204,8 @@ pub(crate) struct TabInfo {
     pub(crate) private: bool,
     /// Min's per-tab `zoomFactor`: 1.0 = 100%, 0.5–3.0 in 0.2 steps.
     pub(crate) zoom: f64,
+    /// The renderer died; the page shows a reload surface until navigation.
+    pub(crate) crashed: bool,
 }
 
 impl TabInfo {
@@ -129,6 +223,7 @@ impl TabInfo {
             can_go_forward: false,
             private: false,
             zoom: 1.0,
+            crashed: false,
         }
     }
 }
@@ -142,6 +237,16 @@ pub(crate) const ZOOM_STEP: f64 = 0.2;
 pub(crate) fn zoom_step(current: f64, delta: f64) -> f64 {
     let next = (current + delta).clamp(ZOOM_MIN, ZOOM_MAX);
     (next * 100.0).round() / 100.0
+}
+
+/// Percentage shown by the zoom hint.
+pub(crate) fn zoom_percent(factor: f64) -> i32 {
+    (factor * 100.0).round() as i32
+}
+
+/// The hint stays visible for 900 ms after the last zoom step.
+pub(crate) fn zoom_hint_active(shown: std::time::Instant, now: std::time::Instant) -> bool {
+    now.saturating_duration_since(shown) < std::time::Duration::from_millis(900)
 }
 
 /// Converts a linear zoom factor to Chromium's logarithmic zoom level.
@@ -222,6 +327,67 @@ pub(crate) enum Mode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_regions_cover_only_open_panels() {
+        assert!(page_capture_regions(false, false, 1000.0, 700.0).is_empty());
+        assert_eq!(
+            page_capture_regions(true, false, 1000.0, 700.0),
+            vec![CaptureRect {
+                x: 0.0,
+                y: CHROME_HEIGHT,
+                width: 1000.0,
+                height: 36.0,
+            }]
+        );
+        assert_eq!(
+            page_capture_regions(false, true, 1000.0, 700.0),
+            vec![CaptureRect {
+                x: 696.0,
+                y: CHROME_HEIGHT,
+                width: 304.0,
+                height: 664.0,
+            }]
+        );
+        assert_eq!(page_capture_regions(true, true, 1000.0, 700.0).len(), 2);
+    }
+
+    #[test]
+    fn tab_labels_handle_blank_tabs_and_hover_urls() {
+        assert_eq!(
+            tab_display_label("about:blank", "about:blank", false, false),
+            "New Tab"
+        );
+        assert_eq!(tab_display_label("", "", false, false), "New Tab");
+        assert_eq!(
+            tab_display_label("Example", "https://example.com/", true, false),
+            "Example…"
+        );
+        assert_eq!(
+            tab_display_label("Example", "https://example.com/", false, true),
+            "https://example.com/"
+        );
+        assert_eq!(
+            tab_display_label("New Tab", "about:blank", false, true),
+            "New Tab"
+        );
+    }
+
+    #[test]
+    fn zoom_hint_percent_and_timeout() {
+        assert_eq!(zoom_percent(1.0), 100);
+        assert_eq!(zoom_percent(1.2), 120);
+        assert_eq!(zoom_percent(0.5), 50);
+        let now = std::time::Instant::now();
+        assert!(zoom_hint_active(
+            now - std::time::Duration::from_millis(500),
+            now
+        ));
+        assert!(!zoom_hint_active(
+            now - std::time::Duration::from_millis(1000),
+            now
+        ));
+    }
 
     #[test]
     fn zoom_steps_clamp_and_round() {

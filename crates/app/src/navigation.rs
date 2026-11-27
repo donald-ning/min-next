@@ -2,7 +2,7 @@
 
 use crate::Shell;
 use crate::types::*;
-use browser_engine::BrowserEvent;
+use browser_engine::{BrowserEvent, TabId};
 use gpui_kit::Context;
 
 impl Shell {
@@ -52,8 +52,42 @@ impl Shell {
         self.set_page_focus(true);
         let index = self.active_index();
         let tab = self.tabs()[index].id;
+        let crashed = self.tabs()[index].crashed;
+        let url = self.tabs()[index].url.clone();
         self.task_mut().tabs[index].is_loading = true;
-        self.commands.borrow_mut().push(Command::Reload { tab });
+        self.task_mut().tabs[index].crashed = false;
+        // A terminated renderer cannot service `reload`; loading the known URL
+        // is what actually restores the page.
+        let command = if crashed && url.starts_with("http") {
+            Command::Navigate { tab, url }
+        } else {
+            Command::Reload { tab }
+        };
+        self.commands.borrow_mut().push(command);
+        cx.notify();
+    }
+
+    fn mark_crashed(&mut self, tab_id: TabId, status: &str) {
+        for task in &mut self.tasks {
+            if let Some(tab) = task.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                tab.is_loading = false;
+                tab.crashed = true;
+                tab.title = "Page crashed".into();
+                tracing::warn!("tab {tab_id}: renderer terminated ({status})");
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn reload_ignoring_cache(&mut self, cx: &mut Context<Self>) {
+        self.close_find(cx);
+        self.set_page_focus(true);
+        let index = self.active_index();
+        let tab = self.tabs()[index].id;
+        self.task_mut().tabs[index].is_loading = true;
+        self.commands
+            .borrow_mut()
+            .push(Command::ReloadIgnoringCache { tab });
         cx.notify();
     }
 
@@ -80,6 +114,10 @@ impl Shell {
             BrowserEvent::CustomUrl { .. } => return,
             BrowserEvent::HostShortcut { .. } => return,
             BrowserEvent::FaviconUrls { .. } => return,
+            BrowserEvent::RenderProcessTerminated { tab_id, status } => {
+                self.mark_crashed(tab_id, &status);
+                return;
+            }
             // Handled by the pump, which has the window: it opens a tab.
             BrowserEvent::WindowOpen { .. } => return,
         };
@@ -103,8 +141,12 @@ impl Shell {
             tab.is_loading = state.is_loading;
             tab.can_go_back = state.can_go_back;
             tab.can_go_forward = state.can_go_forward;
+            if state.is_loading {
+                tab.crashed = false;
+            }
         } else {
             tab.is_loading = false;
+            tab.crashed = false;
             self.reader_tabs.remove(&tab_id);
             if !tab.private
                 && self.record_history

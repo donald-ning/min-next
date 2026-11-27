@@ -14,11 +14,16 @@ The main app also gets `assets/icons/AppAssets.xcassets` compiled into
 `Contents/Resources/Assets.car` (light and dark icon renditions) and the matching
 `CFBundleIconName`, so the Dock and Finder follow the system appearance.
 
+The bundled executables (`<name>` plus each `<name> Helper*.app`) are hardlinks of
+the one cargo binary: the same file picks the browser or helper role from
+`--type=` on the command line. A dev-profile binary therefore makes the bundle
+~8x larger, so this script refuses one unless `--debug` is passed.
+
 Usage:
-    scripts/bundle-macos-app.py [--binary PATH] [--cef-dir DIR] [--output DIR]
+    scripts/bundle-macos-app.py [--debug] [--binary PATH] [--cef-dir DIR] [--output DIR]
 
 Defaults:
-    --binary   target/debug/min-next-app
+    --binary   $CARGO_TARGET_DIR/release/min-next-app
     --cef-dir  $CEF_PATH, else ~/.local/share/cef
     --output   target/bundle
 """
@@ -159,6 +164,34 @@ def dir_size(path: pathlib.Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
 
 
+def bundle_bytes(app: pathlib.Path) -> int:
+    """Bytes the bundle occupies, counting each hardlinked executable once."""
+    seen = set()
+    total = 0
+    for path in app.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        stat = path.stat()
+        key = (stat.st_dev, stat.st_ino)
+        if key in seen:
+            continue
+        seen.add(key)
+        total += stat.st_blocks * 512
+    return total
+
+
+def is_debug_build(binary: pathlib.Path) -> bool:
+    """True when the binary still carries debug info, i.e. cargo's dev profile.
+
+    A dev build leaves a debug map (OSO stabs) in the executable; the release
+    profile sets `strip = "symbols"`, which removes it. The distinction is worth
+    checking because one file becomes all six bundle executables: a 129 MB dev
+    binary costs 129 MB of bundle, the 16 MB release binary 16 MB.
+    """
+    result = subprocess.run(["nm", "-pa", str(binary)], capture_output=True, text=True)
+    return " OSO " in result.stdout
+
+
 def info_plist(executable: str, helper: bool) -> dict:
     display_name = executable if helper else DISPLAY_NAME
     data = {
@@ -220,7 +253,12 @@ def main() -> int:
     parser.add_argument(
         "--binary",
         type=pathlib.Path,
-        default=target_dir / "debug/min-next-app",
+        default=target_dir / "release/min-next-app",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="bundle a dev-profile binary; the resulting bundle is ~8x larger",
     )
     parser.add_argument(
         "--cef-dir",
@@ -237,6 +275,15 @@ def main() -> int:
     binary = args.binary.resolve()
     if not binary.is_file():
         print(f"binary not found: {binary}", file=sys.stderr)
+        return 1
+    if not args.debug and is_debug_build(binary):
+        size = binary.stat().st_size / 1024 / 1024
+        print(
+            f"{binary} is a dev-profile binary ({size:.1f} MB, ~8x the release build);\n"
+            "the bundle hardlinks it into the main executable and all five helpers.\n"
+            "Build with --release, or pass --debug for a development bundle.",
+            file=sys.stderr,
+        )
         return 1
     framework = args.cef_dir / FRAMEWORK
     if not framework.exists():
@@ -273,6 +320,10 @@ def main() -> int:
         )
 
     print(f"{app}/Contents/MacOS/{executable}")
+    print(
+        "bundle %.1f MB on disk (hardlinked helpers counted once), app executable %.1f MB"
+        % (bundle_bytes(app) / 1024 / 1024, binary.stat().st_size / 1024 / 1024)
+    )
     return 0
 
 

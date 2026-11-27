@@ -72,6 +72,7 @@ impl ViewRuntime {
             };
             self.live.remove(&victim);
             self.last_used.remove(&victim);
+            self.visible.remove(&victim);
             let _ = engine.close_browser(victim);
             tracing::info!("tab {victim}: view evicted (live limit {})", self.limit);
         }
@@ -87,15 +88,24 @@ impl ViewRuntime {
         if self.active == Some(tab) {
             return;
         }
-        if let Some(previous) = self.active
-            && self.live.contains(&previous)
-        {
-            let _ = engine.set_visible(previous, false);
-            let _ = engine.set_focus(previous, false);
+        // Hide every other live view, not just the previous active one. Tasks
+        // and restored tabs can leave several CEF siblings shown; the old page
+        // then paints on top of the new one while the tab strip shows the new
+        // title.
+        let others: Vec<TabId> = self
+            .live
+            .iter()
+            .copied()
+            .filter(|other| *other != tab)
+            .collect();
+        for other in others {
+            let _ = engine.set_visible(other, false);
+            let _ = engine.set_focus(other, false);
+            self.visible.remove(&other);
         }
         self.active = Some(tab);
-        if self.live.contains(&tab) {
-            let _ = engine.set_visible(tab, true);
+        if self.live.contains(&tab) && engine.set_visible(tab, true).is_ok() {
+            self.visible.insert(tab);
         }
         self.touch(tab);
         self.evict_over_limit(engine);
@@ -112,8 +122,9 @@ impl ViewRuntime {
             // A tab created blank keeps its browser hidden so the GPUI new-tab
             // page shows; the first real navigation brings it to the front.
             if self.active == Some(tab) && url != "about:blank" && !self.is_visible(tab) {
-                let _ = engine.set_visible(tab, true);
-                self.visible.insert(tab);
+                if engine.set_visible(tab, true).is_ok() {
+                    self.visible.insert(tab);
+                }
             }
         } else {
             tracing::debug!("tab {tab}: queue {url}");
@@ -124,7 +135,12 @@ impl ViewRuntime {
     pub(crate) fn close(&mut self, engine: &mut dyn BrowserEngine, tab: TabId) {
         self.pending.remove(&tab);
         self.last_used.remove(&tab);
+        self.visible.remove(&tab);
         if self.live.remove(&tab) {
+            // Hide before CEF destroys the browser; otherwise its NSView can
+            // outlive the close and keep painting over the next tab.
+            let _ = engine.set_visible(tab, false);
+            let _ = engine.set_focus(tab, false);
             let _ = engine.close_browser(tab);
         }
         if self.active == Some(tab) {
@@ -174,7 +190,13 @@ impl ViewRuntime {
         // CEF sibling; showing the browser would cover it with about:blank's
         // backdrop. It is revealed on the first real navigation.
         let blank = url == "about:blank";
-        let _ = engine.set_visible(tab, !blank);
+        if engine.set_visible(tab, !blank).is_ok() {
+            if blank {
+                self.visible.remove(&tab);
+            } else {
+                self.visible.insert(tab);
+            }
+        }
         let _ = engine.set_zoom_level(tab, zoom_level);
         let _ = engine.set_focus(tab, !editor_open && !blank);
         if let Err(error) = engine.navigate(tab, url) {
@@ -213,6 +235,7 @@ impl ViewRuntime {
         self.touch(tab);
         self.bounds = Some(bounds);
         let _ = engine.set_visible(tab, false);
+        self.visible.remove(&tab);
         let _ = engine.set_focus(tab, false);
         let _ = engine.set_zoom_level(tab, zoom_level);
         let url = self.pending.remove(&tab).unwrap_or_default();
@@ -230,6 +253,12 @@ impl ViewRuntime {
     /// Tabs with a queued URL but no browser yet, oldest first.
     pub(crate) fn queued_tabs(&self) -> Vec<TabId> {
         self.pending.keys().copied().collect()
+    }
+
+    /// Forces the next `resize_if_changed` to reapply the host size, e.g. after
+    /// the display's scale factor changed without a window-size change.
+    pub(crate) fn invalidate_bounds(&mut self) {
+        self.bounds = None;
     }
 
     /// Applies a host size change to every live view. No-op while the content
@@ -283,6 +312,25 @@ mod tests {
         views.navigate(&mut engine, 1, "https://example.com");
         assert_eq!(engine.is_visible(1), Some(true), "the page shows up");
         assert_eq!(engine.navigation_count(1), 2);
+    }
+
+    #[test]
+    fn activate_hides_every_other_live_view() {
+        let mut engine = MockBrowserEngine::default();
+        let mut views = ViewRuntime::with_limit(10);
+
+        for tab in 1..=3 {
+            views.activate(&mut engine, tab);
+            ensure(&mut views, &mut engine, "https://x.example");
+        }
+        views.activate(&mut engine, 1);
+
+        assert_eq!(engine.is_visible(1), Some(true));
+        assert_eq!(engine.is_visible(2), Some(false));
+        assert_eq!(engine.is_visible(3), Some(false));
+        assert!(views.is_visible(1));
+        assert!(!views.is_visible(2));
+        assert!(!views.is_visible(3));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use browser_engine::CefEngine;
 use browser_engine::{BrowserEvent, TabId};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, KeyBinding, Render, Subscription, actions, open_window};
+use gpui_kit::{App, Entity, Render, Subscription, actions, open_window};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -26,8 +26,11 @@ mod find;
 mod host_keys;
 #[cfg(target_os = "macos")]
 mod icon;
+mod input_probe;
 mod instant;
+mod keymap_spec;
 mod menu;
+mod min_rules;
 mod navigation;
 mod newtab;
 mod palette;
@@ -36,6 +39,7 @@ mod platform;
 mod reader;
 mod remote;
 mod render;
+mod search_engine;
 mod search_panel;
 mod settings;
 mod shell;
@@ -96,7 +100,23 @@ actions!([
     ToggleDownloads,
     PaletteUp,
     PaletteDown,
-    QuitApp
+    QuitApp,
+    CloseWindow,
+    DuplicateTab,
+    CloseAllTabs,
+    CopyPageUrl,
+    ShowMenu,
+    ReloadIgnoringCache,
+    CmdEnter,
+    SelectTask1,
+    SelectTask2,
+    SelectTask3,
+    SelectTask4,
+    SelectTask5,
+    SelectTask6,
+    SelectTask7,
+    SelectTask8,
+    SelectTask9
 ]);
 pub(crate) struct Shell {
     tasks: Vec<Task>,
@@ -109,6 +129,10 @@ pub(crate) struct Shell {
     palette_open: bool,
     settings_open: bool,
     record_history: bool,
+    startup_tab_option: u8,
+    search_engine: crate::search_engine::SearchEngine,
+    zoom_hint: Option<(f64, std::time::Instant)>,
+    last_download_completed: Option<std::time::Instant>,
     history_entries: i64,
     /// Most visited pages shown on the new-tab page.
     new_tab_sites: Vec<storage::HistoryEntry>,
@@ -142,6 +166,7 @@ pub(crate) struct Shell {
     pending_focus_input: bool,
     /// Saved logins (metadata only; secrets live in the Keychain) and the panel.
     passwords: Vec<storage::PasswordEntry>,
+    passwords_never_save: Vec<String>,
     passwords_open: bool,
     /// DuckDuckGo search completions for the current editor text.
     remote_suggestions: Vec<String>,
@@ -193,19 +218,16 @@ fn main() {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-
     // CEF child processes must run nothing but the CEF subprocess entry point:
     // no NSApp, no GPUI. Handle them before any other startup work.
     #[cfg(all(feature = "cef", target_os = "macos"))]
     if std::env::args().any(|arg| arg.starts_with("--type=")) {
         CefEngine::new(cef_cache_dir(), downloads_dir()).helper_process();
     }
-
     // Order matters: load libcef (it registers the Cr* protocols), patch GPUI's
     // NSApplication class with the CEF protocols, create NSApp through GPUI's
     // class, and only then let CEF initialize.
     let mut engine = make_engine();
-
     #[cfg(all(feature = "cef", target_os = "macos"))]
     {
         if !appkit::install() {
@@ -213,13 +235,12 @@ fn main() {
         }
         appkit::create_application_instance();
         appkit::disable_app_nap();
+        appkit::install_shortcut_monitor();
     }
-
     if let Err(error) = engine.initialize() {
         eprintln!("failed to initialize browser engine: {error}");
     }
     info!("browser engine initialized: {ENGINE_NAME}");
-
     let storage = match Storage::open(&app_support_dir().join("history.db")) {
         Ok(storage) => Some(storage),
         Err(error) => {
@@ -248,63 +269,8 @@ fn main() {
         #[cfg(target_os = "macos")]
         crate::icon::install();
         cx.set_menus(build_menus(false));
-        // Mirrors js/util/keyMap.js in Min Browser (revision ef39979).
-        cx.bind_keys([
-            KeyBinding::new("cmd-t", NewTab, None),
-            KeyBinding::new("cmd-w", CloseTab, None),
-            KeyBinding::new("cmd-l", FocusLocation, None),
-            KeyBinding::new("cmd-k", FocusLocation, None),
-            KeyBinding::new("cmd-r", ReloadPage, None),
-            KeyBinding::new("f5", ReloadPage, None),
-            KeyBinding::new("escape", StopOrDismiss, None),
-            KeyBinding::new("cmd-left", GoBack, None),
-            KeyBinding::new("cmd-right", GoForward, None),
-            KeyBinding::new("ctrl-tab", NextTab, None),
-            KeyBinding::new("alt-cmd-right", NextTab, None),
-            KeyBinding::new("shift-cmd-]", NextTab, None),
-            KeyBinding::new("shift-cmd-pagedown", NextTab, None),
-            KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-            KeyBinding::new("alt-cmd-left", PrevTab, None),
-            KeyBinding::new("shift-cmd-[", PrevTab, None),
-            KeyBinding::new("shift-cmd-pageup", PrevTab, None),
-            KeyBinding::new("shift-cmd-t", RestoreTab, None),
-            KeyBinding::new("shift-cmd-9", SelectFirstTab, None),
-            KeyBinding::new("cmd-9", SelectLastTab, None),
-            KeyBinding::new("cmd-1", SelectTab1, None),
-            KeyBinding::new("cmd-2", SelectTab2, None),
-            KeyBinding::new("cmd-3", SelectTab3, None),
-            KeyBinding::new("cmd-4", SelectTab4, None),
-            KeyBinding::new("cmd-5", SelectTab5, None),
-            KeyBinding::new("cmd-6", SelectTab6, None),
-            KeyBinding::new("cmd-7", SelectTab7, None),
-            KeyBinding::new("cmd-8", SelectTab8, None),
-            KeyBinding::new("alt-cmd-shift-left", MoveTabLeft, None),
-            KeyBinding::new("alt-cmd-shift-right", MoveTabRight, None),
-            KeyBinding::new("cmd-d", ToggleBookmark, None),
-            KeyBinding::new("shift-cmd-b", ShowBookmarks, None),
-            KeyBinding::new("shift-cmd-h", ShowHistory, None),
-            KeyBinding::new("cmd-f", FindInPage, None),
-            KeyBinding::new("cmd-=", ZoomIn, None),
-            KeyBinding::new("shift-cmd-=", ZoomIn, None),
-            KeyBinding::new("cmd--", ZoomOut, None),
-            KeyBinding::new("cmd-0", ZoomReset, None),
-            KeyBinding::new("shift-cmd-p", NewPrivateTab, None),
-            KeyBinding::new("cmd-e", OpenPalette, None),
-            KeyBinding::new("cmd-,", OpenSettings, None),
-            KeyBinding::new("cmd-q", QuitApp, None),
-            KeyBinding::new("shift-cmd-f", ToggleFocusMode, None),
-            // Min's macOS fullscreen accelerator (View → Toggle Full Screen).
-            KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
-            KeyBinding::new("shift-cmd-r", ToggleReaderView, None),
-            KeyBinding::new("shift-cmd-j", ToggleDownloads, None),
-            // Palette selection; ignored unless the palette is open.
-            KeyBinding::new("up", PaletteUp, None),
-            KeyBinding::new("down", PaletteDown, None),
-            KeyBinding::new("cmd-n", NewTask, None),
-            KeyBinding::new("shift-cmd-e", ToggleTasks, None),
-            KeyBinding::new("cmd-]", NextTask, None),
-            KeyBinding::new("cmd-[", PrevTask, None),
-        ]);
+        // Single source shared with the keymap audit tests.
+        cx.bind_keys(keymap_spec::bindings());
 
         let commands = run_commands.clone();
         let (window, entity) = open_window(window_options(cx), cx, move |window, cx| {
@@ -325,6 +291,7 @@ fn main() {
             let mut views = view_runtime::ViewRuntime::default();
 
             let mut tick: u32 = 0;
+            let mut last_scale: Option<f32> = None;
             let mut script = devscript::Script::from_env();
             loop {
                 cx.background_executor()
@@ -453,6 +420,12 @@ fn main() {
                             }
                         }
                         devscript::Step::Sleep(ms) => info!("[script] sleep {ms} ms"),
+                        step @ (devscript::Step::Resize(..)
+                        | devscript::Step::Post(..)) => {
+                            let _ = window.update(cx, |_view, window, _| {
+                                devscript::run_window_step(step, window);
+                            });
+                        }
                         devscript::Step::Quit => {
                             info!("[script] quit");
                             let _ = window.update(cx, |_view, _window, cx| cx.quit());
@@ -460,7 +433,15 @@ fn main() {
                     }
                 }
                 task_engine.borrow_mut().pump();
+                let _ = entity.update(cx, |shell, cx| {
+                    shell.expire_zoom_hint(cx);
+                    shell.expire_download_panel(cx);
+                });
 
+                #[cfg(all(feature = "cef", target_os = "macos"))]
+                for token in appkit::take_host_shortcuts() {
+                    let _ = window.update(cx, |_view, w, c| host_keys::dispatch(w, c, &token));
+                }
                 let queued: Vec<Command> = {
                     let mut queue = task_commands.borrow_mut();
                     std::mem::take(&mut *queue)
@@ -484,6 +465,9 @@ fn main() {
                         }
                         Command::Reload { tab } => {
                             let _ = task_engine.borrow_mut().reload(tab);
+                        }
+                        Command::ReloadIgnoringCache { tab } => {
+                            let _ = task_engine.borrow_mut().reload_ignore_cache(tab);
                         }
                         Command::Find {
                             tab,
@@ -516,32 +500,49 @@ fn main() {
                             }
                         }
                         Command::SetPageFocus { tab, focused } => {
-                            let _ = task_engine.borrow_mut().set_focus(tab, focused);
                             if focused {
+                                // GPUI focus first (key bindings), then hand the
+                                // AppKit first responder to CEF so typing and the
+                                // input method reach the page.
                                 let _ = window.update(cx, |_view, window, cx| {
                                     entity.update(cx, |shell, cx| shell.focus_content(window, cx));
                                 });
+                                let _ = task_engine.borrow_mut().set_focus(tab, true);
+                            } else {
+                                let _ = task_engine.borrow_mut().set_focus(tab, false);
+                                #[cfg(all(feature = "cef", target_os = "macos"))]
+                                let _ = window.update(cx, |_view, window, _cx| {
+                                    appkit::focus_host_view(window)
+                                });
                             }
                             #[cfg(all(feature = "cef", target_os = "macos"))]
-                            {
-                                if !focused {
-                                    let _ = window.update(cx, |_view, window, _cx| {
-                                        appkit::focus_host_view(window)
-                                    });
-                                }
-                                tracing::debug!(
-                                    "focus: {} → first responder {}",
-                                    if focused { "page" } else { "host UI" },
-                                    appkit::first_responder_name()
-                                );
-                            }
+                            tracing::debug!(
+                                "focus: {} → first responder {}",
+                                if focused { "page" } else { "host UI" },
+                                appkit::first_responder_name()
+                            );
                         }
                         Command::Close { tab } => {
                             views.close(&mut **task_engine.borrow_mut(), tab);
                         }
+                        Command::ControlDownload { file, action } => {
+                            let result = match action {
+                                DownloadAction::Pause => {
+                                    task_engine.borrow_mut().pause_download(&file)
+                                }
+                                DownloadAction::Resume => {
+                                    task_engine.borrow_mut().resume_download(&file)
+                                }
+                                DownloadAction::Cancel => {
+                                    task_engine.borrow_mut().cancel_download(&file)
+                                }
+                            };
+                            if let Err(error) = result {
+                                tracing::debug!("download control: {error}");
+                            }
+                        }
                     }
                 }
-
                 if views.needs_attach() && task_engine.borrow().is_ready() {
                     let placement = window
                         .update(cx, |_view, window, _| view_placement(window))
@@ -576,6 +577,9 @@ fn main() {
                                         shell.focus_content(window, cx)
                                     });
                                 });
+                                // focus_content gives AppKit first responder to
+                                // GPUIView; the page must own it for typing.
+                                let _ = task_engine.borrow_mut().set_focus(tab, true);
                             }
                             #[cfg(all(feature = "cef", target_os = "macos"))]
                             tracing::debug!(
@@ -593,7 +597,6 @@ fn main() {
                         }
                     }
                 }
-
                 // Background tabs (a link opened with the background
                 // disposition) queue their URL but get no view from `ensure`,
                 // which only handles the active tab.
@@ -619,10 +622,19 @@ fn main() {
                     }
                 }
 
-                if tick % 8 == 0
-                    && let Ok(Some((_, bounds))) =
-                        window.update(cx, |_view, window, _| view_placement(window))
+                if tick % 2 == 0
+                    && let Ok((Some((_, bounds)), scale)) = window.update(cx, |_view, window, _| {
+                        (view_placement(window), window.scale_factor())
+                    })
                 {
+                    if last_scale.is_none_or(|previous| (previous - scale).abs() > 0.001) {
+                        if last_scale.is_some() {
+                            tracing::info!("window: scale factor {scale}");
+                            // Same bounds can now mean a different pixel size.
+                            views.invalidate_bounds();
+                        }
+                        last_scale = Some(scale);
+                    }
                     views.resize_if_changed(&mut **task_engine.borrow_mut(), bounds);
                 }
 
@@ -667,6 +679,11 @@ fn main() {
                                                 shell.capture_password(frame_url, &query)
                                             });
                                         }
+                                        "ignore" => {
+                                            entity.update(cx, |shell, _cx| {
+                                                shell.ignore_password_site(frame_url)
+                                            });
+                                        }
                                         _ => {}
                                     }
                                 }
@@ -700,6 +717,11 @@ fn main() {
                                     let _ = task_engine
                                         .borrow_mut()
                                         .execute_script(*tab_id, password::SCRIPT);
+                                }
+                                if std::env::var_os("MIN_NEXT_LOG_INPUT").is_some() {
+                                    let _ = task_engine
+                                        .borrow_mut()
+                                        .execute_script(*tab_id, input_probe::SCRIPT);
                                 }
                             }
                             _ => {}

@@ -21,6 +21,7 @@ impl Shell {
     pub(crate) fn request_instant(&mut self, cx: &mut Context<Self>) {
         let query = self.query.trim().to_string();
         let eligible = self.mode == Mode::Search
+            && self.search_engine.supports_duckduckgo_features()
             && !self.active_tab().private
             && !query.starts_with('!')
             && query.chars().count() > 3

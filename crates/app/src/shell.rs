@@ -123,7 +123,20 @@ impl Shell {
                 },
             );
 
-        let (tasks, selected, next_tab_id, next_task_id) = match workspace {
+        let restored_session = workspace
+            .as_ref()
+            .is_some_and(|workspace| !workspace.tasks.is_empty());
+        let search_engine = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("search_engine").ok().flatten())
+            .map(|value| crate::search_engine::SearchEngine::from_setting(&value))
+            .unwrap_or(crate::search_engine::SearchEngine::DuckDuckGo);
+        let startup_tab_option = storage
+            .as_ref()
+            .and_then(|storage| storage.get_setting("startup_tab_option").ok().flatten())
+            .and_then(|value| value.parse::<u8>().ok())
+            .unwrap_or(2);
+        let (mut tasks, mut selected, mut next_tab_id, mut next_task_id) = match workspace {
             Some(workspace) if !workspace.tasks.is_empty() => {
                 let mut max_tab: TabId = 1;
                 let mut max_task: TaskId = 1;
@@ -180,6 +193,27 @@ impl Shell {
             ),
         };
 
+        // Min `startupTabOption`: 1 reopens, 2 keeps old tabs in the
+        // background (default), 3 discards them.
+        match crate::min_rules::startup_plan(startup_tab_option, restored_session) {
+            crate::min_rules::StartupPlan::Fresh | crate::min_rules::StartupPlan::Reopen => {}
+            crate::min_rules::StartupPlan::KeepOld => {
+                let task_id = next_task_id;
+                let tab_id = next_tab_id;
+                next_task_id += 1;
+                next_tab_id += 1;
+                let name = format!("Task {}", tasks.len() + 1);
+                tasks.push(Task::new(task_id, name, TabInfo::new(tab_id, "")));
+                selected = tasks.len() - 1;
+            }
+            crate::min_rules::StartupPlan::DiscardOld => {
+                tasks = vec![Task::new(1, "Task 1".into(), TabInfo::new(1, ""))];
+                selected = 0;
+                next_tab_id = 2;
+                next_task_id = 2;
+            }
+        }
+
         let record_history = storage
             .as_ref()
             .and_then(|storage| storage.get_setting("record_history").ok().flatten())
@@ -192,6 +226,16 @@ impl Shell {
         let new_tab_sites = storage
             .as_ref()
             .and_then(|storage| storage.top_sites(8).ok())
+            .unwrap_or_default();
+        let passwords_never_save = storage
+            .as_ref()
+            .and_then(|storage| {
+                storage
+                    .get_setting("passwords_never_save_domains")
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
             .unwrap_or_default();
         let custom_bangs = storage
             .as_ref()
@@ -232,6 +276,10 @@ impl Shell {
             palette_open: false,
             settings_open: false,
             record_history,
+            startup_tab_option,
+            search_engine,
+            zoom_hint: None,
+            last_download_completed: None,
             history_entries,
             new_tab_sites,
             favicons: BTreeMap::new(),
@@ -265,6 +313,7 @@ impl Shell {
             pending_add_tag: false,
             pending_focus_input: false,
             passwords: Vec::new(),
+            passwords_never_save,
             passwords_open: false,
             remote_suggestions: Vec::new(),
             remote_query: String::new(),
@@ -444,13 +493,15 @@ impl Shell {
 /// listeners run for every matched binding regardless of that path.
 fn register_actions(cx: &mut Context<Shell>, window: &mut Window) {
     use crate::{
-        CloseTab, FindInPage, FocusLocation, GoBack, GoForward, MoveTabLeft, MoveTabRight,
-        NewPrivateTab, NewTab, NewTask, NextTab, NextTask, OpenPalette, OpenSettings, PaletteDown,
-        PaletteUp, PlaceView, PrevTab, PrevTask, QuitApp, ReloadPage, RestoreTab, SelectFirstTab,
+        CloseAllTabs, CloseTab, CloseWindow, CmdEnter, CopyPageUrl, DuplicateTab, FindInPage,
+        FocusLocation, GoBack, GoForward, MoveTabLeft, MoveTabRight, NewPrivateTab, NewTab,
+        NewTask, NextTab, NextTask, OpenPalette, OpenSettings, PaletteDown, PaletteUp, PlaceView,
+        PrevTab, PrevTask, QuitApp, ReloadIgnoringCache, ReloadPage, RestoreTab, SelectFirstTab,
         SelectLastTab, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
-        SelectTab7, SelectTab8, ShowBookmarks, ShowHistory, StopOrDismiss, ToggleBookmark,
-        ToggleDownloads, ToggleFocusMode, ToggleFullscreen, ToggleReaderView, ToggleTasks, ZoomIn,
-        ZoomOut, ZoomReset,
+        SelectTab7, SelectTab8, SelectTask1, SelectTask2, SelectTask3, SelectTask4, SelectTask5,
+        SelectTask6, SelectTask7, SelectTask8, SelectTask9, ShowBookmarks, ShowHistory, ShowMenu,
+        StopOrDismiss, ToggleBookmark, ToggleDownloads, ToggleFocusMode, ToggleFullscreen,
+        ToggleReaderView, ToggleTasks, ZoomIn, ZoomOut, ZoomReset,
     };
 
     on_action::<NewTab>(cx, window, |shell, window, cx| shell.new_tab(window, cx));
@@ -535,6 +586,51 @@ fn register_actions(cx: &mut Context<Shell>, window: &mut Window) {
         shell.set_focus_mode(enabled, cx);
     });
     on_action::<QuitApp>(cx, window, |_shell, _window, cx| cx.quit());
+    on_action::<CmdEnter>(cx, window, |shell, window, cx| shell.cmd_enter(window, cx));
+    on_action::<SelectTask1>(cx, window, |shell, window, cx| {
+        shell.select_task_number(1, window, cx)
+    });
+    on_action::<SelectTask2>(cx, window, |shell, window, cx| {
+        shell.select_task_number(2, window, cx)
+    });
+    on_action::<SelectTask3>(cx, window, |shell, window, cx| {
+        shell.select_task_number(3, window, cx)
+    });
+    on_action::<SelectTask4>(cx, window, |shell, window, cx| {
+        shell.select_task_number(4, window, cx)
+    });
+    on_action::<SelectTask5>(cx, window, |shell, window, cx| {
+        shell.select_task_number(5, window, cx)
+    });
+    on_action::<SelectTask6>(cx, window, |shell, window, cx| {
+        shell.select_task_number(6, window, cx)
+    });
+    on_action::<SelectTask7>(cx, window, |shell, window, cx| {
+        shell.select_task_number(7, window, cx)
+    });
+    on_action::<SelectTask8>(cx, window, |shell, window, cx| {
+        shell.select_task_number(8, window, cx)
+    });
+    on_action::<SelectTask9>(cx, window, |shell, window, cx| {
+        shell.select_task_number(9, window, cx)
+    });
+    on_action::<DuplicateTab>(cx, window, |shell, window, cx| {
+        shell.duplicate_tab(window, cx)
+    });
+    on_action::<CloseAllTabs>(cx, window, |shell, window, cx| {
+        shell.close_all_tabs(window, cx)
+    });
+    on_action::<CopyPageUrl>(cx, window, |shell, _window, cx| shell.copy_page_url(cx));
+    on_action::<ShowMenu>(cx, window, |shell, _window, cx| shell.toggle_menu(cx));
+    on_action::<ReloadIgnoringCache>(cx, window, |shell, _window, cx| {
+        shell.reload_ignoring_cache(cx)
+    });
+    on_action::<CloseWindow>(cx, window, |_shell, _window, cx| {
+        // GPUI's `remove_window` trips an AppKit touch-bar observer exception on
+        // the last window, so the single-window app quits instead.
+        tracing::debug!("window: close (last window)");
+        cx.quit();
+    });
     on_action::<ToggleReaderView>(cx, window, |shell, _window, cx| shell.toggle_reader(cx));
     on_action::<ToggleDownloads>(cx, window, |shell, _window, cx| shell.toggle_downloads(cx));
     on_action::<PaletteUp>(cx, window, |shell, _window, cx| shell.palette_move(-1, cx));
