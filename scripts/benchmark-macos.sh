@@ -55,6 +55,14 @@ if [ ! -x "$binary" ]; then
     exit 1
 fi
 
+# A second instance doubles every number (12 processes, 8.3% CPU in a measured
+# run); refuse instead of silently mixing two browsers.
+leftover=$(pgrep -f "Min Next.app/Contents/MacOS/Min Next" 2>/dev/null || true)
+if [ -n "$leftover" ]; then
+    echo "another Min Next is running (pids: $(echo "$leftover" | tr '\n' ' ')); quit it first" >&2
+    exit 1
+fi
+
 if [ -n "$home" ]; then
     mkdir -p "$home"
     export HOME="$home"

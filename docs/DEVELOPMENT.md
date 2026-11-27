@@ -109,7 +109,7 @@ MIN_NEXT_SCRIPT="focus-location;type:example.com;enter;sleep:1500;cmd-f;sleep:80
 HOME=$(mktemp -d) ./scripts/benchmark-macos.sh --settle 60   # 单空白标签
 ```
 
-`benchmark-macos.sh` 测量启动到首个 `view attached` 的墙钟时间，稳定 `--settle` 秒后按进程列出 RSS，再用 `top` 的第二个样本给出 `--sample` 秒内的 CPU（占单核百分比）与合计。`--home`/`HOME` 指向空目录时是单空白标签的全新 profile；不传时恢复已保存工作区，比较不同版本要固定同一条件。它不与 Min/Electron 做自动对比。
+`benchmark-macos.sh` 先拒绝“已有 Min Next 在运行”的情况（两个实例会让进程数、RSS、CPU 全部翻倍），再测量启动到首个 `view attached` 的墙钟时间，稳定 `--settle` 秒后按进程列出 RSS，再用 `top` 的第二个样本给出 `--sample` 秒内的 CPU（占单核百分比）与合计。`--home`/`HOME` 指向空目录时是单空白标签的全新 profile；不传时恢复已保存工作区，比较不同版本要固定同一条件。它不与 Min/Electron 做自动对比。
 
 ## 8. 图标
 
