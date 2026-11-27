@@ -16,7 +16,7 @@
 | 新建标签位置 | 插入当前标签右侧并选中（`TabList.add`） | 同左；纯规则 `min_rules::insert_after` 有单测 | 已复刻 |
 | 空白标签替换 | 前台打开 URL/私密标签时销毁当前空白标签 | 同左；纯规则 `replaces_blank` 有单测 | 已复刻 |
 | 关闭后选中 | 优先左邻，没有则右邻 | 同左；`selected_after_close` 有单测 | 已复刻 |
-| 标签内容 | 图标 + 标题；激活标签 hover 显示 URL | 图标 + 标题（14 px，Min 15 px）；激活 hover 显示完整 URL；空白标签显示 “New Tab” | 部分 |
+| 标签内容 | 图标 + 标题；激活标签 hover 显示 URL | 图标 + 标题（15 px）；激活 hover 显示完整 URL；空白标签显示 “New Tab”；无 favicon 时显示站点首字母 | 已复刻 |
 | Favicon | 页面图标；无图标时站点首字母 | CEF 上报 URL → 后台下载 → 按 origin 内存缓存；无图标时显示站点首字母色块（`sites::initial/color`，与新标签页共用）；私密标签不取 | 部分（仅内存缓存） |
 | 视图保活 | 每标签一个 webview，切换只改可见性 | 每标签一个 CEF NSView，隐藏/显示；常驻上限 10，超出回收 LRU | 部分 |
 | 后台节流 | Electron 自行调度 | CEF Alloy 在 macOS 不响应 `WasHidden`，隐藏视图定时器仍运行 | 未做 |

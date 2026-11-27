@@ -67,7 +67,7 @@ impl Shell {
                             } else {
                                 chrome_bg()
                             }))
-                            .text_size(px(14.))
+                            .text_size(px(15.))
                             .text_color(rgb(text()))
                             .cursor_pointer()
                             .on_click(cx.listener(move |shell, _, window, cx| {
