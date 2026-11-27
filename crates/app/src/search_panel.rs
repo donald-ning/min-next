@@ -71,69 +71,8 @@ impl Shell {
             return Some(panel);
         }
         let query = self.query.trim().to_string();
-        let empty = query.is_empty();
-        // A recognized `!phrase` suppresses the "search the web" row; Min's
-        // bangs section owns the results for those inputs.
-        let bang_mode = resolve_bang(&query, &self.custom_bangs).is_some();
+        let results = self.suggestions_for(&query);
 
-        let open_tabs: Vec<Suggestion> = self
-            .tabs()
-            .iter()
-            .filter(|tab| !tab.private && !tab.url.is_empty() && tab.url != "about:blank")
-            .map(|tab| Suggestion {
-                title: tab.title.clone(),
-                url: tab.url.clone(),
-                kind: SuggestionKind::OpenTab,
-            })
-            .collect();
-        let calculator_plugin = CalculatorPlugin;
-        let history_plugin = HistoryPlugin {
-            storage: self.storage.as_ref(),
-        };
-        let bookmark_plugin = BookmarkPlugin {
-            storage: self.storage.as_ref(),
-        };
-        let tabs_plugin = OpenTabsPlugin { tabs: &open_tabs };
-        let top_sites_plugin = TopSitesPlugin {
-            sites: &self.new_tab_sites,
-        };
-        let bang_plugin = BangPlugin;
-        let custom_bang_plugin = CustomBangPlugin {
-            custom: &self.custom_bangs,
-        };
-        let search_plugin = SearchPlugin {
-            engine: self.search_engine,
-        };
-        let plugins: Vec<&dyn SuggestionPlugin> = vec![
-            &calculator_plugin,
-            &history_plugin,
-            &bookmark_plugin,
-            &top_sites_plugin,
-            &tabs_plugin,
-            &bang_plugin,
-            &custom_bang_plugin,
-        ];
-        let limit = if empty { 5 } else { 6 };
-        let mut results = collect(&plugins, &query, limit);
-        if !bang_mode {
-            // Min shows remote completions only while the other plugins have
-            // produced at most three rows.
-            if results.len() <= 3 {
-                for text in self.current_remote_suggestions(&query).iter().take(3) {
-                    let url = crate::suggestions::normalize_with(text, self.search_engine);
-                    if results.iter().any(|existing| existing.url == url) {
-                        continue;
-                    }
-                    results.push(Suggestion {
-                        title: text.clone(),
-                        url,
-                        kind: SuggestionKind::Search,
-                    });
-                }
-            }
-            results.extend(search_plugin.suggestions(&query, 1));
-            results.truncate(limit);
-        }
         let instant = self.current_instant(&query).cloned();
         if results.is_empty() && instant.is_none() {
             return None;
@@ -187,6 +126,7 @@ impl Shell {
             );
         }
         for (index, suggestion) in results.iter().enumerate() {
+            let selected = self.suggest_index == Some(index);
             let row = if suggestion.kind == SuggestionKind::Calculator {
                 let copied = self.calculator_copied;
                 div()
@@ -296,18 +236,24 @@ impl Shell {
                             .child(suggestion.title.clone()),
                     )
             };
+            let row = row.when(selected, |this| this.bg(rgb(selection_bg())));
             rows.push(row.into_any_element());
         }
 
-        if let Some(first) = results.iter().find(|suggestion| {
-            matches!(
-                suggestion.kind,
-                SuggestionKind::History
-                    | SuggestionKind::Bookmark
-                    | SuggestionKind::OpenTab
-                    | SuggestionKind::TopSite
-            )
-        }) {
+        // Min's preview card belongs to the focused result, not the first row.
+        if let Some(first) = self
+            .suggest_index
+            .and_then(|index| results.get(index))
+            .filter(|suggestion| {
+                matches!(
+                    suggestion.kind,
+                    SuggestionKind::History
+                        | SuggestionKind::Bookmark
+                        | SuggestionKind::OpenTab
+                        | SuggestionKind::TopSite
+                )
+            })
+        {
             let title = if first.title.is_empty() {
                 first.url.clone()
             } else {

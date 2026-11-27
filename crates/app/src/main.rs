@@ -43,6 +43,7 @@ mod render;
 mod save_panel;
 mod search_engine;
 mod search_panel;
+mod search_suggest;
 mod settings;
 mod shell;
 mod sites;
@@ -135,6 +136,7 @@ pub(crate) struct Shell {
     startup_tab_option: u8,
     search_engine: crate::search_engine::SearchEngine,
     zoom_hint: Option<(f64, std::time::Instant)>,
+    suggest_index: Option<usize>,
     last_download_completed: Option<std::time::Instant>,
     history_entries: i64,
     /// Most visited pages shown on the new-tab page.
@@ -152,7 +154,6 @@ pub(crate) struct Shell {
     renaming: Option<usize>,
     mode: Mode,
     query: String,
-    /// DuckDuckGo instant answer for the current editor text.
     instant: Option<instant::InstantAnswer>,
     instant_query: String,
     instant_generation: u64,
@@ -221,7 +222,6 @@ fn main() {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    // CEF child processes run only the subprocess entry point (no NSApp/GPUI).
     #[cfg(all(feature = "cef", target_os = "macos"))]
     if std::env::args().any(|arg| arg.starts_with("--type=")) {
         CefEngine::new(cef_cache_dir(), downloads_dir()).helper_process();

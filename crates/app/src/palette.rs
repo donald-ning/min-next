@@ -79,6 +79,15 @@ pub(crate) fn move_selection(current: usize, len: usize, delta: isize) -> usize 
     (((current + delta) % len + len) % len) as usize
 }
 
+/// Min `keyboardNavigationHelper.moveFocus` for the suggestion list: with no
+/// current item, either arrow focuses the first one; then it wraps.
+pub(crate) fn next_suggestion(current: Option<usize>, len: usize, delta: isize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(current.map_or(0, |index| move_selection(index, len, delta)))
+}
+
 pub(crate) fn palette_matches(query: &str) -> Vec<(PaletteCommand, &'static str, &'static str)> {
     let needle = query.trim().to_lowercase();
     PALETTE
@@ -123,6 +132,18 @@ impl Shell {
     /// Up/Down while the palette is open; ignored everywhere else.
     pub(crate) fn palette_move(&mut self, delta: isize, cx: &mut Context<Self>) {
         if !self.palette_open {
+            if self.mode == Mode::Search {
+                let query = self.query.trim().to_string();
+                let len = self.suggestions_for(&query).len();
+                self.suggest_index = next_suggestion(self.suggest_index, len, delta);
+                tracing::debug!(
+                    "suggest: {:?} q={:?} len={len} index={:?}",
+                    self.mode,
+                    self.query,
+                    self.suggest_index
+                );
+                cx.notify();
+            }
             return;
         }
         let len = palette_matches(&self.palette_query).len();
@@ -284,5 +305,15 @@ mod tests {
         assert_eq!(move_selection(0, 3, -1), 2);
         assert_eq!(move_selection(7, 3, 0), 2);
         assert_eq!(move_selection(0, 0, 1), 0);
+    }
+
+    #[test]
+    fn suggestion_selection_starts_at_the_first_item_then_wraps() {
+        assert_eq!(next_suggestion(None, 3, 1), Some(0));
+        assert_eq!(next_suggestion(None, 3, -1), Some(0));
+        assert_eq!(next_suggestion(Some(0), 3, -1), Some(2));
+        assert_eq!(next_suggestion(Some(2), 3, 1), Some(0));
+        assert_eq!(next_suggestion(Some(1), 3, 1), Some(2));
+        assert_eq!(next_suggestion(None, 0, 1), None);
     }
 }

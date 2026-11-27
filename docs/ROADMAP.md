@@ -31,6 +31,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（启动）：`min_rules::startup_plan` 覆盖 Min `startupTabOption` 1/2/3；设置面板三选一；实机验证选项 1 保留选中任务、2 新建任务并保留旧任务、3 丢弃旧任务。
 - TDD 切片（键位）：`keymap_spec` 统一 `cx.bind_keys` 与审计；新增 duplicateTab / copyPageURL / closeAllTabs / showMenu / reloadIgnoringCache，`mod+enter`（completeSearchbar/followLink）、`shift+option+mod+1–9`（直接切任务）已实现；仅 `mod+\`、`shift+mod+m`、`shift+mod+n` 标注不支持。脚本验证复制标签、忽略缓存重载、关闭全部标签、直接切任务、Cmd+Enter 补全、find 跟随链接。
 - TDD 切片（URL）：新增 `suggestions/url`，先写 5 组失败测试，再按 Min `urlParser.js` 实现；`example.org` 实际导航为 `http://example.org`（CEF 再重定向 HTTPS），`niagara falls` 导航到 DuckDuckGo 搜索。`psl` crate 负责公共后缀。
+- TDD 切片（建议列表）：`palette::next_suggestion` 先测“无选中时任一方向选首项/随后环绕”；`suggestions_for` 从渲染中抽出供渲染、↑/↓、Enter 共用；选中行高亮、预览卡跟随选中、Enter 打开选中项。Mock 截图确认 `example` 列表首行高亮且预览卡显示 `https://example.com/`，Enter 后地址栏变为该 URL。
 - 跨任务移动提示：`move_tab_across` 给目标任务打 600 ms `drop_hint`，任务面板以选中色高亮并在定时器到期后清除；复用 `task_hint_active` 的 600 ms 规则。合成拖拽受环境限制，未做点击验证。
 - TDD 切片（新建任务）：`task_hint_active` 先测 599/600 ms 边界；`new_task` 改为显示 overlay 600 ms 后用 `finish_new_task` 打开地址编辑框（Min `addTaskFromMenu`），日志记录 600 ms 到期。跨任务拖动后的闪烁仍未做。
 - TDD 切片（站点标识）：`sites::host/color/initial` 先写 3 个测试，新标签页与标签栏共用；无 favicon 的 http(s) 标签显示首字母色块。Mock 截图确认 `https://example.org` 标签显示蓝底 “E”。

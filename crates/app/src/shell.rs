@@ -30,6 +30,7 @@ impl Shell {
             }
             InputEvent::Change => {
                 shell.query = shell.input.read(cx).value().to_string();
+                shell.suggest_index = None;
                 shell.calculator_copied = false;
                 shell.hovered_place = None;
                 shell.bookmark_edit = None;
@@ -306,6 +307,7 @@ impl Shell {
             startup_tab_option,
             search_engine,
             zoom_hint: None,
+            suggest_index: None,
             last_download_completed: None,
             history_entries,
             new_tab_sites,

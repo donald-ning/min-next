@@ -33,6 +33,23 @@ impl Shell {
     /// space Min needs before the argument. Everything else goes through the
     /// bang resolution first, then the normal URL/search behaviour.
     pub(crate) fn press_enter(&mut self, text: &str, cx: &mut Context<Self>) {
+        // Min's keyboardNavigationHelper: Enter opens the focused result.
+        if self.mode == Mode::Search
+            && !self.palette_open
+            && let Some(index) = self.suggest_index
+        {
+            let query = text.trim().to_string();
+            if let Some(suggestion) = self.suggestions_for(&query).get(index).cloned() {
+                self.suggest_index = None;
+                if suggestion.kind == crate::suggestions::SuggestionKind::Calculator {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(suggestion.title));
+                } else if !suggestion.url.is_empty() {
+                    self.commit_location(&suggestion.url, cx);
+                }
+                return;
+            }
+        }
+        self.suggest_index = None;
         if let Some((view, filter)) = parse_place_view(text) {
             let phrase = match view {
                 PlaceView::History => "!history",
@@ -136,6 +153,7 @@ impl Shell {
         self.set_page_focus(false);
         window.blur(cx);
         self.query = text.to_string();
+        self.suggest_index = None;
         self.hovered_place = None;
         self.set_input(window, cx, text);
         self.input.update(cx, |state, cx| state.focus(window, cx));
