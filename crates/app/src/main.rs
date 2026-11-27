@@ -39,6 +39,7 @@ mod platform;
 mod reader;
 mod remote;
 mod render;
+mod save_panel;
 mod search_engine;
 mod search_panel;
 mod settings;

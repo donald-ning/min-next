@@ -8,7 +8,7 @@ use crate::Shell;
 use crate::types::*;
 use browser_engine::DownloadEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, div, px, rgb};
+use gpui_kit::{AnyElement, Context, ExternalDragPayload, FontWeight, div, px, rgb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DownloadState {
@@ -116,6 +116,26 @@ mod state_tests {
             DownloadState::Failed
         );
     }
+}
+
+/// A completed download being dragged out of the window.
+pub(crate) struct DownloadDrag {
+    path: String,
+    name: String,
+}
+
+/// Min's `onItemDragged`: hand the file to the platform as a real file drag so
+/// Finder and other apps accept it.
+pub(crate) fn file_drag_payload(path: &str) -> ExternalDragPayload {
+    ExternalDragPayload::Files(gpui_kit::FileDragPaths::new([(
+        std::path::PathBuf::from(path),
+        false,
+    )]))
+}
+
+/// Copies a completed download to a user-chosen destination.
+pub(crate) fn copy_download(source: &str, destination: &str) -> std::io::Result<()> {
+    std::fs::copy(source, destination).map(|_| ())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,7 +334,20 @@ impl Shell {
                 let path = entry.file.clone();
                 row = row
                     .cursor_pointer()
-                    .on_click(cx.listener(move |_shell, _, _window, _cx| open_download(&path)));
+                    .on_click(cx.listener(move |_shell, _, _window, _cx| open_download(&path)))
+                    .on_drag(
+                        DownloadDrag {
+                            path: entry.file.clone(),
+                            name: entry.name.clone(),
+                        },
+                        |drag: &DownloadDrag, _offset, _window, cx| {
+                            let title = drag.name.clone();
+                            cx.new(|_| DragGhost { title })
+                        },
+                    )
+                    .external_drag_payload::<DownloadDrag>(|drag, _window, _cx| {
+                        Some(file_drag_payload(&drag.path))
+                    });
             }
             let mut title = div()
                 .flex()
@@ -378,6 +411,30 @@ impl Shell {
                             }))
                             .child("Cancel")
                     });
+            }
+            if done {
+                let source = entry.file.clone();
+                let suggested = entry.name.clone();
+                title = title.child(
+                    div()
+                        .id(("download-save", index))
+                        .cursor_pointer()
+                        .px(px(4.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(4.))
+                        .text_size(px(12.))
+                        .hover(|style| style.bg(rgb(row_hover())))
+                        .on_click(cx.listener(move |shell, _, _window, cx| {
+                            cx.stop_propagation();
+                            if let Some(path) = crate::save_panel::save_copy(&source, &suggested) {
+                                tracing::info!("download: saved a copy to {path}");
+                            }
+                            cx.notify();
+                        }))
+                        .child("Save…"),
+                );
             }
             if done || failed {
                 let path = entry.file.clone();
@@ -506,6 +563,39 @@ mod tests {
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(10 * 1024 * 1024), "10 MB");
         assert_eq!(format_size(-5), "0 B");
+    }
+
+    #[test]
+    fn save_as_copies_the_download() {
+        let dir = std::env::temp_dir().join(format!("min-next-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.bin");
+        let destination = dir.join("copy.bin");
+        std::fs::write(&source, b"payload").unwrap();
+
+        copy_download(source.to_str().unwrap(), destination.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"payload");
+        assert!(
+            copy_download(
+                source.to_str().unwrap(),
+                dir.join("missing-dir/x.bin").to_str().unwrap()
+            )
+            .is_err()
+        );
+
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&destination);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn drag_payload_offers_the_file_path() {
+        match file_drag_payload("/tmp/report.pdf") {
+            ExternalDragPayload::Files(paths) => assert_eq!(
+                paths.entries(),
+                &[(std::path::PathBuf::from("/tmp/report.pdf"), false)]
+            ),
+        }
     }
 
     #[test]

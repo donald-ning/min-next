@@ -31,6 +31,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（启动）：`min_rules::startup_plan` 覆盖 Min `startupTabOption` 1/2/3；设置面板三选一；实机验证选项 1 保留选中任务、2 新建任务并保留旧任务、3 丢弃旧任务。
 - TDD 切片（键位）：`keymap_spec` 统一 `cx.bind_keys` 与审计；新增 duplicateTab / copyPageURL / closeAllTabs / showMenu / reloadIgnoringCache，`mod+enter`（completeSearchbar/followLink）、`shift+option+mod+1–9`（直接切任务）已实现；仅 `mod+\`、`shift+mod+m`、`shift+mod+n` 标注不支持。脚本验证复制标签、忽略缓存重载、关闭全部标签、直接切任务、Cmd+Enter 补全、find 跟随链接。
 - TDD 切片（URL）：新增 `suggestions/url`，先写 5 组失败测试，再按 Min `urlParser.js` 实现；`example.org` 实际导航为 `http://example.org`（CEF 再重定向 HTTPS），`niagara falls` 导航到 DuckDuckGo 搜索。`psl` crate 负责公共后缀。
+- TDD 切片（下载动作）：`copy_download`（临时目录复制、目标目录缺失报错）与 `file_drag_payload`（`ExternalDragPayload::Files`，目录标记 false）先写失败测试；完成后行新增 `Save…`（NSSavePanel → 复制副本）与原生文件拖出（GPUI `on_drag` + `external_drag_payload`）。CEF 调试包用页面内 blob 触发真实下载，截图确认 `Completed` 行与 `Save…`；原生拖拽与保存面板的交互未在无合成输入的环境中点击验证。
 - TDD 切片（任务信息）：`task_last_activity`、`task_date_label`（5 天阈值、`Month D, YYYY`）、`task_stale`（7 天默认折叠）、`last_tab_title`（40 字符）先写失败测试；`TabInfo.last_activity` 在新建/切换/关闭后选中时打点，随 workspace 持久化（schema v10）；任务面板显示最近标签标题与日期。迁移测试覆盖 v3→v10 与 v8→v10。
 - TDD 切片（标签）：新增 `min_rules` 纯规则模块，先写 3 个失败测试（新标签插入位置、关闭后选中、空白标签替换），再实现并接入 `open_tab`/`new_task`；接入后脚本验证标签顺序为 `[example.com, 新空白, example.org]`。
 - `CEF_PATH=… cargo check -p min-next-app --features cef`：通过。
@@ -71,7 +72,6 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 
 - 地址编辑时页面占位层与标签淡出动画。
 - 查找：⌘Enter follow-link、PDF 查看器路径。
-- 下载：另存为、拖出（取消、暂停/恢复、完成后 120 秒自动隐藏已完成）。
 - 密码：站点级忽略、System Passwords 深链已完成；Apple Passwords 凭据导入不可行（entitlement 限制）；仍缺编辑/查看、外部管理器、HTTP basic-auth。
 - 标签栏：15 px 标题、关闭滑出动画、宽度自适应收缩、无 favicon 时首字母。
 - 建议面板：预览卡只在选中时出现；远程补全区分站点/搜索图标。
@@ -137,5 +137,5 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 1. 在真实机器上完成网页输入法/滚动/resize/DPI 验收，记录到本文“验证记录”。
 2. 测稳定空闲基线；若后台标签明显耗电，再做节流/挂起。
 3. 渲染进程崩溃提示与重载。
-4. 按 P1 顺序补下载另存为/拖出；搜索引擎设置、缩放提示、下载自动隐藏已完成。
+4. P1 下载项已完成（另存为副本、拖出、取消、暂停/恢复、完成后 120 秒自动隐藏）。
 5. 开始 Windows 构建验证；CI 至少覆盖 fmt/check/test。
