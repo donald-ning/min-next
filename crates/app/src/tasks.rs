@@ -28,6 +28,23 @@ impl Shell {
             url: "about:blank".into(),
         });
         self.refresh_top_sites();
+        // Min `addTaskFromMenu`: show the new task in the overlay for 600 ms,
+        // then fall through to the address editor.
+        self.overlay = true;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    crate::min_rules::TASK_HINT_MS,
+                ))
+                .await;
+            let _ = this.update_in(cx, |shell, window, cx| shell.finish_new_task(window, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn finish_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::info!("task: 600 ms hint elapsed, opening the editor");
         self.overlay = false;
         self.mode = Mode::Search;
         self.query.clear();

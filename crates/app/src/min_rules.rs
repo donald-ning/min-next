@@ -64,6 +64,14 @@ pub(crate) fn task_number_index(collapsed: &[bool], number: usize) -> Option<usi
         .map(|(index, _)| index)
 }
 
+/// Min `addTaskFromMenu`: the task overlay flashes for 600 ms after ⌘N; the
+/// address editor opens only after that.
+pub(crate) const TASK_HINT_MS: u64 = 600;
+
+pub(crate) fn task_hint_active(shown: std::time::Instant, now: std::time::Instant) -> bool {
+    now.saturating_duration_since(shown) < std::time::Duration::from_millis(TASK_HINT_MS)
+}
+
 /// Min `tasks.getLastActivity`: the newest activity among a task's tabs.
 pub(crate) fn task_last_activity(activities: &[i64]) -> i64 {
     activities.iter().copied().max().unwrap_or(0)
@@ -157,6 +165,19 @@ mod tests {
         assert_eq!(task_number_index(&[true, true], 1), None);
         assert_eq!(task_number_index(&[false], 2), None);
         assert_eq!(task_number_index(&[false], 0), None);
+    }
+
+    #[test]
+    fn new_task_hint_lasts_600_ms() {
+        let shown = std::time::Instant::now();
+        assert!(task_hint_active(
+            shown,
+            shown + std::time::Duration::from_millis(599)
+        ));
+        assert!(!task_hint_active(
+            shown,
+            shown + std::time::Duration::from_millis(600)
+        ));
     }
 
     #[test]
