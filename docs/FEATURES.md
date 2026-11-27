@@ -55,7 +55,7 @@
 | 活动排序/日期 | 任务内标签按 `lastActivity` 排序；最近标签标题与 `Month D, YYYY` 日期显示在任务行，5 天内的任务不显示日期 | 同左：`min_rules::task_last_activity/task_date_label/last_tab_title` 有单测；`last_activity` 持久化（schema v10）；面板仍限 8 个任务 | 已复刻 |
 | 默认折叠 | 7 天未活动的任务默认折叠（`tasks.isCollapsed`） | 同左：恢复工作区时非选中任务按 `task_stale` 折叠，有单测 | 已复刻 |
 | 新建任务反馈 | `addTaskFromMenu`：overlay 显示 600 ms 后打开地址编辑框 | 同左：`min_rules::task_hint_active` 有单测；⌘N/菜单/命令面板走 `finish_new_task` | 已复刻 |
-| 移动后反馈 | 跨任务拖动后 600 ms 闪烁提示 | 未做（仅新建任务有 600 ms 提示） | 未做 |
+| 移动后反馈 | 跨任务拖动后 600 ms 闪烁提示 | 目标任务行显示选中色 600 ms（`Task.drop_hint` + `task_hint_active`），定时器到期清除 | 已复刻（环境无法合成拖拽，未点击验证） |
 
 ## 4. 快捷键与菜单
 

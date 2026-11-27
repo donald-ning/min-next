@@ -360,6 +360,22 @@ impl Shell {
             .map(|index| index.min(destination.tabs.len()))
             .unwrap_or(destination.tabs.len());
         destination.tabs.insert(insert_at, tab);
+        // Min's overlay flashes the receiving task for 600 ms after a drop.
+        self.tasks[to_pos].drop_hint = Some(std::time::Instant::now());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    crate::min_rules::TASK_HINT_MS,
+                ))
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                if let Some(task) = shell.tasks.iter_mut().find(|task| task.id == to_task_id) {
+                    task.drop_hint = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
 
         if was_selected && from_index == old_active {
             // The moved tab keeps its live view; only the source task's

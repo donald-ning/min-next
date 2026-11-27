@@ -183,6 +183,7 @@ impl Shell {
                         active,
                         collapsed: stored.collapsed,
                         created_at: stored.created_at,
+                        drop_hint: None,
                         closed: stored
                             .closed
                             .into_iter()

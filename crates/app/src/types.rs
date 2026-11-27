@@ -269,6 +269,8 @@ pub(crate) struct Task {
     pub(crate) created_at: i64,
     /// Per-task restore stack (Min keeps this on the task).
     pub(crate) closed: Vec<(String, String)>,
+    /// Until when a just-received tab keeps this task highlighted (600 ms).
+    pub(crate) drop_hint: Option<std::time::Instant>,
 }
 
 impl Task {
@@ -281,6 +283,7 @@ impl Task {
             collapsed: false,
             created_at: now_epoch(),
             closed: Vec::new(),
+            drop_hint: None,
         }
     }
 }

@@ -51,12 +51,18 @@ impl Shell {
                 .collect();
             let last_title = crate::min_rules::last_tab_title(&titles);
 
+            let flashing = task.drop_hint.is_some_and(|shown| {
+                crate::min_rules::task_hint_active(shown, std::time::Instant::now())
+            });
             let mut header = div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .h(px(44.))
                 .px(px(12.))
+                .when(flashing, |this| {
+                    this.bg(rgb(selection_bg())).rounded(px(6.))
+                })
                 .child(
                     div()
                         .id(("task-collapse", task_index))
