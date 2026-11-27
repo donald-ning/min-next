@@ -7,25 +7,29 @@ macOS CEF requires this layout (see cef-rs `bundle-cef-app`):
     <name>.app/Contents/Frameworks/Chromium Embedded Framework.framework
     <name>.app/Contents/Frameworks/<name> Helper*.app/Contents/MacOS/<name> Helper*
 
-The framework is a relative symlink into the CEF distribution and the executable
-is hardlinked to the cargo output, so rebuilds only need this script to run again.
+The framework is copied from the CEF distribution. Helper apps receive the thin
+`min-next-helper` launcher (Chrome's layout: one small stub per role, browser
+code once), while the app executable is hardlinked to the cargo output so
+rebuilds only need this script to run again.
 
 The main app also gets `assets/icons/AppAssets.xcassets` compiled into
 `Contents/Resources/Assets.car` (light and dark icon renditions) and the matching
 `CFBundleIconName`, so the Dock and Finder follow the system appearance.
 
-The bundled executables (`<name>` plus each `<name> Helper*.app`) are hardlinks of
-the one cargo binary: the same file picks the browser or helper role from
-`--type=` on the command line. A dev-profile binary therefore makes the bundle
-~8x larger, so this script refuses one unless `--debug` is passed.
+The five `<name> Helper*.app` executables are hardlinks of the small
+`min-next-helper` stub; only `Contents/MacOS/<name>` carries the full app
+binary. A dev-profile app binary is ~8x the release one, so this script refuses
+one unless `--debug` is passed.
 
 Usage:
-    scripts/bundle-macos-app.py [--debug] [--binary PATH] [--cef-dir DIR] [--output DIR]
+    scripts/bundle-macos-app.py [--debug] [--binary PATH] [--helper-binary PATH]
+                                [--cef-dir DIR] [--output DIR]
 
 Defaults:
-    --binary   $CARGO_TARGET_DIR/release/min-next-app
-    --cef-dir  $CEF_PATH, else ~/.local/share/cef
-    --output   target/bundle
+    --binary         $CARGO_TARGET_DIR/release/min-next-app
+    --helper-binary  next to --binary as `min-next-helper`
+    --cef-dir        $CEF_PATH, else ~/.local/share/cef
+    --output         target/bundle
 """
 
 import argparse
@@ -256,6 +260,11 @@ def main() -> int:
         default=target_dir / "release/min-next-app",
     )
     parser.add_argument(
+        "--helper-binary",
+        type=pathlib.Path,
+        help="thin CEF helper launcher bundled into every Helper .app (default: next to --binary)",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="bundle a dev-profile binary; the resulting bundle is ~8x larger",
@@ -276,11 +285,19 @@ def main() -> int:
     if not binary.is_file():
         print(f"binary not found: {binary}", file=sys.stderr)
         return 1
+    helper_binary = (args.helper_binary or (binary.parent / "min-next-helper")).resolve()
+    if not helper_binary.is_file():
+        print(
+            f"helper launcher not found: {helper_binary}\n"
+            "build with `cargo build --features cef` or pass --helper-binary",
+            file=sys.stderr,
+        )
+        return 1
     if not args.debug and is_debug_build(binary):
         size = binary.stat().st_size / 1024 / 1024
         print(
             f"{binary} is a dev-profile binary ({size:.1f} MB, ~8x the release build);\n"
-            "the bundle hardlinks it into the main executable and all five helpers.\n"
+            "the bundle copies it once as the main executable.\n"
             "Build with --release, or pass --debug for a development bundle.",
             file=sys.stderr,
         )
@@ -316,13 +333,18 @@ def main() -> int:
             app / "Contents" / "Frameworks" / f"{helper_executable}.app",
             helper_executable,
             helper=True,
-            binary=binary,
+            binary=helper_binary,
         )
 
     print(f"{app}/Contents/MacOS/{executable}")
     print(
-        "bundle %.1f MB on disk (hardlinked helpers counted once), app executable %.1f MB"
-        % (bundle_bytes(app) / 1024 / 1024, binary.stat().st_size / 1024 / 1024)
+        "bundle %.1f MB on disk (hardlinked helpers counted once), app executable %.1f MB, "
+        "helper launcher %.0f KB"
+        % (
+            bundle_bytes(app) / 1024 / 1024,
+            binary.stat().st_size / 1024 / 1024,
+            helper_binary.stat().st_size / 1024,
+        )
     )
     return 0
 

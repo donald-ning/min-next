@@ -153,7 +153,7 @@ CEF 通过 `OnScheduleMessagePumpWork` 告知下一次工作需要的时间；`C
 ### 5.6 打包
 
 - Bundle 名称必须与主可执行文件一致：`Min Next` + `Min Next Helper{, (GPU), (Renderer), (Plugin), (Alerts)}.app`。只改 Helper 名字会让 Chromium sandbox 拒绝启动。
-- 六个可执行文件是同一二进制的硬链接；`du` 只算一次，Finder 会重复显示每个 Helper 的大小。
+- 主二进制只在 `Contents/MacOS/Min Next` 一份；每个 Helper 放 `min-next-helper` 薄启动器（只加载 libcef 并 `execute_process`），五个之间硬链接。与 Chrome 相同：Helper 文件很小，浏览器代码只有一份。
 - `bundle-macos-app.py` 裁剪 CEF：只留 `en` / `zh_CN` / `zh_TW` / `zh_HK` 语言包，移除 SwiftShader；release 约 279 MB，其中 CEF 约 263 MB。
 - 未签名、未公证；Gatekeeper 会在其他机器上警告。
 

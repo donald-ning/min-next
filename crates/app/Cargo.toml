@@ -1,8 +1,20 @@
 [package]
 name = "min-next-app"
+default-run = "min-next-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[[bin]]
+name = "min-next-app"
+path = "src/main.rs"
+
+# Thin launcher placed inside every CEF helper .app; the browser binary lives
+# once in Contents/MacOS.
+[[bin]]
+name = "min-next-helper"
+path = "src/helper_stub.rs"
+required-features = ["cef"]
 
 [features]
 # Optional CEF backend (macOS only). Requires the CEF binaries at build time;

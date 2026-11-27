@@ -57,10 +57,13 @@ if [ "$engine" = cef ]; then
         exit 1
     fi
     cargo build "${cargo_args[@]}" --features cef
-    bundle_args=(--binary "$target_dir/$profile/min-next-app")
+    bundle_args=(
+        --binary "$target_dir/$profile/min-next-app"
+        --helper-binary "$target_dir/$profile/min-next-helper"
+    )
     if [ "$profile" = debug ]; then
-        # The bundle hardlinks this one binary into all six executables, so a dev
-        # build costs ~8x the release binary; the bundler refuses it by default.
+        # A dev-profile app binary is ~8x the release one; the bundler refuses
+        # it unless this flag says the size is expected.
         bundle_args+=(--debug)
     fi
     python3 scripts/bundle-macos-app.py "${bundle_args[@]}"

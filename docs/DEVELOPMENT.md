@@ -55,8 +55,8 @@ open "target/bundle/Min Next.app"
 
 - 必须从 `.app` 运行；裸二进制找不到 `icudtl.dat`。
 - Bundle 名称必须贯穿始终：`Min Next.app`、`Contents/MacOS/Min Next`、`Min Next Helper*.app`。只改 Helper 名会让 sandbox 启动失败并崩溃。
-- 六个可执行文件是同一二进制的硬链接；`du` 只计一次。
-- Release bundle 约 279 MB，其中 CEF framework 约 263 MB；debug 约 386 MB。
+- Bundle 里只有一份主二进制（`Contents/MacOS/Min Next`）；五个 `Min Next Helper*.app` 放的是 `min-next-helper` 薄启动器（debug 846 KB，release 更小），它只加载 libcef 并运行 `execute_process`。这正是 Chrome 的布局：Helper 文件很小，浏览器代码只有一份。五个 Helper 之间是硬链接，`du` 只计一次。
+- Release bundle 约 279 MB，其中 CEF framework 约 263 MB；debug 约 394 MB（主二进制 130 MB）。
 - CEF profile：`~/Library/Application Support/Min-Next/cef`。
 - Helper 进程在 `main` 开头识别 `--type=`，走 CEF 的 `execute_process`，不启动 GPUI。
 - 启动顺序：加载 libcef → 给 `GPUIApplication` 补 CEF 协议 → 创建 NSApp → `cef::initialize`。顺序错误会复现 NSApp 崩溃。
