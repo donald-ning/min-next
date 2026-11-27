@@ -29,6 +29,7 @@ mod icon;
 mod input_probe;
 mod instant;
 mod keymap_spec;
+mod loop_profile;
 mod menu;
 mod min_rules;
 mod navigation;
@@ -219,15 +220,12 @@ fn main() {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    // CEF child processes must run nothing but the CEF subprocess entry point:
-    // no NSApp, no GPUI. Handle them before any other startup work.
+    // CEF child processes run only the subprocess entry point (no NSApp/GPUI).
     #[cfg(all(feature = "cef", target_os = "macos"))]
     if std::env::args().any(|arg| arg.starts_with("--type=")) {
         CefEngine::new(cef_cache_dir(), downloads_dir()).helper_process();
     }
-    // Order matters: load libcef (it registers the Cr* protocols), patch GPUI's
-    // NSApplication class with the CEF protocols, create NSApp through GPUI's
-    // class, and only then let CEF initialize.
+    // Order: load libcef, patch GPUI's NSApplication class, create NSApp, init CEF.
     let mut engine = make_engine();
     #[cfg(all(feature = "cef", target_os = "macos"))]
     {
@@ -265,8 +263,7 @@ fn main() {
 
     let run_engine = engine.clone();
     let run_commands = commands.clone();
-    // Without the asset source every SVG icon (task trash, folder, …) renders
-    // as blank space; GPUI silently draws nothing for unresolvable SVG paths.
+    // Unregistered SVG assets draw nothing, silently: no icon in release.
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx: &mut App| {
@@ -302,6 +299,7 @@ fn main() {
                 cx.background_executor()
                     .timer(Duration::from_millis(8))
                     .await;
+                let tick_start = loop_profile::start();
                 tick = tick.wrapping_add(1);
                 if tick % 60 == 0 {
                     entity.update(cx, |shell, _cx| shell.persist_if_changed());
@@ -438,6 +436,7 @@ fn main() {
                     }
                 }
                 task_engine.borrow_mut().pump();
+                loop_profile::pump_ended(tick_start);
                 let _ = entity.update(cx, |shell, cx| {
                     shell.expire_zoom_hint(cx);
                     shell.expire_download_panel(cx);
@@ -739,6 +738,7 @@ fn main() {
                         cx.notify();
                     });
                 }
+                loop_profile::end_tick(tick_start);
             }
         })
         .detach();

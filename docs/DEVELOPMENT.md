@@ -71,6 +71,7 @@ RUST_LOG=debug cargo run -p min-next-app
 - 默认 `info`。
 - `MIN_NEXT_APPEARANCE=dark|light` 强制调色板，用于主题诊断。
 - `MIN_NEXT_LOG_STACK=1` 在 CEF 视图挂载后打印视图栈与 `hitTest:` 结果，release 也可用。
+- `MIN_NEXT_PROFILE_LOOP=1` 每 ~125 tick 打印一次 `loop: N µs/tick (pump …, other …)`，把空闲 CPU 归因到 CEF message loop 还是 GPUI 每 tick 工作。
 - macOS 裸二进制会提示 `system notifications disabled: not running from an app bundle`，属正常信息。
 
 ## 6. 脚本化验证
