@@ -42,6 +42,7 @@ mod open_panel;
 mod page_capture;
 mod palette;
 mod password;
+mod password_panel;
 mod password_script;
 mod place_view;
 mod platform;
