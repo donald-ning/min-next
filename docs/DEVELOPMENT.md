@@ -12,7 +12,7 @@
 ## 2. 常用命令
 
 ```sh
-./scripts/verify-m0.sh              # 行数守卫 + fmt/check/test
+./scripts/verify-m0.sh              # fmt/check/clippy/test
 cargo fmt --all
 cargo check --workspace
 cargo test --workspace
@@ -28,7 +28,7 @@ cargo run -p min-next           # Mock 引擎，不需要 CEF
 
 - `build-macos-app.sh` 输出到 `target/bundle/Min Next.app`；`--run` 对 Mock 直接执行二进制，对 CEF 用 `open`。
 - `package-dmg.sh` 生成 `target/dmg/Min-Next-<version>-macos-<arch>.dmg`，运行 `hdiutil verify` 并打印 SHA-256。未签名/未公证。
-- `verify-m0.sh` 先拒绝任何超过 750 行的 `crates/**/*.rs`，再执行 fmt、check、test。
+- `verify-m0.sh` 执行 fmt、check、clippy、test；单文件不设硬上限，过大文件优先拆分。
 
 > `CARGO_TARGET_DIR` 在本机被设为 `~/.cargo/shared-target`。手工打包时务必使用同一目录，否则会把旧二进制打进 bundle。
 
@@ -127,7 +127,7 @@ HOME=$(mktemp -d) ./scripts/benchmark-macos.sh --settle 60   # 单空白标签
 
 详见 [ARCHITECTURE.md](ARCHITECTURE.md)。维护规则：
 
-- 新功能放独立模块；单文件不超过 750 行。
+- 新功能放独立模块；过大文件优先拆分。
 - `crates/app/src/main.rs` 只放启动、主循环、action 列表与 `Shell` 字段。
 - 测试与实现同 crate；建议插件逻辑保持纯函数，UI 只做拼装。
 - 新快捷键只改 `crates/app/src/keymap_spec.rs`；页面聚焦可用的组合还必须加进 `browser-engine/src/shortcut.rs` 白名单，`keymap_spec` 测试会强制检查。

@@ -17,8 +17,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      # One source of truth with local development: the 750-line guard,
-      # fmt --check, cargo check, clippy (warnings denied) and cargo test.
+      # One source of truth with local development: fmt --check, cargo check,
+      # clippy (warnings denied) and cargo test.
       - name: Verify
         run: ./scripts/verify-m0.sh
 

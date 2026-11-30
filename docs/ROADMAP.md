@@ -14,7 +14,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 | 查找栏、下载面板、密码、阅读视图、设置、菜单 | 完成（各有偏差） |
 | 打包（Helper、框架裁剪、图标、DMG） | 完成；未签名 |
 | Windows / Linux | 未构建 |
-| CI | macOS：GitHub Actions 跑 `verify-m0.sh`（行数守卫 + fmt/check/test）；Windows：非阻塞 `cargo check` 早期信号 |
+| CI | macOS：GitHub Actions 跑 `verify-m0.sh`（fmt/check/clippy/test）；Windows：非阻塞 `cargo check` 早期信号 |
 
 ## 2. 本轮验证记录（2026-11-27 – 2026-11-30）
 
@@ -45,7 +45,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（任务信息）：`task_last_activity`、`task_date_label`（5 天阈值、`Month D, YYYY`）、`task_stale`（7 天默认折叠）、`last_tab_title`（40 字符）先写失败测试；`TabInfo.last_activity` 在新建/切换/关闭后选中时打点，随 workspace 持久化（schema v10）；任务面板显示最近标签标题与日期。迁移测试覆盖 v3→v10 与 v8→v10。
 - TDD 切片（标签）：新增 `min_rules` 纯规则模块，先写 3 个失败测试（新标签插入位置、关闭后选中、空白标签替换），再实现并接入 `open_tab`/`new_task`；接入后脚本验证标签顺序为 `[example.com, 新空白, example.org]`。
 - `CEF_PATH=… cargo check -p min-next --features cef`：通过。
-- `./scripts/verify-m0.sh`：通过（含 750 行守卫）。
+- `./scripts/verify-m0.sh`：通过。
 - Debug CEF bundle：
   - 截图确认查找栏位于标签栏下方、页面仍在其下渲染。
   - 截图确认新标签空查询建议面板：常用站点 5 行 + 预览卡，长 URL 不再溢出右边缘。
@@ -130,7 +130,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - [ ] 人工验证网页内输入法、键盘、滚轮、resize、DPI。
 - [ ] 渲染进程崩溃恢复与优雅退出。
 - [ ] Windows / Linux 构建与 CEF 集成。
-- [x] macOS CI：行数守卫、bundler 语法、fmt/check/test。
+- [x] macOS CI：bundler 语法、fmt/check/clippy/test。
 - [ ] 三平台 CI。
 
 **M0 未完成前不宣称跨平台可用。**

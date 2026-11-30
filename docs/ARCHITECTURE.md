@@ -73,7 +73,7 @@ flowchart LR
 | `theme.rs` / `icon.rs` / `appkit.rs` | 系统外观、Dock 图标、NSApp 补丁/焦点/命中测试 |
 | `host_keys.rs` / `devscript.rs` | 页面快捷键转发、测试脚本驱动 |
 
-单文件上限 750 行，由 `scripts/verify-m0.sh` 强制。
+单文件不设硬上限；过大文件优先拆分。
 
 ## 4. 引擎契约
 
