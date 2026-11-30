@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 impl Shell {
-    pub(crate) fn titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn titlebar(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let active = self.active_index();
         let mode = self.mode;
         let hovered = self.hovered_tab;
@@ -73,7 +73,7 @@ impl Shell {
                             } else {
                                 chrome_bg()
                             }))
-                            .text_size(px(15.))
+                            .text_size(px(if compact { 14. } else { 15. }))
                             .text_color(rgb(text()))
                             .cursor_pointer()
                             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -245,6 +245,9 @@ impl Shell {
                                     bounds.iter().map(|bounds| f32::from(bounds.size.width)),
                                 );
                             })
+                            .id("tab-strip")
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis()
                             .children(tabs),
                     )
             }

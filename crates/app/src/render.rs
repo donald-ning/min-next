@@ -7,15 +7,19 @@ use gpui_kit::{AnyElement, Context, FontWeight, Window, div, px, rgb};
 type ErrorAction = fn(&mut Shell, &mut Window, &mut Context<Shell>);
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Any frame means UI state may have changed; let the host loop run
         // without polling.
         let _ = self.wake.unbounded_send(());
         #[cfg(all(feature = "cef", target_os = "macos"))]
-        crate::appkit::set_page_capture(self.page_capture(_window));
+        crate::appkit::set_page_capture(self.page_capture(window));
 
+        let compact = crate::min_rules::compact_tabs(
+            f32::from(window.viewport_size().width),
+            self.tabs().len(),
+        );
         let overlay = self.search_overlay(cx);
-        let titlebar = self.titlebar(cx);
+        let titlebar = self.titlebar(compact, cx);
 
         let root = div()
             .id("root")

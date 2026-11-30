@@ -11,8 +11,8 @@
 | 功能 | Min 行为 | 当前实现 | 状态 |
 | --- | --- | --- | --- |
 | 单行 chrome | 36 px `#navbar`，标题栏与标签栏合一；其他平台另加 control-space（macOS 给红绿灯留白） | 36 px 单行；macOS 左侧 75 px 内边距 | 已复刻 |
-| 标签布局 | `#tabs` `flex:1`；`#tabs-inner` `flex:1` + `overflow-x:auto`；`.tab-item` `flex:1`、`min-width:125px`（激活 168px）、height/line-height 36px、`overflow:hidden`、`word-break:break-all`、gap/padding `.5rem`，无最大宽度 | `flex_1` + `min_w(125/168)`、36 px、`px(8)` + gap 6 px；标签行不是横向滚动容器，达到最小宽度后整体溢出 | 部分（无横向滚动） |
-| 紧凑标签 | `innerWidth / 标签数 < 190` 时 `#tabs.compact-tabs`：标题 14 px，激活 hover 缩放 78.57% | 无 | 未做 |
+| 标签布局 | `#tabs` `flex:1`；`#tabs-inner` `flex:1` + `overflow-x:auto`；`.tab-item` `flex:1`、`min-width:125px`（激活 168px）、height/line-height 36px、`overflow:hidden`、`word-break:break-all`、gap/padding `.5rem`，无最大宽度 | `flex_1` + `min_w(125/168)`、36 px、`px(8)` + gap 6 px；标签行 `overflow_x_scroll`，超出后可横向滚动 | 部分（滚动容器已接入，未人工验收） |
+| 紧凑标签 | `innerWidth / 标签数 < 190` 时 `#tabs.compact-tabs`：标题 14 px，激活 hover 缩放 78.57% | 视口宽度 / 标签数 < 190 时标题 14 px；`min_rules::compact_tabs` 有单测 | 部分（规则已接，未视觉验收） |
 | 标题来源 | 标题优先；已加载但无标题时显示 URL；否则 “New Tab”；JS `substring(0, 500)` | `tab_display_label`：标题优先，空标题显示 “New Tab”，500 字符上限；加载中追加 `…` | 部分（空标题不回落 URL；Min 用 2 px 进度条而非后缀） |
 | 标题排版 | 15 px（紧凑 14 px）、`white-space:nowrap` + 绝对定位，由 `.title-container{overflow:hidden}` **直接裁切，无省略号** | 15 px 单行 `nowrap + overflow_hidden` 硬裁切，无省略号 | 已复刻 |
 | 原生 tooltip | `tabEl.title` 存完整标题（≤500 字符）；私密标签追加 “ (Private Tab)” | 无 | 未做 |
@@ -133,7 +133,7 @@ Min `keyMap.js` 的默认键位由 `keymap_spec` 统一绑定并逐条审计：�
 
 ## 7. 明确未做的 Min 能力
 
-- 标签栏：横向滚动、190 px 紧凑模式、330 s 标签淡出、`showDividerBetweenTabs` 分隔线、内联标签编辑器（`tabEditor`）、原生 tooltip、音频/阅读/权限图标、关闭滑出动画。
+- 标签栏：330 s 标签淡出、`showDividerBetweenTabs` 分隔线、内联标签编辑器（`tabEditor`）、原生 tooltip、音频/阅读/权限图标、关闭滑出动画。
 - 站点主题色：用 active tab 的 favicon 主色给整条 navbar 染色（`siteTheme`，含夜间按小时调暗）。
 - 编辑模式页面占位层、阅读视图自动进入规则。
 - 隐私/站点权限设置、应用菜单中的相关项。

@@ -64,6 +64,12 @@ pub(crate) fn task_number_index(collapsed: &[bool], number: usize) -> Option<usi
         .map(|(index, _)| index)
 }
 
+/// Min `tabBar.js`: when the window's inner width divided by the tab count is
+/// below 190 px, titles drop to 14 px.
+pub(crate) fn compact_tabs(viewport_width: f32, tab_count: usize) -> bool {
+    tab_count > 0 && viewport_width / (tab_count as f32) < 190.0
+}
+
 /// Min `addTaskFromMenu`: the task overlay flashes for 600 ms after ⌘N; the
 /// address editor opens only after that.
 pub(crate) const TASK_HINT_MS: u64 = 600;
@@ -225,6 +231,14 @@ mod tests {
             last_tab_title(&[(1, &long)]),
             format!("{}...", "x".repeat(40))
         );
+    }
+
+    #[test]
+    fn compact_tabs_below_190_px_per_tab() {
+        assert!(!compact_tabs(1900.0, 10), "exactly 190 px is not compact");
+        assert!(compact_tabs(1899.0, 10));
+        assert!(compact_tabs(125.0, 1));
+        assert!(!compact_tabs(0.0, 0), "no tabs is never compact");
     }
 
     #[test]
