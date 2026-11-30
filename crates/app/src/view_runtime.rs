@@ -121,10 +121,12 @@ impl ViewRuntime {
             }
             // A tab created blank keeps its browser hidden so the GPUI new-tab
             // page shows; the first real navigation brings it to the front.
-            if self.active == Some(tab) && url != "about:blank" && !self.is_visible(tab) {
-                if engine.set_visible(tab, true).is_ok() {
-                    self.visible.insert(tab);
-                }
+            if self.active == Some(tab)
+                && url != "about:blank"
+                && !self.is_visible(tab)
+                && engine.set_visible(tab, true).is_ok()
+            {
+                self.visible.insert(tab);
             }
         } else {
             tracing::debug!("tab {tab}: queue {url}");
@@ -150,6 +152,7 @@ impl ViewRuntime {
 
     /// Creates the active tab's browser on first use. Returns true when a view
     /// was created, so the caller can hand focus to the page.
+    #[allow(clippy::too_many_arguments)] // one argument per per-tab browser property
     pub(crate) fn ensure(
         &mut self,
         engine: &mut dyn BrowserEngine,
@@ -393,16 +396,14 @@ mod tests {
         views.activate(&mut engine, 1);
         ensure(&mut views, &mut engine, "https://active.example");
 
-        assert!(
-            views.prepare_hidden(
-                &mut engine,
-                ParentView::NONE,
-                ViewRect::default(),
-                false,
-                0.0,
-                1,
-            ) == false
-        );
+        assert!(!views.prepare_hidden(
+            &mut engine,
+            ParentView::NONE,
+            ViewRect::default(),
+            false,
+            0.0,
+            1,
+        ));
         assert_eq!(engine.navigation_count(1), 1);
     }
 

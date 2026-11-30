@@ -4,8 +4,13 @@ use crate::types::*;
 use crate::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Window, div, px, rgb};
 
+type ErrorAction = fn(&mut Shell, &mut Window, &mut Context<Shell>);
+
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Any frame means UI state may have changed; let the host loop run
+        // without polling.
+        let _ = self.wake.unbounded_send(());
         #[cfg(all(feature = "cef", target_os = "macos"))]
         crate::appkit::set_page_capture(self.page_capture(_window));
 
@@ -34,6 +39,8 @@ impl Render for Shell {
             )
             .children(self.zoom_hint_pill())
             .children(self.crash_page(cx))
+            .children(self.load_error_page(cx))
+            .children(self.engine_error_page(cx))
             .children(self.task_overlay(cx))
             .children(self.find_bar(cx))
             .children(
@@ -132,62 +139,117 @@ impl Shell {
         )
     }
 
+    /// Shared full page-area surface for crash, load-failure and engine errors.
+    fn error_surface(
+        id: &'static str,
+        title: &'static str,
+        detail: String,
+        action: Option<(&'static str, &'static str, ErrorAction)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut surface = div()
+            .id(id)
+            .absolute()
+            .top(px(CHROME_HEIGHT))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .bg(rgb(page_bg()))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .occlude()
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .max_w(px(560.))
+                    .text_size(px(13.))
+                    .text_color(rgb(text_dim()))
+                    .child(detail),
+            );
+        if let Some((button_id, label, run)) = action {
+            surface = surface.child(
+                div()
+                    .id(button_id)
+                    .mt(px(4.))
+                    .h(px(30.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .bg(rgb(subtle_bg()))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(subtle_hover())))
+                    .text_size(px(13.))
+                    .child(label)
+                    .on_click(cx.listener(move |shell, _, window, cx| run(shell, window, cx))),
+            );
+        }
+        surface.into_any_element()
+    }
+
     /// A renderer crash leaves Chromium's dead surface behind; this page lets
     /// the user reload without knowing a shortcut.
     fn crash_page(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.active_tab().crashed {
             return None;
         }
-        Some(
-            div()
-                .id("crash-page")
-                .absolute()
-                .top(px(CHROME_HEIGHT))
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .bg(rgb(page_bg()))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.))
-                .occlude()
-                .child(
-                    div()
-                        .text_size(px(17.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Page crashed"),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(text_dim()))
-                        .child("The page's renderer stopped. Reload it to continue."),
-                )
-                .child(
-                    div()
-                        .id("crash-reload")
-                        .mt(px(4.))
-                        .h(px(30.))
-                        .px(px(14.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .bg(rgb(subtle_bg()))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(subtle_hover())))
-                        .text_size(px(13.))
-                        .child("Reload")
-                        .on_click(cx.listener(|shell, _, _window, cx| shell.reload(cx))),
-                )
-                .into_any_element(),
-        )
+        Some(Self::error_surface(
+            "crash-page",
+            "Page crashed",
+            "The page's renderer stopped. Reload it to continue.".into(),
+            Some(("crash-reload", "Reload", |shell, _window, cx| {
+                shell.reload(cx)
+            })),
+            cx,
+        ))
+    }
+
+    /// The active tab's main-frame load failed; Chromium's own error page is
+    /// behind this surface, which adds a reload action.
+    fn load_error_page(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let message = self.active_tab().load_error.clone()?;
+        Some(Self::error_surface(
+            "load-error-page",
+            "Can't load this page",
+            message,
+            Some(("load-error-reload", "Reload", |shell, _window, cx| {
+                shell.reload(cx)
+            })),
+            cx,
+        ))
+    }
+
+    /// Startup failures used to be an `eprintln!` behind a working chrome.
+    /// Keep the window usable but make the failure explicit.
+    fn engine_error_page(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let error = self.engine_error.clone()?;
+        Some(Self::error_surface(
+            "engine-error-page",
+            "Browser engine failed to start",
+            format!(
+                "{error}. Pages cannot load until the engine starts; check the CEF installation and restart Min Next."
+            ),
+            Some((
+                "engine-error-quit",
+                "Quit Min Next",
+                |_shell, _window, cx| cx.quit(),
+            )),
+            cx,
+        ))
     }
 
     /// Page-area clicks belong to CEF unless a GPUI surface covers them. The
     /// find bar and downloads panel capture only their own rectangles so the
     /// rest of the page stays clickable (Min never blocks the page for them).
+    #[cfg(all(feature = "cef", target_os = "macos"))]
     fn page_capture(&self, window: &Window) -> PageCapture {
         let modal = self.mode == Mode::Search
             || self.overlay
@@ -197,6 +259,8 @@ impl Shell {
             || self.passwords_open
             || self.focus_warning
             || self.active_tab().crashed
+            || self.active_tab().load_error.is_some()
+            || self.engine_error.is_some()
             || self.active_tab_is_blank();
         if modal {
             return PageCapture::All;

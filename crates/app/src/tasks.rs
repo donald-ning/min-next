@@ -20,10 +20,8 @@ impl Shell {
         self.tasks
             .insert(position, Task::new(task_id, name, TabInfo::new(tab_id, "")));
         self.selected = position;
-        self.commands
-            .borrow_mut()
-            .push(Command::Activate { tab: tab_id });
-        self.commands.borrow_mut().push(Command::Navigate {
+        self.commands.push(Command::Activate { tab: tab_id });
+        self.commands.push(Command::Navigate {
             tab: tab_id,
             url: "about:blank".into(),
         });
@@ -71,7 +69,6 @@ impl Shell {
     }
 
     /// Switches tasks like Min's `switchToTask`; every tab keeps its CEF view.
-
     pub(crate) fn select_task(
         &mut self,
         index: usize,
@@ -88,9 +85,7 @@ impl Shell {
             let active_index = self.active_index();
             self.task_mut().tabs[active_index].last_activity = now;
             let active = self.active_tab().id;
-            self.commands
-                .borrow_mut()
-                .push(Command::Activate { tab: active });
+            self.commands.push(Command::Activate { tab: active });
             let url = self.active_tab().url.clone();
             if url.is_empty() || url == "about:blank" {
                 self.refresh_top_sites();
@@ -139,9 +134,7 @@ impl Shell {
         let removed = self.tasks.remove(index);
         // Live views of a removed task outlive their tab list otherwise.
         for tab in &removed.tabs {
-            self.commands
-                .borrow_mut()
-                .push(Command::Close { tab: tab.id });
+            self.commands.push(Command::Close { tab: tab.id });
         }
         if self.tasks.is_empty() {
             let tab_id = self.next_tab_id;
@@ -154,17 +147,13 @@ impl Shell {
                 TabInfo::new(tab_id, ""),
             ));
             self.selected = 0;
-            self.commands
-                .borrow_mut()
-                .push(Command::Activate { tab: tab_id });
+            self.commands.push(Command::Activate { tab: tab_id });
             self.set_input(window, cx, "");
             self.mode = Mode::Search;
         } else if was_selected {
             self.selected = index.min(self.tasks.len() - 1);
             let active = self.active_tab().id;
-            self.commands
-                .borrow_mut()
-                .push(Command::Activate { tab: active });
+            self.commands.push(Command::Activate { tab: active });
             let url = self.active_tab().url.clone();
             if url.is_empty() || url == "about:blank" {
                 self.refresh_top_sites();
@@ -175,9 +164,6 @@ impl Shell {
         }
         cx.notify();
     }
-
-    /// Min's `focusMode.warn()`: focus mode blocks actions that create tabs or
-    /// switch tasks. Returns true when the action was blocked.
 
     /// Runs an argument-taking command bang from Min's `customBangs.js`
     /// (`!task`, `!movetotask`, `!closetask`, `!nametask`).

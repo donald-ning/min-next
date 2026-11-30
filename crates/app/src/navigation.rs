@@ -10,7 +10,7 @@ impl Shell {
         self.close_find(cx);
         self.set_page_focus(true);
         let tab = self.active_tab().id;
-        self.commands.borrow_mut().push(Command::Back { tab });
+        self.commands.push(Command::Back { tab });
         cx.notify();
     }
 
@@ -18,7 +18,7 @@ impl Shell {
         self.close_find(cx);
         self.set_page_focus(true);
         let tab = self.active_tab().id;
-        self.commands.borrow_mut().push(Command::Forward { tab });
+        self.commands.push(Command::Forward { tab });
         cx.notify();
     }
 
@@ -44,6 +44,7 @@ impl Shell {
             }
             Err(error) => tracing::debug!("bookmark check: {error}"),
         }
+        self.invalidate_places();
         cx.notify();
     }
 
@@ -54,8 +55,7 @@ impl Shell {
         let tab = self.tabs()[index].id;
         let crashed = self.tabs()[index].crashed;
         let url = self.tabs()[index].url.clone();
-        self.task_mut().tabs[index].is_loading = true;
-        self.task_mut().tabs[index].crashed = false;
+        self.task_mut().tabs[index].begin_navigation();
         // A terminated renderer cannot service `reload`; loading the known URL
         // is what actually restores the page.
         let command = if crashed && url.starts_with("http") {
@@ -63,7 +63,7 @@ impl Shell {
         } else {
             Command::Reload { tab }
         };
-        self.commands.borrow_mut().push(command);
+        self.commands.push(command);
         cx.notify();
     }
 
@@ -72,8 +72,19 @@ impl Shell {
             if let Some(tab) = task.tabs.iter_mut().find(|tab| tab.id == tab_id) {
                 tab.is_loading = false;
                 tab.crashed = true;
+                tab.load_error = None;
                 tab.title = "Page crashed".into();
                 tracing::warn!("tab {tab_id}: renderer terminated ({status})");
+                return;
+            }
+        }
+    }
+
+    fn mark_load_failed(&mut self, tab_id: TabId, message: &str) {
+        for task in &mut self.tasks {
+            if let Some(tab) = task.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                tab.note_load_failed(message.to_string());
+                tracing::warn!("tab {tab_id}: load failed: {message}");
                 return;
             }
         }
@@ -84,10 +95,8 @@ impl Shell {
         self.set_page_focus(true);
         let index = self.active_index();
         let tab = self.tabs()[index].id;
-        self.task_mut().tabs[index].is_loading = true;
-        self.commands
-            .borrow_mut()
-            .push(Command::ReloadIgnoringCache { tab });
+        self.task_mut().tabs[index].begin_navigation();
+        self.commands.push(Command::ReloadIgnoringCache { tab });
         cx.notify();
     }
 
@@ -106,12 +115,15 @@ impl Shell {
             }
             BrowserEvent::NavigationChanged { tab_id, state } => (tab_id, Some(state)),
             BrowserEvent::LoadFinished { tab_id } => (tab_id, None),
-            BrowserEvent::LoadFailed { .. } => return,
+            BrowserEvent::LoadFailed { tab_id, message } => {
+                self.mark_load_failed(tab_id, &message);
+                return;
+            }
             BrowserEvent::Download(event) => {
                 self.apply_download(event);
                 return;
             }
-            BrowserEvent::CustomUrl { .. } => return,
+            BrowserEvent::PasswordMessage { .. } => return,
             BrowserEvent::HostShortcut { .. } => return,
             BrowserEvent::FaviconUrls { .. } => return,
             BrowserEvent::RenderProcessTerminated { tab_id, status } => {
@@ -143,10 +155,10 @@ impl Shell {
             tab.can_go_forward = state.can_go_forward;
             if state.is_loading {
                 tab.crashed = false;
+                tab.load_error = None;
             }
         } else {
-            tab.is_loading = false;
-            tab.crashed = false;
+            tab.finish_navigation();
             self.reader_tabs.remove(&tab_id);
             if !tab.private
                 && self.record_history
@@ -155,6 +167,7 @@ impl Shell {
             {
                 tracing::debug!("history: {error}");
             }
+            self.invalidate_places();
         }
     }
 }

@@ -20,6 +20,8 @@ pub(crate) enum DownloadState {
 
 /// Min hides the download bar 120 s after the last completion when nothing is
 /// still progressing.
+pub(crate) const DOWNLOAD_AUTO_HIDE_SECS: u64 = 120;
+
 pub(crate) fn downloads_auto_hide(
     last_completed: Option<std::time::Instant>,
     now: std::time::Instant,
@@ -28,7 +30,9 @@ pub(crate) fn downloads_auto_hide(
     if any_active {
         return false;
     }
-    last_completed.is_some_and(|done| now.saturating_duration_since(done).as_secs() >= 120)
+    last_completed.is_some_and(|done| {
+        now.saturating_duration_since(done).as_secs() >= DOWNLOAD_AUTO_HIDE_SECS
+    })
 }
 
 /// Min's download state machine: finished/canceled are terminal, pause toggles
@@ -224,7 +228,7 @@ impl Shell {
         action: DownloadAction,
         cx: &mut Context<Self>,
     ) {
-        self.commands.borrow_mut().push(Command::ControlDownload {
+        self.commands.push(Command::ControlDownload {
             file: file.to_string(),
             action,
         });
@@ -342,7 +346,7 @@ impl Shell {
                         },
                         |drag: &DownloadDrag, _offset, _window, cx| {
                             let title = drag.name.clone();
-                            cx.new(|_| DragGhost { title })
+                            cx.new(|_| DragGhost { title, width: None })
                         },
                     )
                     .external_drag_payload::<DownloadDrag>(|drag, _window, _cx| {
@@ -426,7 +430,7 @@ impl Shell {
                         .rounded(px(4.))
                         .text_size(px(12.))
                         .hover(|style| style.bg(rgb(row_hover())))
-                        .on_click(cx.listener(move |shell, _, _window, cx| {
+                        .on_click(cx.listener(move |_shell, _, _window, cx| {
                             cx.stop_propagation();
                             if let Some(path) = crate::save_panel::save_copy(&source, &suggested) {
                                 tracing::info!("download: saved a copy to {path}");

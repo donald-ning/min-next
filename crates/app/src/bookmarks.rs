@@ -23,6 +23,7 @@ impl Shell {
         let Ok(Some(bookmark)) = storage.bookmark(url) else {
             return;
         };
+        self.refresh_tag_options();
         self.bookmark_edit = Some(BookmarkEdit {
             url: bookmark.url,
             title: bookmark.title,
@@ -54,6 +55,8 @@ impl Shell {
             tracing::debug!("bookmark tags save: {error}");
         }
         tracing::debug!("bookmarks: saved tags for {} {:?}", edit.url, edit.tags);
+        self.invalidate_places();
+        self.refresh_tag_options();
         self.close_bookmark_editor(cx);
     }
 
@@ -66,6 +69,8 @@ impl Shell {
         {
             tracing::debug!("bookmark delete: {error}");
         }
+        self.invalidate_places();
+        self.refresh_tag_options();
         self.close_bookmark_editor(cx);
     }
 
@@ -89,21 +94,27 @@ impl Shell {
         cx.notify();
     }
 
+    /// Rebuilds the editor suggestion list; called when the editor opens and
+    /// after tag mutations, never from `render`.
+    pub(crate) fn refresh_tag_options(&mut self) {
+        self.bookmark_tag_options = self
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.all_tags().ok())
+            .map(|tags| tags.into_iter().map(|(tag, _)| tag).collect())
+            .unwrap_or_default();
+    }
+
     fn tag_suggestions(&self, selected: &[String]) -> Vec<String> {
-        let Some(storage) = self.storage.as_ref() else {
-            return Vec::new();
-        };
-        let Ok(tags) = storage.all_tags() else {
-            return Vec::new();
-        };
-        tags.into_iter()
-            .map(|(tag, _)| tag)
+        self.bookmark_tag_options
+            .iter()
             .filter(|tag| {
                 !selected
                     .iter()
                     .any(|existing| existing.eq_ignore_ascii_case(tag))
             })
             .take(5)
+            .cloned()
             .collect()
     }
 

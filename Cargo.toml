@@ -10,15 +10,25 @@ repository = "https://github.com/donald-ning/min-next"
 
 [workspace.dependencies]
 psl = "2"
-anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+futures = "0.3"
 base64 = "0.22"
 url = "2"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+[workspace.lints.rust]
+# FFI crates confine `unsafe` to their Objective-C boundary modules, which
+# opt back in with `#![allow(unsafe_code)]`; anything else is a review signal.
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+# Every unsafe block must say why its pointer/selector contract holds.
+undocumented_unsafe_blocks = "warn"
+
 # Distribution builds should be small: the app ships a full CEF framework, so
 # every megabyte of Rust code is paid twice (main app plus each helper).
 # `scripts/build-macos-app.sh --cef --release` produces the shippable bundle.

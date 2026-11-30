@@ -23,6 +23,7 @@ impl Shell {
                 tracing::debug!("places delete: {error}");
             }
         }
+        self.invalidate_places();
         self.history_entries = self
             .storage
             .as_ref()
@@ -50,6 +51,9 @@ impl Shell {
         self.query = phrase.to_string();
         self.hovered_place = None;
         self.bookmark_edit = None;
+        if view == PlaceView::Bookmarks {
+            self.refresh_tag_options();
+        }
         self.set_page_focus(false);
         window.blur(cx);
         self.set_input(window, cx, phrase);
@@ -499,6 +503,32 @@ impl Shell {
         )
     }
 
+    /// Queries the places list only when the filter, day or data changed.
+    fn cached_place_rows(&mut self, view: PlaceView, filter: &str) -> Vec<PlaceRow> {
+        let day = now_epoch() / 86_400;
+        if let Some(cache) = &self.place_cache
+            && cache.view == view
+            && cache.filter == filter
+            && cache.day == day
+            && cache.revision == self.places_revision
+        {
+            return cache.rows.clone();
+        }
+        let rows = self
+            .storage
+            .as_ref()
+            .map(|storage| place_rows(view, storage, filter, PLACE_VIEW_LIMIT, now_epoch()))
+            .unwrap_or_default();
+        self.place_cache = Some(PlaceCache {
+            view,
+            filter: filter.to_string(),
+            day,
+            revision: self.places_revision,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
     /// Min's `!history` / `!bookmarks` lists (`historyViewer.js`,
     /// `bookmarkManager.js`): relative-date headings, title + URL rows, a hover
     /// delete button and click-to-open.
@@ -508,9 +538,9 @@ impl Shell {
         filter: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (rows, marked) = {
+        let rows = self.cached_place_rows(view, filter);
+        let marked = {
             let storage = self.storage.as_ref()?;
-            let rows = place_rows(view, storage, filter, PLACE_VIEW_LIMIT, now_epoch());
             let marked: Vec<bool> = match view {
                 PlaceView::History => rows
                     .iter()
@@ -520,7 +550,7 @@ impl Shell {
                     .collect(),
                 PlaceView::Bookmarks => vec![false; rows.len()],
             };
-            (rows, marked)
+            marked
         };
         let mut leading: Vec<AnyElement> = Vec::new();
         if view == PlaceView::Bookmarks {

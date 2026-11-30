@@ -16,7 +16,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 | Windows / Linux | 未构建 |
 | CI | macOS：GitHub Actions 跑 `verify-m0.sh`（行数守卫 + fmt/check/test）；Windows：非阻塞 `cargo check` 早期信号 |
 
-## 2. 本轮验证记录（2026-11-27）
+## 2. 本轮验证记录（2026-11-27 – 2026-11-30）
 
 已执行：
 
@@ -60,6 +60,8 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - 标签关闭/新建：脚本验证 `⌘W` 隐藏并关闭旧视图、显示相邻标签，`⌘T` 新建空白标签且不残留旧页面。
 - AppKit 菜单快捷键：`post:cmd-t` / `post:cmd-w` / `post:cmd-q` 经 `NSEvent` 队列验证，日志出现 `host shortcut queued`，随后创建标签、关闭标签、进程退出（0）。这覆盖了“页面聚焦时 ⌘T/W/Q 被原生菜单吞掉”的路径。
 - 页面渲染实测：百度首页完整（Logo/搜索框/热搜/底部）；Google 首页完整渲染（google.com.hk），标签标题与页面一致；切换后无旧页面残留。
+- 标签栏源码复核（2026-11-29）：重新对照 `css/tabBar.css`、`js/navbar/tabBar.js`、`tabActivity.js`、`tabColor.js`、`tabEditor.js` 修正 FEATURES 第 1 节——标题 `substring(0,500)`、`nowrap` + 容器 `overflow:hidden` 硬裁切（无省略号）、激活 hover 显示域名而非完整 URL、标签内不渲染 favicon（favicon 只用于 navbar 站点配色与任务面板）、330 s 淡出、190 px 紧凑模式、`showDividerBetweenTabs`、`gu-mirror` 拖拽胶囊。实现同步：`tab_display_label` 加 500 字符上限与 Min 域名规则（单测覆盖两者），标签标题改回硬裁切，`DragGhost` 改为 32 px / 圆角 3 / 7 px 阴影；`cargo test -p min-next-app` 94 通过。
+- 拖拽幽灵宽度（2026-11-30）：标签条与任务面板标签行在 `on_children_prepainted` 中记录子元素布局宽度，`DragGhost` 按源盒宽度渲染并删除 240 px 上限，与 Min `gu-mirror` 保留源标签盒一致；Mock 运行日志确认单标签测得 `[901.0]`。
 
 未验证：
 
@@ -83,7 +85,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - 地址编辑时页面占位层与标签淡出动画。
 - 查找：⌘Enter follow-link、PDF 查看器路径。
 - 密码：站点级忽略、System Passwords 深链已完成；Apple Passwords 凭据导入不可行（entitlement 限制）；仍缺编辑/查看、外部管理器、HTTP basic-auth。
-- 标签栏：15 px 标题、关闭滑出动画、宽度自适应收缩、无 favicon 时首字母。
+- 标签栏：横向滚动、190 px 紧凑模式（标题 14 px）、关闭滑出动画、330 s 淡出、`showDividerBetweenTabs` 分隔线、站点主色染 navbar、原生 tooltip、内联标签编辑器、音频/阅读/权限图标。标签内 favicon/首字母是主动偏差（Min 不在标签内渲染页面图标）。
 - 建议面板：预览卡只在选中时出现；远程补全区分站点/搜索图标。
 - 书签：导入/导出、标签重命名与整组删除。
 - 任务：移动或新建后 600 ms 提示。

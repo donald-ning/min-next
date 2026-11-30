@@ -30,7 +30,7 @@ flowchart LR
     Cef[CefEngine]
   end
   subgraph Data["crates/storage"]
-    DB[(SQLite v9)]
+    DB[(SQLite v10)]
   end
   CEF[(CEF / Chromium)]
   Shell -->|命令 + 事件| Contract
@@ -85,7 +85,7 @@ flowchart LR
 - 页面：`find` / `stop_finding`、`set_zoom_level`、`execute_script`。
 - 事件：`take_events()` 返回 `BrowserEvent`。
 
-`BrowserEvent` 覆盖导航状态、加载完成/失败、查找计数、下载、页面发起的自定义 URL（密码通道）、页面窗口请求、favicon URL，以及页面聚焦时的宿主快捷键。
+`BrowserEvent` 覆盖导航状态、加载完成/失败、查找计数、下载、页面密码查询（CEF 原生消息通道）、页面窗口请求、favicon URL，以及页面聚焦时的宿主快捷键。
 
 约束：
 
@@ -159,7 +159,7 @@ CEF 通过 `OnScheduleMessagePumpWork` 告知下一次工作需要的时间；`C
 
 ## 6. 数据
 
-schema v9，迁移按 `PRAGMA user_version` 递增：
+schema v10，迁移按 `PRAGMA user_version` 递增：
 
 | 表 | 用途 |
 | --- | --- |
@@ -206,7 +206,8 @@ schema v9，迁移按 `PRAGMA user_version` 递增：
 - 私密标签使用独立的内存 CEF request context，同一次运行内共享，退出丢弃。
 - Apple Passwords 的凭据不能直接读取：`ASAuthorizationPasswordProvider` 需要逐站点 `com.apple.developer.associated-domains` entitlement 与网站 AASA 文件，通用浏览器无法满足；系统 Passwords 只提供 UI 深链。Min Next 因此继续使用自己的 Keychain 条目。
 
-页面发起的密码提交通过被取消的 `https://minnextpass.invalid/q/…` 导航传给宿主；origin 取自 frame 自身 URL，页面不能冒充其他站点。
+页面发起的密码提交经 CEF 原生 message router（`window.minNextPassQuery`）传给宿主；origin 取自发送 query 的 frame 自身 URL，页面不能冒充其他站点。
+
 - 密码只经 `security` CLI 写入登录 Keychain；进程参数不出现明文。
 - 没有遥测、账号或云同步。
 

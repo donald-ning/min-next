@@ -57,7 +57,7 @@ impl Shell {
         let Some(tab) = self.find_tab else {
             return;
         };
-        self.commands.borrow_mut().push(Command::Find {
+        self.commands.push(Command::Find {
             tab,
             query: self.find_query.clone(),
             forward,
@@ -69,7 +69,7 @@ impl Shell {
         let Some(tab) = self.find_tab else {
             return;
         };
-        self.commands.borrow_mut().push(Command::StopFind {
+        self.commands.push(Command::StopFind {
             tab,
             keep_selection,
         });
@@ -90,7 +90,7 @@ impl Shell {
         }
         let ordinal = self.find_active.max(1);
         let code = follow_link_script(&self.find_query, ordinal);
-        self.commands.borrow_mut().push(Command::ExecuteScript {
+        self.commands.push(Command::ExecuteScript {
             tab: self.active_tab().id,
             code,
         });

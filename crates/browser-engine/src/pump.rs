@@ -24,9 +24,26 @@ pub(crate) fn fallback_interval_ms(last_schedule_ms: i64, now_ms: i64) -> i64 {
     }
 }
 
+/// Keeps the earlier of a pending CEF pump deadline and a newly requested one.
+/// CEF only promises "at or before delay"; never move a pending deadline later.
+pub(crate) fn merge_due(current: i64, requested: i64) -> i64 {
+    if current >= 0 && current <= requested {
+        current
+    } else {
+        requested
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_the_earlier_pump_deadline() {
+        assert_eq!(merge_due(-1, 50), 50);
+        assert_eq!(merge_due(20, 50), 20);
+        assert_eq!(merge_due(50, 20), 20);
+    }
 
     #[test]
     fn fallback_runs_fast_until_cef_schedules_work() {

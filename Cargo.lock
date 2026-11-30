@@ -707,7 +707,6 @@ dependencies = [
 name = "browser-engine"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "cef",
  "objc2 0.6.5",
  "objc2-core-foundation",
@@ -4332,6 +4331,7 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "browser-engine",
+ "futures",
  "gpui-kit",
  "objc2 0.6.5",
  "objc2-core-foundation",

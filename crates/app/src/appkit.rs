@@ -10,6 +10,10 @@
 //!
 //! Verified against gpui-kit 0.11.0 (`gpui-pre-macos` 0.3.14) and CEF 156.0.31.
 
+// Objective-C/FFI boundary: every `unsafe` block carries a SAFETY note for
+// the pointer and selector contract it relies on.
+#![allow(unsafe_code)]
+
 use objc2::ffi;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, ProtocolBuilder, Sel};
 use objc2::sel;
@@ -75,12 +79,17 @@ pub fn install() -> bool {
 
     let mut ok = true;
     for protocol in cef_app_protocols() {
+        // SAFETY: `class_ptr` is the live GPUIApplication class and `protocol`
+        // is a protocol registered in the Objective-C runtime.
         let added = unsafe { ffi::class_addProtocol(class_ptr, protocol) };
         if !added.as_bool() {
             info!("protocol already present on GPUIApplication");
         }
     }
 
+    // SAFETY: both function pointers have the exact `extern "C-unwind"`
+    // signatures encoded by `B@:` / `v@:B`, `class_ptr` is live, and adding a
+    // method is only sound because the IMP and encoding agree.
     unsafe {
         let get_imp: Imp = std::mem::transmute(
             is_handling_send_event as unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
@@ -121,6 +130,8 @@ pub fn create_application_instance() {
     let Some(class) = gpui_application_class() else {
         panic!("GPUIApplication is not registered");
     };
+    // SAFETY: `class` is GPUIApplication from the runtime; `+sharedApplication`
+    // creates/reuses the process-wide NSApplication instance.
     let app: *mut AnyObject = unsafe { objc2::msg_send![class, sharedApplication] };
     info!("NSApp created: {app:?}");
 }
@@ -141,6 +152,9 @@ pub fn focus_host_view(window: &mut gpui_kit::Window) {
         return;
     };
     let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
+    // SAFETY: `view` is the live GPUI content view from the window handle;
+    // `window` and `makeFirstResponder:` are AppKit selectors, and the returned
+    // window is null-checked before use.
     unsafe {
         let ns_window: *mut AnyObject = objc2::msg_send![view, window];
         if ns_window.is_null() {
@@ -162,6 +176,8 @@ fn ns_view(window: &mut gpui_kit::Window) -> Option<*mut AnyObject> {
 
 /// True when the key window's first responder is CEF's web view.
 fn page_has_first_responder() -> bool {
+    // SAFETY: every class and instance comes from the AppKit runtime and each
+    // pointer is null-checked before being sent another selector.
     unsafe {
         let Some(app_class) = AnyClass::get(c"NSApplication") else {
             return false;
@@ -189,19 +205,21 @@ fn page_has_first_responder() -> bool {
 /// `cmd-q`, …). Once CEF's web view is first responder, the menu action never
 /// reaches GPUI, so those keys did nothing. A local monitor consumes the event
 /// and queues the same GPUI token the CEF keyboard handler would forward.
-pub fn install_shortcut_monitor() {
+pub fn install_shortcut_monitor(wake: futures::channel::mpsc::UnboundedSender<()>) {
     use block2::RcBlock;
 
     if SHORTCUT_MONITOR_INSTALLED.swap(true, Ordering::Relaxed) {
         return;
     }
+    // SAFETY: `NSEvent` is a runtime class; the `RcBlock` signature matches
+    // the local-monitor handler type, and AppKit retains it for the process.
     unsafe {
         let Some(class) = AnyClass::get(c"NSEvent") else {
             error!("NSEvent is not available");
             return;
         };
         let block: RcBlock<dyn Fn(*mut AnyObject) -> *mut AnyObject> =
-            RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+            RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
                 if event.is_null() {
                     return event;
                 }
@@ -247,6 +265,7 @@ pub fn install_shortcut_monitor() {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .push(token.to_string());
+                let _ = wake.unbounded_send(());
                 tracing::debug!("host shortcut queued: {token}");
                 std::ptr::null_mut()
             });
@@ -287,6 +306,9 @@ pub fn post_test_shortcut(token: &str) -> bool {
         "shift-cmd-w" => ("w", 0x0du16, (1u64 << 20) | (1u64 << 17)),
         _ => return false,
     };
+    // SAFETY: `NSString`/`NSEvent`/`NSApplication` are runtime classes; the
+    // key CString outlives the call and each selector's signature matches the
+    // event factory / `postEvent:atStart:` declarations.
     unsafe {
         let (Some(string_class), Some(event_class)) =
             (AnyClass::get(c"NSString"), AnyClass::get(c"NSEvent"))
@@ -334,15 +356,20 @@ pub fn install_page_hit_test(window: &mut gpui_kit::Window) -> bool {
     let Some(view) = ns_view(window) else {
         return false;
     };
+    // SAFETY: `view` is the live GPUI view pointer returned by `ns_view`.
     let class = unsafe { (*view).class() };
     // GPUIView already implements `hitTest:` (for its native views), so replace
     // it and chain to the previous implementation instead of adding a method.
+    // SAFETY: `page_hit_test` has the exact `@:@:{CGPoint=dd}` method
+    // signature, so its function pointer is a valid `Imp` for that encoding.
     let imp: Imp = unsafe {
         std::mem::transmute(
             page_hit_test
                 as unsafe extern "C-unwind" fn(&AnyObject, Sel, CGPoint) -> *mut AnyObject,
         )
     };
+    // SAFETY: `class` is live, `imp` matches the method encoding, and
+    // `hitTest:` already exists on GPUIView (we replace, not add).
     let previous = unsafe {
         ffi::class_replaceMethod(
             (class as *const AnyClass).cast_mut(),
@@ -377,13 +404,19 @@ unsafe extern "C-unwind" fn page_hit_test(
     if raw == 0 {
         return std::ptr::null_mut();
     }
+    // SAFETY: `SUPER_HIT_TEST` only ever holds the previous IMP returned by
+    // `class_replaceMethod` for `hitTest:`, i.e. exactly this signature.
     let super_hit: unsafe extern "C-unwind" fn(&AnyObject, Sel, CGPoint) -> *mut AnyObject =
         unsafe { std::mem::transmute(raw) };
+    // SAFETY: `super_hit` is that original IMP and `this`/`point` are the
+    // arguments AppKit passed to this method.
     let hit = unsafe { super_hit(this, sel!(hitTest:), point) };
     if hit.is_null() {
         return hit;
     }
+    // SAFETY: `this` is the NSView the method is invoked on.
     let bounds: CGRect = unsafe { objc2::msg_send![this, bounds] };
+    // SAFETY: `this` is the same live NSView; `isFlipped` returns a BOOL.
     let flipped: Bool = unsafe { objc2::msg_send![this, isFlipped] };
     let chrome = crate::types::CHROME_HEIGHT as f64;
     let in_page = if flipped.as_bool() {
@@ -444,6 +477,8 @@ pub fn set_page_backdrop(window: &mut gpui_kit::Window) {
     let Some(view) = ns_view(window) else {
         return;
     };
+    // SAFETY: `view` is the live GPUI content view; NSWindow/NSColor selectors
+    // match, and the returned window/color are checked/used immediately.
     unsafe {
         let ns_window: *mut AnyObject = objc2::msg_send![view, window];
         if ns_window.is_null() {
@@ -475,6 +510,8 @@ pub fn log_page_stack(window: &mut gpui_kit::Window) {
     let Some(view) = ns_view(window) else {
         return;
     };
+    // SAFETY: `view` is live; `superview`/`subviews`/`objectAtIndex:`/`frame`
+    // are NSView selectors and each pointer is null-checked before use.
     unsafe {
         let content: *mut AnyObject = objc2::msg_send![view, superview];
         if content.is_null() {
@@ -515,6 +552,8 @@ pub fn log_page_stack(window: &mut gpui_kit::Window) {
 }
 
 fn hit_class(view: *mut AnyObject, point: CGPoint) -> String {
+    // SAFETY: `view` is a live NSView passed by the caller; `hitTest:` takes
+    // the point by value and may return nil (checked).
     unsafe {
         let hit: *mut AnyObject = objc2::msg_send![view, hitTest: point];
         if hit.is_null() {
@@ -538,6 +577,9 @@ pub fn make_page_transparent(window: &mut gpui_kit::Window, cx: &mut gpui_kit::A
 /// Keeps macOS App Nap from suspending the message pump when the window is
 /// unfocused; a background browser still has to load pages and run timers.
 pub fn disable_app_nap() {
+    // SAFETY: NSProcessInfo/NSString are runtime classes; the static reason
+    // bytes have the declared length, and the returned activity token is
+    // retained for the process lifetime.
     unsafe {
         let Some(process_info_class) = AnyClass::get(c"NSProcessInfo") else {
             return;
@@ -569,6 +611,8 @@ pub fn disable_app_nap() {
 
 /// Class name of the window's first responder, for focus diagnostics.
 pub fn first_responder_name() -> String {
+    // SAFETY: all classes and instances come from AppKit and every pointer is
+    // checked before the next selector; the responder is only read.
     unsafe {
         let Some(app_class) = AnyClass::get(c"NSApplication") else {
             return "no NSApplication".into();

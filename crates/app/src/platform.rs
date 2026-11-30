@@ -1,5 +1,9 @@
 //! Window options, engine construction and platform view plumbing.
 
+// Objective-C/FFI boundary: every `unsafe` block carries a SAFETY note for
+// the pointer and selector contract it relies on.
+#![allow(unsafe_code)]
+
 #[cfg(all(feature = "cef", target_os = "macos"))]
 use crate::types::CHROME_HEIGHT;
 use browser_engine::BrowserEngine;
@@ -105,6 +109,8 @@ pub(crate) fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRec
         let ns_view = appkit.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>();
         // CEF is a sibling of GPUI's view (both children of NSWindow's content
         // view), placed below it so GPUI overlays paint on top of the page.
+        // SAFETY: `ns_view` is the live content view from the window handle,
+        // queried on the main thread; `superview` returns an unretained id.
         let parent: *mut objc2::runtime::AnyObject =
             unsafe { objc2::msg_send![ns_view, superview] };
         if parent.is_null() {
@@ -114,6 +120,8 @@ pub(crate) fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRec
         let width: f32 = viewport.width.into();
         let height: f32 = viewport.height.into();
         // The content view is not flipped: y = 0 is the bottom edge.
+        // SAFETY: `parent` is the non-null NSView obtained above; `isFlipped`
+        // returns a BOOL.
         let flipped: bool = unsafe { objc2::msg_send![parent, isFlipped] };
         let content_height = (height - CHROME_HEIGHT).max(1.0);
         let bounds = ViewRect {
@@ -122,6 +130,8 @@ pub(crate) fn view_placement(window: &mut Window) -> Option<(ParentView, ViewRec
             width: width.max(1.0) as i32,
             height: content_height as i32,
         };
+        // SAFETY: `parent` is the window's content view; it outlives every
+        // ParentView, whose contract requires exactly that.
         Some((unsafe { ParentView::from_ns_view(parent.cast()) }, bounds))
     }
     #[cfg(not(all(feature = "cef", target_os = "macos")))]

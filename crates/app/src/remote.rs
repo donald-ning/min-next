@@ -9,6 +9,7 @@ use crate::Shell;
 use crate::suggestions::encode_component;
 use crate::types::Mode;
 use gpui_kit::Context;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const SUGGESTIONS: &str = "https://ac.duckduckgo.com/ac/";
@@ -73,11 +74,7 @@ impl Shell {
 /// is returned for image-format detection. `ureq` does not consult the macOS
 /// system proxy or CEF cookies.
 pub(crate) fn get_bytes(url: &str) -> Option<(Vec<u8>, Option<String>)> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .into();
-    let mut response = agent
+    let mut response = bytes_agent()
         .get(url)
         .header("User-Agent", "Min-Next/0.1")
         .call()
@@ -97,11 +94,7 @@ pub(crate) fn get_bytes(url: &str) -> Option<(Vec<u8>, Option<String>)> {
 /// Blocking JSON GET on the background executor. `ureq` does not consult the
 /// macOS system proxy, so this bypasses CEF's network settings.
 pub(crate) fn get(url: &str) -> Option<String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(4)))
-        .build()
-        .into();
-    agent
+    json_agent()
         .get(url)
         .header("User-Agent", "Min-Next/0.1")
         .call()
@@ -109,6 +102,28 @@ pub(crate) fn get(url: &str) -> Option<String> {
         .body_mut()
         .read_to_string()
         .ok()
+}
+
+/// One connection pool per timeout class; favicons and suggestions reuse it.
+static BYTES_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static JSON_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+fn bytes_agent() -> &'static ureq::Agent {
+    BYTES_AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(6)))
+            .build()
+            .into()
+    })
+}
+
+fn json_agent() -> &'static ureq::Agent {
+    JSON_AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(4)))
+            .build()
+            .into()
+    })
 }
 
 fn fetch_suggestions(query: &str) -> Vec<String> {

@@ -77,6 +77,7 @@ impl Shell {
         {
             tracing::debug!("history clear: {error}");
         }
+        self.invalidate_places();
         self.history_entries = 0;
         cx.notify();
     }

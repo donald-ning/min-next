@@ -45,7 +45,7 @@ export CEF_PATH="$HOME/.local/share/cef"   # 一次性，见 docs/DEVELOPMENT.md
 ```text
 crates/app/             GPUI Kit 外壳：标签栏、地址栏、任务面板、菜单、查找/下载/设置等
 crates/browser-engine/  BrowserEngine 契约 + Mock + CEF 后端（macOS，feature = "cef"）
-crates/storage/         SQLite schema v9：历史 + FTS5、工作区、书签标签、密码元数据
+crates/storage/         SQLite schema v10：历史 + FTS5、工作区、书签标签、密码元数据
 ```
 
 - UI 只依赖 `BrowserEngine` trait；CEF 类型、回调和平台句柄不进入 `app`。
@@ -67,7 +67,7 @@ crates/storage/         SQLite schema v9：历史 + FTS5、工作区、书签标
 ./scripts/verify-m0.sh
 ```
 
-依次检查：单文件 ≤ 750 行、`cargo fmt --check`、`cargo check`、`cargo test`。当前通过：browser-engine 15 项、app 83 项、storage 18 项（macOS arm64，2026-11-27）。CEF 图形集成需要真机截图/日志，脚本无法代替。
+依次检查：单文件 ≤ 750 行、`cargo fmt --check`、`cargo check`、`cargo clippy -- -D warnings`、`cargo test`。CEF 后端由单独的 CI 任务以 `--features cef` 跑 clippy。当前通过：browser-engine 15 项、app 96 项、storage 20 项（macOS arm64，2026-11-30）。CEF 图形集成需要真机截图/日志，脚本无法代替。
 
 ## 文档
 

@@ -1,7 +1,7 @@
 //! Suggestion plugin, bang, places and calculator unit tests.
 
 use super::calculator::evaluate_expression;
-use super::places::{item_matches_tags, relative_date};
+use super::places::relative_date;
 use super::*;
 use std::collections::BTreeMap;
 use storage::Storage;
@@ -417,14 +417,6 @@ fn parses_tag_filters_and_arguments() {
         parse_tag_filter("#A #a #b"),
         (String::new(), vec!["A".to_string(), "b".to_string()])
     );
-    assert!(item_matches_tags(
-        &["reading".to_string()],
-        &["rea".to_string()]
-    ));
-    assert!(!item_matches_tags(
-        &["reading".to_string()],
-        &["work".to_string()]
-    ));
     assert_eq!(
         parse_tags("tag1 #tag2 tag1"),
         vec!["tag1".to_string(), "tag2".to_string()]

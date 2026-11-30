@@ -37,14 +37,9 @@ for theme in light dark; do
     iconutil -c icns "$iconset" -o "$icons/min-next-$theme.icns"
     rm -rf "$(dirname "$iconset")"
 done
-# AppAssets.xcassets holds copies of these PNGs: the classic ten-slot AppIcon for
-# Finder, and the MinNextIcon* image sets that carry the light/dark Dock pairs.
-catalog="$icons/AppAssets.xcassets"
-for set in AppIcon MinNextIcon16 MinNextIcon128 MinNextIcon; do
-    for png in "$catalog/$set.imageset"/*.png "$catalog/$set.appiconset"/*.png; do
-        [ -f "$png" ] || continue
-        cp "$icons/$(basename "$png")" "$png"
-    done
-done
+# AppIcon seeds Finder/Launchpad; the running Dock icon is set by icon.rs in
+# both dev and bundled runs because macOS asset catalogs cannot carry
+# appearance variants for `.appiconset` (actool drops them).
+cp "$icons"/min-next-light-*.png "$icons/AppAssets.xcassets/AppIcon.appiconset/"
 
 echo "icons written to $icons"

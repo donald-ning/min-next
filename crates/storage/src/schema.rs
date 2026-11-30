@@ -261,3 +261,25 @@ pub(crate) fn escape_like(input: &str) -> String {
     }
     escaped
 }
+
+/// Registers the SQL helpers the bookmark queries rely on.
+pub(crate) fn install_functions(conn: &Connection) -> rusqlite::Result<()> {
+    // Filtering tags in SQL keeps the result complete: the old Rust-side pass
+    // only saw a fixed window of recent rows. SQLite's own `lower()` folds
+    // ASCII only, so this helper keeps the Unicode-aware prefix rule.
+    conn.create_scalar_function(
+        "tag_has_prefix",
+        2,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8
+            | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let raw: String = ctx.get(0)?;
+            let filter: String = ctx.get(1)?;
+            let needle = filter.to_lowercase();
+            let matched = decode_tags(&raw)
+                .iter()
+                .any(|tag| tag.to_lowercase().starts_with(&needle));
+            Ok(i64::from(matched))
+        },
+    )
+}

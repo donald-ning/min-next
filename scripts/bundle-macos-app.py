@@ -13,8 +13,10 @@ code once), while the app executable is hardlinked to the cargo output so
 rebuilds only need this script to run again.
 
 The main app also gets `assets/icons/AppAssets.xcassets` compiled into
-`Contents/Resources/Assets.car` (light and dark icon renditions) and the matching
-`CFBundleIconName`, so the Dock and Finder follow the system appearance.
+`Contents/Resources/Assets.car` (the classic `AppIcon` set) and the matching
+`CFBundleIconName`, so Finder and Launchpad show the app icon. The running
+Dock/⌘-Tab icon is set from the embedded light/dark PNGs by `icon.rs`, because
+a macOS `.appiconset` cannot carry appearance variants.
 
 The five `<name> Helper*.app` executables are hardlinks of the small
 `min-next-helper` stub; only `Contents/MacOS/<name>` carries the full app
@@ -52,10 +54,10 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ICONS = REPO_ROOT / "assets" / "icons"
 ASSET_CATALOG = ICONS / "AppAssets.xcassets"
 ACTOOL = "/usr/bin/actool"
-# What AppAssets.xcassets must contribute, checked with `assetutil`: AppIcon holds
-# the classic ten slots that Finder and Get Info use; the MinNextIcon* image
-# sets hold the light and dark Dock renditions (one size slot per imageset).
-ICON_IMAGE_SETS = {"AppIcon": 10, "MinNextIcon": 4, "MinNextIcon128": 4, "MinNextIcon16": 4}
+# What AppAssets.xcassets must contribute, checked with `assetutil`: AppIcon's
+# ten classic size slots. The running Dock icon is set from code instead: a
+# macOS `.appiconset` cannot carry light/dark appearance variants.
+ICON_IMAGE_SETS = {"AppIcon": 10}
 
 
 def _renditions(catalog: pathlib.Path) -> list:

@@ -1,27 +1,35 @@
 # 与 Min Browser 的功能对照
 
-基线：[minbrowser/min](https://github.com/minbrowser/min) `main`，revision `ef39979`（2026-11-26）。
+基线：[minbrowser/min](https://github.com/minbrowser/min) `master`，revision `ef39979`（提交日期 2026-11-16）。
 
 状态：**已复刻** = 行为与键位一致；**部分** = 核心可用但有已知偏差；**未做** = 未实现。
 
 ## 1. 窗口与标签栏
 
+源码依据：`css/tabBar.css`、`js/navbar/tabBar.js`、`js/navbar/tabActivity.js`、`js/navbar/tabColor.js`、`js/navbar/tabEditor.js`。
+
 | 功能 | Min 行为 | 当前实现 | 状态 |
 | --- | --- | --- | --- |
-| 单行 chrome | macOS 36 px 导航栏，标题栏与标签栏合一 | 36 px 单行；红绿灯内嵌，左侧 75 px 内边距 | 已复刻 |
-| 标签布局 | `flex:1`，最小 125 px，激活 168 px，无最大宽度 | 同左；激活/悬停背景按 Min 取值 | 已复刻 |
-| 点击标签 | 非激活切换；激活打开地址编辑框 | 同左 | 已复刻 |
-| 关闭标签 | hover 显示关闭按钮；中键；向下滚轮（>65 px，900 ms 去重） | 同左；无滑出动画 | 部分 |
-| 标签排序 | 拖动到目标位置，激活项不变 | 拖动排序，带拖拽胶囊 | 已复刻 |
+| 单行 chrome | 36 px `#navbar`，标题栏与标签栏合一；其他平台另加 control-space（macOS 给红绿灯留白） | 36 px 单行；macOS 左侧 75 px 内边距 | 已复刻 |
+| 标签布局 | `#tabs` `flex:1`；`#tabs-inner` `flex:1` + `overflow-x:auto`；`.tab-item` `flex:1`、`min-width:125px`（激活 168px）、height/line-height 36px、`overflow:hidden`、`word-break:break-all`、gap/padding `.5rem`，无最大宽度 | `flex_1` + `min_w(125/168)`、36 px、`px(8)` + gap 6 px；标签行不是横向滚动容器，达到最小宽度后整体溢出 | 部分（无横向滚动） |
+| 紧凑标签 | `innerWidth / 标签数 < 190` 时 `#tabs.compact-tabs`：标题 14 px，激活 hover 缩放 78.57% | 无 | 未做 |
+| 标题来源 | 标题优先；已加载但无标题时显示 URL；否则 “New Tab”；JS `substring(0, 500)` | `tab_display_label`：标题优先，空标题显示 “New Tab”，500 字符上限；加载中追加 `…` | 部分（空标题不回落 URL；Min 用 2 px 进度条而非后缀） |
+| 标题排版 | 15 px（紧凑 14 px）、`white-space:nowrap` + 绝对定位，由 `.title-container{overflow:hidden}` **直接裁切，无省略号** | 15 px 单行 `nowrap + overflow_hidden` 硬裁切，无省略号 | 已复刻 |
+| 原生 tooltip | `tabEl.title` 存完整标题（≤500 字符）；私密标签追加 “ (Private Tab)” | 无 | 未做 |
+| 标签图标 | 标签内**不渲染页面 favicon**；favicon 只用于 ① 提取主色给整个 navbar 染色（`siteTheme` 默认开，夜间按小时调暗，暗色主题再压暗）② 任务面板标签列表。标签右侧 icon-area 放私密/不安全/音频/阅读/权限图标 | 标签左侧 14 px favicon（按 origin 内存缓存），无图标时显示首字母色块；无站点配色；右侧只有 hover × | 部分（图标位置与 Min 不同、站点配色未做） |
+| 激活标签 hover | 有域名时：标题缩到 73.33%（紧凑 78.57%）并上移，下方出现 13 px 域名（`getDomain`：去协议/路径、小写，`www.` 仅三段以上去掉） | hover 时用域名替换标题（域名规则与 Min 一致），无缩放/双行 | 部分 |
+| 点击标签 | 非激活切换；激活打开内联标签编辑器 `tabEditor`（覆盖标签条，含地址输入、建议、书签星、内容拦截开关；页面进入 editMode 占位层） | 非激活切换；激活聚焦地址栏输入框（无内联编辑器/占位层） | 部分 |
+| 关闭标签 | 非触摸设备 hover 才显示关闭图标（icon-area 内）；中键；向下滚轮 `deltaY>65 && deltaX<10`、900 ms 去重，先 `translateY(-100%)` 150 ms 再关闭；专注模式拒绝并提示 | hover ×、中键、滚轮（65 px / 3 行、900 ms、忽略修饰键；未检查 deltaX）；无滑出动画/专注模式提示 | 部分 |
+| 拖动排序 | dragula 横向（`slideFactorX:25`）；mirror=`gu-mirror`：保持源标签盒（高 32、行高 32、`margin-top:2px`、圆角 3、`0 0 7px` 阴影、隐藏 icon-area）、标题硬裁切；原项 `gu-transit` 透明 | `DragGhost`：高 32、15 px 标题、圆角 3、7 px 阴影、无图标、标题硬裁切；宽度取源标签盒（标签格与任务面板行均在预绘制时测量，无固定上限）；无拖动阈值/原位透明 | 部分 |
+| 标签淡出 | 非激活且 330 s（5.5 min）未活动 → 透明度 .55；每 7.5 s 与切换时刷新；当前标签永不淡出 | 无 | 未做 |
+| 标签分隔线 | 设置 `showDividerBetweenTabs` 时非末尾标签显示 1 px 右边框（明/暗不同色） | 无 | 未做 |
 | 新建标签位置 | 插入当前标签右侧并选中（`TabList.add`） | 同左；纯规则 `min_rules::insert_after` 有单测 | 已复刻 |
 | 空白标签替换 | 前台打开 URL/私密标签时销毁当前空白标签 | 同左；纯规则 `replaces_blank` 有单测 | 已复刻 |
 | 关闭后选中 | 优先左邻，没有则右邻 | 同左；`selected_after_close` 有单测 | 已复刻 |
-| 标签内容 | 图标 + 标题；激活标签 hover 显示 URL | 图标 + 标题（15 px）；激活 hover 显示完整 URL；空白标签显示 “New Tab”；无 favicon 时显示站点首字母 | 已复刻 |
-| Favicon | 页面图标；无图标时站点首字母 | CEF 上报 URL → 后台下载 → 按 origin 内存缓存；无图标时显示站点首字母色块（`sites::initial/color`，与新标签页共用）；私密标签不取 | 部分（仅内存缓存） |
 | 视图保活 | 每标签一个 webview，切换只改可见性 | 每标签一个 CEF NSView，隐藏/显示；常驻上限 10，超出回收 LRU | 部分 |
 | 后台节流 | Electron 自行调度 | CEF Alloy 在 macOS 不响应 `WasHidden`，隐藏视图定时器仍运行 | 未做 |
 | 多窗口链接 | `target=_blank` / `window.open` 转为标签 | 取消 CEF 弹窗，按 disposition 开前台/后台标签，继承私密状态 | 已复刻 |
-| 跨标签/任务拖动 | 可拖到其他任务 | 已支持（覆盖层标签行） | 已复刻 |
+| 跨标签/任务拖动 | 可拖到其他任务 | 已支持（任务面板标签行），600 ms 落点提示 | 已复刻（环境无法合成拖拽） |
 
 ## 2. 地址栏、搜索与建议
 
@@ -125,10 +133,17 @@ Min `keyMap.js` 的默认键位由 `keymap_spec` 统一绑定并逐条审计：�
 
 ## 7. 明确未做的 Min 能力
 
+- 标签栏：横向滚动、190 px 紧凑模式、330 s 标签淡出、`showDividerBetweenTabs` 分隔线、内联标签编辑器（`tabEditor`）、原生 tooltip、音频/阅读/权限图标、关闭滑出动画。
+- 站点主题色：用 active tab 的 favicon 主色给整条 navbar 染色（`siteTheme`，含夜间按小时调暗）。
+- 编辑模式页面占位层、阅读视图自动进入规则。
 - 隐私/站点权限设置、应用菜单中的相关项。
 - 书签导入/导出、标签重命名、整组删除。
-- 截图、书签导入导出、内容拦截等命令 bang。
-- 标签关闭滑出动画、编辑模式页面占位层、标签栏自适应收缩动画。
-- 站点主题色、阅读视图自动进入规则。
+- 截图、内容拦截等命令 bang。
 - Windows / Linux 构建与 CEF 集成。
 - CI。
+
+主动偏差（不属于未做）：
+
+- 标签内显示 favicon/首字母色块；Min 的标签不渲染页面图标，favicon 只用于 navbar 站点配色与任务面板。
+- 加载中标题追加 `…`；Min 不加后缀，用标签顶部 2 px 进度条。
+- 激活标签 hover 用域名替换标题；Min 缩小标题并在下方同时显示域名。

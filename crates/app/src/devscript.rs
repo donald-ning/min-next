@@ -26,10 +26,14 @@ pub(crate) enum Step {
     Quit,
 }
 
-#[derive(Debug, Default)]
+/// Delay between scripted steps (formerly 30 host ticks at 8 ms).
+const STEP_GAP: std::time::Duration = std::time::Duration::from_millis(240);
+
+#[derive(Debug)]
 pub(crate) struct Script {
     steps: std::vec::IntoIter<Step>,
-    next_tick: u32,
+    next_at: std::time::Duration,
+    finished: bool,
 }
 
 impl Script {
@@ -41,22 +45,32 @@ impl Script {
         let source = std::env::var("MIN_NEXT_SCRIPT").ok()?;
         parse(&source).map(|steps| Self {
             steps: steps.into_iter(),
-            next_tick: 30, // let the window finish its first frames
+            next_at: STEP_GAP, // let the window finish its first frames
+            finished: false,
         })
     }
 
-    /// Returns the step to run at `tick`, then schedules the next one.
-    pub(crate) fn poll(&mut self, tick: u32) -> Option<Step> {
-        if tick < self.next_tick {
+    /// Returns the step due at `elapsed`, then schedules the next one.
+    pub(crate) fn poll(&mut self, elapsed: std::time::Duration) -> Option<Step> {
+        if self.finished || elapsed < self.next_at {
             return None;
         }
-        let step = self.steps.next()?;
-        let delay_ticks = match &step {
-            Step::Sleep(ms) => (*ms / 8).max(1),
-            _ => 30,
+        let Some(step) = self.steps.next() else {
+            // Nothing left: stop asking the host loop to wake for the script.
+            self.finished = true;
+            return None;
         };
-        self.next_tick = tick + delay_ticks;
+        let delay = match &step {
+            Step::Sleep(ms) => std::time::Duration::from_millis(u64::from(*ms)),
+            _ => STEP_GAP,
+        };
+        self.next_at = elapsed + delay;
         Some(step)
+    }
+
+    /// Time until the next scripted step is due, or `None` once it finished.
+    pub(crate) fn next_in(&self, elapsed: std::time::Duration) -> Option<std::time::Duration> {
+        (!self.finished).then(|| self.next_at.saturating_sub(elapsed))
     }
 }
 
@@ -113,6 +127,37 @@ fn parse(source: &str) -> Option<Vec<Step>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schedules_steps_by_elapsed_time() {
+        let mut script = Script {
+            steps: parse("type:x;sleep:500;quit").unwrap().into_iter(),
+            next_at: STEP_GAP,
+            finished: false,
+        };
+        let start = std::time::Duration::ZERO;
+        assert_eq!(script.next_in(start), Some(STEP_GAP));
+        assert_eq!(
+            script.poll(std::time::Duration::from_millis(239)),
+            None,
+            "steps wait for the first frames"
+        );
+        assert_eq!(script.poll(STEP_GAP), Some(Step::Type("x".into())));
+        assert_eq!(script.next_in(STEP_GAP), Some(STEP_GAP));
+        assert_eq!(script.poll(STEP_GAP + STEP_GAP), Some(Step::Sleep(500)));
+        assert_eq!(
+            script.next_in(STEP_GAP + STEP_GAP),
+            Some(std::time::Duration::from_millis(500))
+        );
+        let done = STEP_GAP + STEP_GAP + std::time::Duration::from_millis(500);
+        assert_eq!(script.poll(done), Some(Step::Quit));
+        assert_eq!(script.poll(done + STEP_GAP), None);
+        assert_eq!(
+            script.next_in(done + STEP_GAP),
+            None,
+            "an exhausted script must not keep waking the loop"
+        );
+    }
 
     #[test]
     fn parses_mixed_steps() {

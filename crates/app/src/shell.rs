@@ -8,7 +8,6 @@ use browser_engine::TabId;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, App, Context, Window};
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use storage::{ClosedTab, WorkspaceTab, WorkspaceTask};
@@ -18,9 +17,11 @@ impl Shell {
     pub(crate) fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
-        commands: Rc<RefCell<Vec<Command>>>,
+        commands: Rc<CommandQueue>,
+        wake: futures::channel::mpsc::UnboundedSender<()>,
         storage: Option<Storage>,
         workspace: Option<Workspace>,
+        engine_error: Option<String>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
         let subscription = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| match event {
@@ -94,8 +95,7 @@ impl Shell {
         });
 
         crate::theme::apply(window, cx);
-        let appearance_subscription =
-            window.observe_window_appearance(|window, cx| crate::theme::apply(window, cx));
+        let appearance_subscription = window.observe_window_appearance(crate::theme::apply);
 
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search in Page"));
         let find_subscription =
@@ -115,10 +115,8 @@ impl Shell {
                         }
                         cx.notify();
                     }
-                    InputEvent::PressEnter { shift, .. } => {
-                        if shell.find_open {
-                            shell.push_find(!shift, false);
-                        }
+                    InputEvent::PressEnter { shift, .. } if shell.find_open => {
+                        shell.push_find(!shift, false);
                     }
                     _ => {}
                 },
@@ -281,10 +279,8 @@ impl Shell {
         // A blank tab opens straight into the address editor, like Min's new tab.
         let start_in_editor = initial_url.is_empty() || initial_url == "about:blank";
         let content_focus = cx.focus_handle();
-        commands
-            .borrow_mut()
-            .push(Command::Activate { tab: initial_tab });
-        commands.borrow_mut().push(Command::Navigate {
+        commands.push(Command::Activate { tab: initial_tab });
+        commands.push(Command::Navigate {
             tab: initial_tab,
             url: if initial_url.is_empty() {
                 "about:blank".into()
@@ -293,12 +289,19 @@ impl Shell {
             },
         });
 
+        let bookmark_tag_options = storage
+            .as_ref()
+            .and_then(|storage| storage.all_tags().ok())
+            .map(|tags| tags.into_iter().map(|(tag, _)| tag).collect())
+            .unwrap_or_default();
         let shell = Self {
             tasks,
             selected,
             next_task_id,
             next_tab_id,
             overlay: false,
+            engine_error,
+            wake,
             calculator_copied: false,
             menu_open: false,
             palette_open: false,
@@ -313,7 +316,7 @@ impl Shell {
             new_tab_sites,
             favicons: BTreeMap::new(),
             favicon_pending: BTreeSet::new(),
-            favicon_missing: BTreeSet::new(),
+            favicon_failed: BTreeMap::new(),
             palette_query: String::new(),
             palette_selected: 0,
             palette_pending: None,
@@ -338,6 +341,9 @@ impl Shell {
             downloads: Vec::new(),
             downloads_open: false,
             bookmark_edit: None,
+            bookmark_tag_options,
+            place_cache: None,
+            places_revision: 0,
             tag_input,
             pending_add_tag: false,
             pending_focus_input: false,
@@ -364,6 +370,7 @@ impl Shell {
             last_wheel_close: None,
             storage,
             persisted_signature: None,
+            signature_buf: String::new(),
             input,
             task_search,
             rename_input,
@@ -392,9 +399,7 @@ impl Shell {
     /// native view as first responder, so GPUI text fields must take it away.
     pub(crate) fn set_page_focus(&mut self, focused: bool) {
         let tab = self.active_tab().id;
-        self.commands
-            .borrow_mut()
-            .push(Command::SetPageFocus { tab, focused });
+        self.commands.push(Command::SetPageFocus { tab, focused });
     }
 
     /// Keeps key bindings dispatching while no text field owns focus. Key
@@ -439,38 +444,68 @@ impl Shell {
     }
 
     /// Cheap structural signature used to skip redundant workspace writes.
-    pub(crate) fn workspace_signature(&self) -> String {
-        let mut signature = format!("{};", self.tasks[self.selected].id);
+    /// Reuses `signature_buf`: this runs twice a second, but only allocates on
+    /// growth, not per call.
+    pub(crate) fn workspace_signature(&mut self) {
+        use std::fmt::Write as _;
+
+        let mut signature = std::mem::take(&mut self.signature_buf);
+        signature.clear();
+        let _ = write!(signature, "{};", self.tasks[self.selected].id);
         for task in &self.tasks {
-            signature.push_str(&format!(
+            let _ = write!(
+                signature,
                 "{}:{}:{}:{}|",
                 task.id, task.name, task.tabs[task.active].id, task.collapsed
-            ));
+            );
             for tab in &task.tabs {
-                signature.push_str(&format!(
+                let _ = write!(
+                    signature,
                     "{}:{}:{}:{}:{}|",
                     tab.id, tab.url, tab.title, tab.private, tab.last_activity
-                ));
+                );
             }
             for (url, title) in &task.closed {
-                signature.push_str(&format!("closed:{url}:{title}|"));
+                let _ = write!(signature, "closed:{url}:{title}|");
             }
             signature.push('#');
         }
-        signature
+        self.signature_buf = signature;
+    }
+
+    /// Drops cached place rows after any history/bookmark mutation.
+    pub(crate) fn invalidate_places(&mut self) {
+        self.places_revision = self.places_revision.wrapping_add(1);
+    }
+
+    /// Longest nap before a timed UI state expires: the zoom pill or the
+    /// download panel's auto-hide.
+    pub(crate) fn next_wait(&self) -> Option<std::time::Duration> {
+        let zoom = self.zoom_hint.map(|(_, shown)| {
+            std::time::Duration::from_millis(crate::types::ZOOM_HINT_MS)
+                .saturating_sub(shown.elapsed())
+        });
+        let downloads = if self.downloads_open && self.active_downloads() == 0 {
+            self.last_download_completed.map(|done| {
+                std::time::Duration::from_secs(crate::downloads::DOWNLOAD_AUTO_HIDE_SECS)
+                    .saturating_sub(done.elapsed())
+            })
+        } else {
+            None
+        };
+        match (zoom, downloads) {
+            (Some(zoom), Some(downloads)) => Some(zoom.min(downloads)),
+            (zoom, downloads) => zoom.or(downloads),
+        }
     }
 
     /// Writes the task workspace when the structure, URLs or titles changed.
     pub(crate) fn persist_if_changed(&mut self) {
-        tracing::info!(
-            "workspace: persist_if_changed storage={}",
-            self.storage.is_some()
-        );
         if self.storage.is_none() {
             return;
         }
-        let signature = self.workspace_signature();
-        if self.persisted_signature.as_deref() == Some(signature.as_str()) {
+        self.workspace_signature();
+        if self.persisted_signature.as_deref() == Some(self.signature_buf.as_str()) {
             return;
         }
         let workspace = Workspace {
@@ -508,7 +543,7 @@ impl Shell {
         };
         if let Some(storage) = self.storage.as_mut() {
             match storage.save_workspace(&workspace) {
-                Ok(()) => self.persisted_signature = Some(signature),
+                Ok(()) => self.persisted_signature = Some(self.signature_buf.clone()),
                 Err(error) => tracing::debug!("workspace save: {error}"),
             }
         }

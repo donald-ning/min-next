@@ -73,7 +73,7 @@ impl Shell {
         }
         match resolve_bang(text, &self.custom_bangs) {
             Some(BangResolution::Run(command)) => {
-                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                let phrase = text.split_whitespace().next().unwrap_or_default();
                 self.bump_bang(phrase);
                 self.mode = Mode::Tabs;
                 self.query.clear();
@@ -82,7 +82,7 @@ impl Shell {
                 cx.notify();
             }
             Some(BangResolution::RunArg(command, arg)) => {
-                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                let phrase = text.split_whitespace().next().unwrap_or_default();
                 self.bump_bang(phrase);
                 self.mode = Mode::Tabs;
                 self.query.clear();
@@ -96,7 +96,7 @@ impl Shell {
                 cx.notify();
             }
             Some(BangResolution::Navigate(url)) => {
-                let phrase = text.trim().split_whitespace().next().unwrap_or_default();
+                let phrase = text.split_whitespace().next().unwrap_or_default();
                 self.bump_bang(phrase);
                 self.commit_location(&url, cx);
             }
@@ -220,6 +220,8 @@ impl Shell {
         {
             tracing::debug!("bookmark add: {error}");
         }
+        self.invalidate_places();
+        self.refresh_tag_options();
         cx.notify();
     }
 
@@ -273,7 +275,7 @@ impl Shell {
             tab_info.url = url.clone();
             tab_info.is_loading = true;
         }
-        self.commands.borrow_mut().push(Command::Navigate {
+        self.commands.push(Command::Navigate {
             tab,
             url: url.clone(),
         });
@@ -363,7 +365,7 @@ impl Shell {
         let index = self.active_index();
         let tab = self.tabs()[index].id;
         self.task_mut().tabs[index].is_loading = false;
-        self.commands.borrow_mut().push(Command::Stop { tab });
+        self.commands.push(Command::Stop { tab });
         cx.notify();
     }
 }

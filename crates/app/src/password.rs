@@ -2,15 +2,14 @@
 //! (`js/passwordManager/passwordCapture.js`, `passwordViewer.js`).
 //!
 //! Electron offers form events and `safeStorage`; CEF does not, so a script is
-//! injected into each loaded page and talks back through a cancelled
-//! `https://minnextpass.invalid/q/<base64>` navigation. The browser uses the
-//! *frame's* real URL as the origin, so a page cannot claim another origin.
-//! Passwords themselves live in the login Keychain (`security` CLI); SQLite
-//! only stores origin/username metadata.
+//! injected into each loaded page and talks back through CEF's native message
+//! router (`window.minNextPassQuery`). The router reports the frame that sent
+//! the query, so a page cannot claim another origin. Passwords themselves live
+//! in the login Keychain (`security` CLI); SQLite only stores origin/username
+//! metadata.
 
 use crate::Shell;
 use crate::types::*;
-use base64::Engine as _;
 use browser_engine::TabId;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, div, px, rgb, rgba};
@@ -18,7 +17,6 @@ use serde::Deserialize;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-pub(crate) const CHANNEL: &str = "https://minnextpass.invalid/q/";
 /// System Settings → Passwords (macOS 15+) / Passwords app deep link.
 pub(crate) const PASSWORDS_PANEL_URL: &str =
     "x-apple.systempreferences:com.apple.Passwords-Settings.extension";
@@ -59,12 +57,8 @@ pub(crate) fn origin_of(frame_url: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn decode_query(url: &str) -> Option<PasswordQuery> {
-    let payload = url.strip_prefix(CHANNEL)?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(payload)
-        .ok()?;
-    serde_json::from_slice(&bytes).ok()
+pub(crate) fn parse_message(payload: &str) -> Option<PasswordQuery> {
+    serde_json::from_str(payload).ok()
 }
 
 /// Min `passwordsNeverSaveDomains`: exact saved-origin match.
@@ -95,7 +89,7 @@ fn keychain_account(username: &str) -> String {
 
 /// Adds/updates the item, feeding the secret twice over stdin (`security`
 /// prompts for it and a retype) so it never appears in the process arguments.
-fn keychain_save(origin: &str, username: &str, secret: &str) -> bool {
+pub(crate) fn keychain_save(origin: &str, username: &str, secret: &str) -> bool {
     let service = keychain_service(origin);
     let account = keychain_account(username);
     let Ok(mut child) = Command::new("security")
@@ -155,57 +149,106 @@ fn keychain_delete(origin: &str, username: &str) {
         .status();
 }
 
-impl Shell {
-    /// JS for the autofill reply; `None` when nothing is stored for the origin.
-    pub(crate) fn autofill_script(&self, frame_url: &str) -> Option<String> {
-        let origin = origin_of(frame_url)?;
-        let storage = self.storage.as_ref()?;
-        let usernames = storage.password_usernames(&origin).ok()?;
-        let mut entries = Vec::new();
-        for username in usernames {
-            if let Some(password) = keychain_get(&origin, &username) {
-                entries.push(serde_json::json!({
-                    "username": username,
-                    "password": password,
-                }));
-            }
+/// What the background Keychain lookup needs; built on the UI thread.
+pub(crate) struct AutofillRequest {
+    pub origin: String,
+    pub usernames: Vec<String>,
+    pub never_save: bool,
+}
+
+/// Only the newest saved login is offered: the injected script fills one form,
+/// and sending every stored password would expose secrets the page never needs.
+pub(crate) fn autofill_usernames(usernames: Vec<String>) -> Vec<String> {
+    usernames.into_iter().take(1).collect()
+}
+
+/// Builds the autofill script. Runs on a background thread because the
+/// `security` CLI can block on a Keychain prompt.
+pub(crate) fn autofill_script(request: AutofillRequest) -> Option<String> {
+    let mut entries = Vec::new();
+    for username in request.usernames {
+        if let Some(password) = keychain_get(&request.origin, &username) {
+            entries.push(serde_json::json!({
+                "username": username,
+                "password": password,
+            }));
         }
-        let flag = if is_ignored(&self.passwords_never_save, &origin) {
-            "window.minNextPassNeverSave = true;"
-        } else {
-            ""
-        };
-        if entries.is_empty() && flag.is_empty() {
+    }
+    let flag = if request.never_save {
+        "window.minNextPassNeverSave = true;"
+    } else {
+        ""
+    };
+    if entries.is_empty() && flag.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{flag}window.minNextPassAutofill({});",
+        serde_json::Value::Array(entries)
+    ))
+}
+
+/// Keychain work queued for the background thread after the metadata row is
+/// written; the row is rolled back if the Keychain refuses the secret.
+pub(crate) struct CaptureRequest {
+    pub origin: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl Shell {
+    /// Metadata only (SQLite); the Keychain read happens off the UI thread.
+    pub(crate) fn autofill_request(&self, frame_url: &str) -> Option<AutofillRequest> {
+        let origin = origin_of(frame_url)?;
+        let usernames = self.storage.as_ref()?.password_usernames(&origin).ok()?;
+        let never_save = is_ignored(&self.passwords_never_save, &origin);
+        if usernames.is_empty() && !never_save {
             return None;
         }
-        Some(format!(
-            "{flag}window.minNextPassAutofill({});",
-            serde_json::Value::Array(entries)
-        ))
+        Some(AutofillRequest {
+            origin,
+            usernames: autofill_usernames(usernames),
+            never_save,
+        })
     }
 
-    pub(crate) fn capture_password(&mut self, frame_url: &str, query: &PasswordQuery) {
-        let Some(origin) = origin_of(frame_url) else {
-            return;
-        };
+    pub(crate) fn prepare_capture(
+        &mut self,
+        frame_url: &str,
+        query: &PasswordQuery,
+    ) -> Option<CaptureRequest> {
+        let origin = origin_of(frame_url)?;
         if query.password.is_empty() {
-            return;
+            return None;
         }
         if is_ignored(&self.passwords_never_save, &origin) {
             tracing::debug!("passwords: {origin} is marked never-save");
-            return;
+            return None;
         }
-        let Some(storage) = self.storage.as_ref() else {
-            return;
-        };
-        if let Err(error) = storage.save_password(&origin, &query.username) {
+        if let Err(error) = self
+            .storage
+            .as_ref()?
+            .save_password(&origin, &query.username)
+        {
             tracing::debug!("password save: {error}");
-            return;
+            return None;
         }
-        if keychain_save(&origin, &query.username, &query.password) {
-            tracing::info!("passwords: saved login for {origin}");
+        Some(CaptureRequest {
+            origin,
+            username: query.username.clone(),
+            password: query.password.clone(),
+        })
+    }
+
+    /// Runs on the UI thread once the Keychain attempt finished.
+    pub(crate) fn finish_capture(&mut self, request: &CaptureRequest, saved: bool) {
+        if saved {
+            tracing::info!("passwords: saved login for {}", request.origin);
         } else {
-            tracing::warn!("passwords: keychain save failed for {origin}");
+            tracing::warn!("passwords: keychain save failed for {}", request.origin);
+            if let Some(storage) = self.storage.as_ref() {
+                let _ = storage.remove_password(&request.origin, &request.username);
+            }
         }
         self.refresh_passwords();
     }
@@ -275,14 +318,22 @@ impl Shell {
     }
 
     pub(crate) fn delete_password(&mut self, origin: &str, username: &str, cx: &mut Context<Self>) {
-        if let Some(storage) = self.storage.as_ref() {
-            if let Err(error) = storage.remove_password(origin, username) {
-                tracing::debug!("password remove: {error}");
-            }
+        if let Some(storage) = self.storage.as_ref()
+            && let Err(error) = storage.remove_password(origin, username)
+        {
+            tracing::debug!("password remove: {error}");
         }
-        keychain_delete(origin, username);
+        let origin = origin.to_string();
+        let username = username.to_string();
         self.refresh_passwords();
         cx.notify();
+        // `security` may block; delete the Keychain item off the UI thread.
+        cx.spawn(async move |_this, cx| {
+            cx.background_executor()
+                .spawn(async move { keychain_delete(&origin, &username) })
+                .await;
+        })
+        .detach();
     }
 
     pub(crate) fn passwords_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -437,25 +488,26 @@ impl Shell {
 }
 
 /// Runs once per page (main frame). Requests saved logins when a password
-/// field exists, hooks form submits and shows an in-page save bar.
+/// field exists, hooks form submits and shows an in-page save bar. It talks to
+/// the host through CEF's injected `window.minNextPassQuery`, never a URL.
 pub(crate) const SCRIPT: &str = r#"
 (function () {
   'use strict';
   if (window.__minNextPass) { return; }
   window.__minNextPass = true;
-  var CHANNEL = 'https://minnextpass.invalid/q/';
-  function encode(text) {
-    var bytes = new TextEncoder().encode(text);
-    var binary = '';
-    for (var i = 0; i < bytes.length; i++) { binary += String.fromCharCode(bytes[i]); }
-    return btoa(binary);
-  }
   function send(action, data) {
     var payload = { action: action };
     if (data) {
       for (var key in data) { payload[key] = data[key]; }
     }
-    location.href = CHANNEL + encode(JSON.stringify(payload));
+    var query = window.minNextPassQuery;
+    if (!query) { return; }
+    query({
+      request: JSON.stringify(payload),
+      persistent: false,
+      onSuccess: function () {},
+      onFailure: function () {}
+    });
   }
   function visible(el) {
     return !!el && el.offsetParent !== null && !el.disabled && !el.readOnly;
@@ -559,6 +611,15 @@ mod tests {
     }
 
     #[test]
+    fn only_the_newest_login_is_offered() {
+        assert_eq!(
+            autofill_usernames(vec!["new".into(), "old".into()]),
+            vec!["new".to_string()],
+            "older stored passwords must not reach the page"
+        );
+    }
+
+    #[test]
     fn never_save_origins_are_unique() {
         let mut ignored = Vec::new();
         assert!(add_ignored(&mut ignored, "https://a.example"));
@@ -580,22 +641,18 @@ mod tests {
         );
         assert_eq!(origin_of("about:blank"), None);
         assert_eq!(origin_of("file:///tmp/a.html"), None);
-        assert_eq!(
-            origin_of("https://minnextpass.invalid/q/x"),
-            Some("https://minnextpass.invalid".into())
-        );
     }
 
     #[test]
-    fn decodes_channel_queries() {
-        let payload = base64::engine::general_purpose::STANDARD
-            .encode(br#"{"action":"capture","username":"u","password":"p"}"#);
-        let query = decode_query(&format!("{CHANNEL}{payload}")).unwrap();
+    fn parses_native_messages() {
+        let query = parse_message(r#"{"action":"capture","username":"u","password":"p"}"#).unwrap();
         assert_eq!(query.action, "capture");
         assert_eq!(query.username, "u");
         assert_eq!(query.password, "p");
-        assert!(decode_query("https://example.com/").is_none());
-        assert!(decode_query(&format!("{CHANNEL}not-base64!")).is_none());
+        let request = parse_message(r#"{"action":"request"}"#).unwrap();
+        assert!(request.username.is_empty());
+        assert!(parse_message("not json").is_none());
+        assert!(parse_message(r#"{"username":"u"}"#).is_none());
     }
 
     #[test]
@@ -604,6 +661,8 @@ mod tests {
         assert!(SCRIPT.contains("minnextpass-save"));
         assert!(SCRIPT.contains("minnextpass-never-site"));
         assert!(SCRIPT.contains("minNextPassNeverSave"));
+        assert!(SCRIPT.contains("window.minNextPassQuery"));
+        assert!(!SCRIPT.contains("minnextpass.invalid"));
         assert!(SCRIPT.contains("input[type=\"password\"]"));
     }
 }

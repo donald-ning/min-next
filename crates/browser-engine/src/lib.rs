@@ -6,6 +6,8 @@
 
 use thiserror::Error;
 
+// Only the CEF backend calls the pump; tests exercise it in every build.
+#[cfg(any(test, all(feature = "cef", target_os = "macos")))]
 mod pump;
 pub mod shortcut;
 
@@ -24,6 +26,7 @@ impl ParentView {
     /// # Safety
     /// `view` must be a valid, retained `NSView` pointer on macOS.
     #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
     pub unsafe fn from_ns_view(view: *mut std::ffi::c_void) -> Self {
         Self(view)
     }
@@ -78,11 +81,13 @@ pub enum BrowserEvent {
     },
     /// A download started or progressed. `file` is the absolute target path.
     Download(DownloadEvent),
-    /// A canceled `minnextpass://` navigation from a page (origin = frame URL).
-    CustomUrl {
-        tab_id: Option<TabId>,
+    /// A password query sent from a page's main frame over CEF's message
+    /// router. `frame_url` is the real frame URL, so the origin cannot be
+    /// forged; `payload` is the page's JSON request.
+    PasswordMessage {
+        tab_id: TabId,
         frame_url: String,
-        url: String,
+        payload: String,
     },
     /// The tab's renderer process died; the page must be reloaded.
     RenderProcessTerminated {
@@ -168,6 +173,12 @@ pub trait BrowserEngine {
 
     /// Drives engine-internal work on the calling UI thread.
     fn pump(&mut self);
+
+    /// Time until `pump` must run again. `None` means the engine has no
+    /// scheduled work; the host can sleep until another wake-up arrives.
+    fn next_pump_in(&self) -> Option<std::time::Duration> {
+        None
+    }
 
     /// Creates a browser view. `private` selects an isolated, in-memory profile
     /// (no persistent cookies/cache) where the backend supports it.

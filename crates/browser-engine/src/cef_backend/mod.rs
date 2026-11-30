@@ -11,6 +11,7 @@
 //!   not recreate the browser.
 
 mod handlers;
+mod password_channel;
 mod platform_view;
 
 use crate::pump::fallback_interval_ms;
@@ -18,6 +19,7 @@ use crate::{
     BrowserEngine, BrowserError, BrowserEvent, NavigationState, ParentView, TabId, ViewRect,
 };
 use cef::args::Args;
+use cef::wrapper::message_router::MessageRouterBrowserSideHandlerCallbacks;
 use cef::*;
 use handlers::{
     CefContextMenuHandler, CefDisplayHandler, CefDownloadHandler, CefFindHandler, CefFocusHandler,
@@ -29,7 +31,7 @@ use std::path::PathBuf;
 use std::ptr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 static CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 
@@ -53,7 +55,17 @@ fn schedule_pump(delay_ms: i64) {
     LAST_SCHEDULE_MS.store(now, Ordering::Relaxed);
     let due = if delay_ms <= 0 { 0 } else { now + delay_ms };
     tracing::trace!("cef: schedule pump delay={delay_ms} due={due}");
-    PUMP_DUE_MS.store(due, Ordering::SeqCst);
+    let mut current = PUMP_DUE_MS.load(Ordering::SeqCst);
+    loop {
+        let merged = crate::pump::merge_due(current, due);
+        if merged == current {
+            break;
+        }
+        match PUMP_DUE_MS.compare_exchange(current, merged, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => break,
+            Err(actual) => current = actual,
+        }
+    }
 }
 
 thread_local! {
@@ -62,11 +74,11 @@ thread_local! {
     static BROWSERS: RefCell<BTreeMap<TabId, Browser>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-fn push_event(event: BrowserEvent) {
+pub(super) fn push_event(event: BrowserEvent) {
     QUEUE.with(|queue| queue.borrow_mut().push(event));
 }
 
-fn tab_for(browser: &mut Browser) -> Option<TabId> {
+pub(super) fn tab_for(browser: &mut Browser) -> Option<TabId> {
     let id = browser.identifier();
     BROWSERS.with(|browsers| {
         browsers
@@ -91,6 +103,10 @@ wrap_app! {
     impl App {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(CefBrowserProcessHandler::new())
+        }
+
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(password_channel::CefRenderProcessHandler::new())
         }
     }
 }
@@ -149,6 +165,21 @@ wrap_client! {
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(CefContextMenuHandler::new())
         }
+
+        fn on_process_message_received(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            source_process: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            i32::from(password_channel::browser_router().on_process_message_received(
+                browser.as_deref().cloned(),
+                frame.as_deref().cloned(),
+                source_process,
+                message.as_deref().cloned(),
+            ))
+        }
     }
 }
 
@@ -186,7 +217,8 @@ impl CefEngine {
             eprintln!("cef helper: {error}");
             std::process::exit(1);
         }
-        execute_process(Some(args.as_main_args()), None::<&mut App>, ptr::null_mut());
+        let mut app = CefProcessApp::new();
+        execute_process(Some(args.as_main_args()), Some(&mut app), ptr::null_mut());
         let _ = &sandbox;
         std::process::exit(0)
     }
@@ -253,7 +285,7 @@ impl BrowserEngine for CefEngine {
         let main_args = args.as_main_args();
         let mut app = CefProcessApp::new();
         tracing::info!("cef: calling execute_process (browser process)");
-        let ret = execute_process(Some(&main_args), Some(&mut app), ptr::null_mut());
+        let ret = execute_process(Some(main_args), Some(&mut app), ptr::null_mut());
         if ret != -1 {
             return Err(BrowserError::Startup(format!(
                 "execute_process returned {ret} in the browser process"
@@ -268,7 +300,7 @@ impl BrowserEngine for CefEngine {
         };
         tracing::info!("cef: calling initialize");
         if initialize(
-            Some(&main_args),
+            Some(main_args),
             Some(&settings),
             Some(&mut app),
             ptr::null_mut(),
@@ -311,7 +343,7 @@ impl BrowserEngine for CefEngine {
             return;
         }
         // Only enter Chromium's loop when its scheduler asked for it; otherwise
-        // the 8 ms host tick stays out of CEF entirely.
+        // the host loop sleeps and never touches CEF.
         loop {
             let due = PUMP_DUE_MS.load(Ordering::SeqCst);
             tracing::trace!("cef: pump check due={due} now={}", now_ms());
@@ -338,6 +370,21 @@ impl BrowserEngine for CefEngine {
                 return;
             }
         }
+    }
+
+    fn next_pump_in(&self) -> Option<Duration> {
+        if !self.started {
+            return None;
+        }
+        let now = now_ms();
+        let due = PUMP_DUE_MS.load(Ordering::SeqCst);
+        let next = if due >= 0 {
+            due
+        } else {
+            let interval = fallback_interval_ms(LAST_SCHEDULE_MS.load(Ordering::Relaxed), now);
+            LAST_FALLBACK_MS.load(Ordering::Relaxed) + interval
+        };
+        Some(Duration::from_millis((next - now).max(0) as u64))
     }
 
     fn create_browser(

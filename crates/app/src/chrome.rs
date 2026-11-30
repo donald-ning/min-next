@@ -10,6 +10,8 @@ use gpui_kit::{
     AnyElement, Context, Div, MouseButton, ObjectFit, ScrollEvent, Stateful, WindowControlArea,
     div, img, px, rgb,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 impl Shell {
     pub(crate) fn titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -17,6 +19,9 @@ impl Shell {
         let mode = self.mode;
         let hovered = self.hovered_tab;
         let current_task_id = self.task().id;
+        // Measured from the strip's children at prepaint; the drag ghost copies
+        // the source tab's box (Min's `gu-mirror` keeps the tab's width).
+        let tab_widths = Rc::new(RefCell::new(Vec::new()));
 
         let middle = match mode {
             Mode::Tabs => {
@@ -25,6 +30,7 @@ impl Shell {
                     .iter()
                     .enumerate()
                     .map(|(index, tab)| {
+                        let tab_widths = tab_widths.clone();
                         let is_active = index == active;
                         let label = tab_display_label(
                             &tab.title,
@@ -98,7 +104,8 @@ impl Shell {
                                 },
                                 move |dragged: &DraggedTab, _offset, _window, cx| {
                                     let title = dragged.title.clone();
-                                    cx.new(|_| DragGhost { title })
+                                    let width = tab_widths.borrow().get(index).copied();
+                                    cx.new(move |_| DragGhost { title, width })
                                 },
                             )
                             .on_drop(cx.listener(
@@ -142,7 +149,17 @@ impl Shell {
                                     .child(crate::sites::initial(&host).to_string()),
                             );
                         }
-                        cell = cell.child(div().flex_1().overflow_hidden().child(label));
+                        // Min's `.tab-item .title`: 15 px, `white-space: nowrap`,
+                        // clipped by `.title-container { overflow: hidden }` with
+                        // no `text-overflow`, so long titles are cut, not ellipsized.
+                        cell = cell.child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(label),
+                        );
                         if hovered == Some(index) {
                             cell = cell.child(
                                 div()
@@ -215,7 +232,21 @@ impl Shell {
                         }
                         nav
                     })
-                    .children(tabs)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .h_full()
+                            .items_center()
+                            .on_children_prepainted(move |bounds, _window, _cx| {
+                                let mut widths = tab_widths.borrow_mut();
+                                widths.clear();
+                                widths.extend(
+                                    bounds.iter().map(|bounds| f32::from(bounds.size.width)),
+                                );
+                            })
+                            .children(tabs),
+                    )
             }
             Mode::Search => div().flex().flex_1().h_full().items_center().child(
                 div()

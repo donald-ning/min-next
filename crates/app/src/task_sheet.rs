@@ -9,6 +9,8 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, div, px, rgb};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 impl Shell {
     /// Min's task overlay (`js/taskOverlay/*`, `css/taskOverlay.css`): full-window
@@ -145,9 +147,12 @@ impl Shell {
             );
 
             let task_id = task.id;
+            // Row widths for this task, measured from the row column at prepaint.
+            let row_widths = Rc::new(RefCell::new(Vec::new()));
             let mut rows: Vec<AnyElement> = Vec::new();
             if !task.collapsed {
                 for (tab_index, tab) in visible_tabs {
+                    let row_widths = row_widths.clone();
                     let title = if tab.title.is_empty() {
                         tab.url.clone()
                     } else {
@@ -181,7 +186,8 @@ impl Shell {
                                 },
                                 move |dragged: &DraggedTab, _offset, _window, cx| {
                                     let title = dragged.title.clone();
-                                    cx.new(|_| DragGhost { title })
+                                    let width = row_widths.borrow().get(tab_index).copied();
+                                    cx.new(move |_| DragGhost { title, width })
                                 },
                             )
                             .child(
@@ -222,7 +228,19 @@ impl Shell {
                     .flex_col()
                     .pt(px(6.))
                     .child(header)
-                    .children(rows)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .on_children_prepainted(move |bounds, _window, _cx| {
+                                let mut widths = row_widths.borrow_mut();
+                                widths.clear();
+                                widths.extend(
+                                    bounds.iter().map(|bounds| f32::from(bounds.size.width)),
+                                );
+                            })
+                            .children(rows),
+                    )
                     .on_drop(
                         cx.listener(move |shell, dragged: &DraggedTab, _window, cx| {
                             shell.move_tab_across(dragged.task, dragged.from, task_id, None, cx)

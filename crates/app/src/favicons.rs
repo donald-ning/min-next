@@ -34,10 +34,7 @@ impl Shell {
         let Some(origin) = page_origin(&page) else {
             return;
         };
-        if self.favicons.contains_key(&origin)
-            || self.favicon_pending.contains(&origin)
-            || self.favicon_missing.contains(&origin)
-        {
+        if self.favicons.contains_key(&origin) || self.favicon_pending.contains(&origin) {
             return;
         }
         // An empty list can precede the real icon on the same page; leave the
@@ -46,12 +43,23 @@ impl Shell {
             return;
         };
         let Some(icon_url) = resolve_icon_url(&page, &icon) else {
-            self.favicon_missing.insert(origin);
+            self.favicon_failed.insert(origin, icon);
             return;
         };
+        // Retry only when the page offers a different icon URL; otherwise a
+        // broken icon would be fetched on every load.
+        if self
+            .favicon_failed
+            .get(&origin)
+            .is_some_and(|failed| failed == &icon_url)
+        {
+            return;
+        }
+        self.favicon_failed.remove(&origin);
 
         self.favicon_pending.insert(origin.clone());
         let key = origin;
+        let failed_url = icon_url.clone();
         cx.spawn(async move |this, cx| {
             let image = cx
                 .background_executor()
@@ -62,10 +70,11 @@ impl Shell {
                 match image {
                     Some(image) => {
                         tracing::debug!("favicon: loaded {key}");
+                        shell.favicon_failed.remove(&key);
                         shell.favicons.insert(key, image);
                     }
                     None => {
-                        shell.favicon_missing.insert(key);
+                        shell.favicon_failed.insert(key, failed_url);
                     }
                 }
                 cx.notify();

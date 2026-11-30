@@ -1,8 +1,14 @@
 //! CEF handlers: find-in-page, the password channel, downloads, load state and
 //! display metadata.
 
+// Objective-C/FFI boundary: every `unsafe` block carries a SAFETY note for
+// the pointer and selector contract it relies on.
+#![allow(unsafe_code)]
+
+use super::password_channel::browser_router;
 use super::{push_event, tab_for, update_state};
 use crate::{BrowserEvent, DownloadEvent};
+use cef::wrapper::message_router::MessageRouterBrowserSideHandlerCallbacks;
 use cef::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -169,6 +175,7 @@ wrap_request_handler! {
             error_code: i32,
             _error_string: Option<&CefString>,
         ) {
+            browser_router().on_render_process_terminated(browser.as_deref().cloned());
             let Some(tab_id) = browser.and_then(tab_for) else {
                 return;
             };
@@ -186,28 +193,17 @@ wrap_request_handler! {
             &self,
             browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
+            _request: Option<&mut Request>,
             _user_gesture: i32,
             _is_redirect: i32,
         ) -> i32 {
-            let Some(request) = request else {
-                return 0;
-            };
-            let url = userfree_string(request.url());
-            // A normal https navigation so Chromium does not treat it as an
-            // external protocol (which needs a user gesture); cancelled here.
-            if !url.starts_with("https://minnextpass.invalid/") {
-                return 0;
-            }
-            let frame_url = frame
-                .map(|frame| userfree_string(frame.url()))
-                .unwrap_or_default();
-            push_event(BrowserEvent::CustomUrl {
-                tab_id: browser.and_then(tab_for),
-                frame_url,
-                url,
-            });
-            1
+            // Navigation is always allowed; the router cancels password queries
+            // whose frame is about to be replaced.
+            browser_router().on_before_browse(
+                browser.as_deref().cloned(),
+                frame.as_deref().cloned(),
+            );
+            0
         }
     }
 }
@@ -339,7 +335,8 @@ fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
 wrap_life_span_handler! {
     pub(super) struct CefLifeSpanHandler;
     impl LifeSpanHandler {
-        fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            browser_router().on_before_close(browser.as_deref().cloned());
             1
         }
 
@@ -363,7 +360,7 @@ wrap_life_span_handler! {
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
             _user_gesture: ::std::os::raw::c_int,
-            _popup_features: Option<&PopupFeatures>,
+            popup_features: Option<&PopupFeatures>,
             _window_info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
@@ -393,7 +390,13 @@ wrap_life_span_handler! {
             push_event(BrowserEvent::WindowOpen {
                 tab_id,
                 url,
-                features: String::new(),
+                // Non-empty marks a scripted popup; plain link clicks have no
+                // feature set. The host uses this only to distinguish the two.
+                features: if popup_features.is_some() {
+                    "scripted".to_string()
+                } else {
+                    String::new()
+                },
                 disposition,
             });
             // Non-zero cancels the popup; the host opens a tab instead.
@@ -455,12 +458,20 @@ wrap_load_handler! {
             });
         }
 
+        /// CEF reports every frame here; only the main frame defines the tab's
+        /// load, so subframe loads must not clear loading or record a visit.
         fn on_load_end(
             &self,
             browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             _http_status_code: i32,
         ) {
+            let Some(frame) = frame else {
+                return;
+            };
+            if frame.is_main() == 0 {
+                return;
+            }
             let Some(tab_id) = browser.and_then(tab_for) else {
                 return;
             };
@@ -468,14 +479,26 @@ wrap_load_handler! {
             push_event(BrowserEvent::LoadFinished { tab_id });
         }
 
+        /// Per-frame too: a broken iframe is not a broken page.
         fn on_load_error(
             &self,
             browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             error_code: Errorcode,
             error_text: Option<&CefString>,
             failed_url: Option<&CefString>,
         ) {
+            let Some(frame) = frame else {
+                return;
+            };
+            if frame.is_main() == 0 {
+                return;
+            }
+            // A stopped, superseded or download navigation is not a page
+            // failure; Chromium shows no error page for it either.
+            if error_code == Errorcode::ABORTED {
+                return;
+            }
             let Some(tab_id) = browser.and_then(tab_for) else {
                 return;
             };
@@ -494,12 +517,19 @@ wrap_load_handler! {
 wrap_display_handler! {
     pub(super) struct CefDisplayHandler;
     impl DisplayHandler {
+        /// Per-frame: an iframe navigation must not overwrite the tab's URL.
         fn on_address_change(
             &self,
             browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
+            let Some(frame) = frame else {
+                return;
+            };
+            if frame.is_main() == 0 {
+                return;
+            }
             let Some(tab_id) = browser.and_then(tab_for) else {
                 return;
             };
@@ -545,12 +575,20 @@ wrap_display_handler! {
             if let Some(list) = icon_urls {
                 let list: *mut sys::_cef_string_list_t = (&mut *list).into();
                 if !list.is_null() {
+                    // SAFETY: `list` is the non-null cef_string_list_t CEF
+                    // passed to this handler; size only reads it.
                     let count = unsafe { sys::cef_string_list_size(list) };
                     for index in 0..count {
+                        // SAFETY: a zeroed cef_string_t is CEF's empty-string
+                        // representation and is filled by the call below.
                         let mut raw: sys::cef_string_t = unsafe { std::mem::zeroed() };
+                        // SAFETY: `list` is live, `index < count`, and `raw` is a
+                        // zeroed out-parameter CEF owns and fills.
                         if unsafe { sys::cef_string_list_value(list, index, &mut raw) } != 0 {
                             let value = CefStringUtf16::from(raw).to_string();
                             // The list copies the string; free that copy.
+                            // SAFETY: `raw` was filled by CEF and owns its
+                            // UTF-16 allocation; this releases it exactly once.
                             unsafe { sys::cef_string_utf16_clear(&mut raw) };
                             if !value.trim().is_empty() {
                                 urls.push(value);

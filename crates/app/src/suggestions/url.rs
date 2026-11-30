@@ -26,10 +26,10 @@ pub fn normalize_with(input: &str, engine: SearchEngine) -> String {
     }
     if is_url(text) {
         // Min prefers HTTPS over HTTP when the domain is in its upgrade list.
-        if let Some(rest) = text.strip_prefix("http://") {
-            if https_upgradable(&domain_of(rest)) {
-                return format!("https://{rest}");
-            }
+        if let Some(rest) = text.strip_prefix("http://")
+            && https_upgradable(&domain_of(rest))
+        {
+            return format!("https://{rest}");
         }
         return text.into();
     }

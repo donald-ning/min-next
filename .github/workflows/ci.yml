@@ -15,12 +15,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       # One source of truth with local development: the 750-line guard,
-      # fmt --check, cargo check and cargo test.
+      # fmt --check, cargo check, clippy (warnings denied) and cargo test.
       - name: Verify
         run: ./scripts/verify-m0.sh
+
+  cef-clippy:
+    # The CEF backend is feature-gated, so the mock build's clippy never sees
+    # it. cef-dll-sys downloads the pinned CEF archive into OUT_DIR when
+    # CEF_PATH is unset; the rust cache keeps it across runs.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy (CEF backend)
+        run: cargo clippy -p min-next-app -p browser-engine --features cef --all-targets -- -D warnings
 
   windows:
     # Early signal only. The mock engine and storage build on Windows, but the

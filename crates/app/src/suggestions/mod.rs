@@ -18,9 +18,11 @@ pub use bangs::{
     CustomBangPlugin, bang_autocomplete, parse_tags, resolve_bang,
 };
 pub use calculator::CalculatorPlugin;
-pub use places::{PlaceView, parse_place_view, parse_tag_filter, place_rows};
+pub use places::{PlaceRow, PlaceView, parse_place_view, parse_tag_filter, place_rows};
 pub use plugins::{BookmarkPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin, TopSitesPlugin};
-pub use url::{complete, normalize as normalize_location, normalize_with};
+#[cfg(test)]
+pub use url::normalize as normalize_location;
+pub use url::{complete, normalize_with};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {

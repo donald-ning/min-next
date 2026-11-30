@@ -4,6 +4,10 @@
 //! macOS (`WasHidden`/`WasResized` are windowless-only), so the engine talks to
 //! the NSView returned by `BrowserHost::window_handle` directly.
 
+// Objective-C/FFI boundary: every `unsafe` block carries a SAFETY note for
+// the pointer and selector contract it relies on.
+#![allow(unsafe_code)]
+
 use crate::ViewRect;
 use objc2::runtime::{AnyObject, Bool};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -13,6 +17,8 @@ fn view(handle: *mut c_void) -> Option<&'static AnyObject> {
     if handle.is_null() {
         return None;
     }
+    // SAFETY: `handle` is CEF's live NSView* for this browser; callers keep the
+    // browser (and therefore the view) alive, and we only form a shared ref.
     Some(unsafe { &*handle.cast::<AnyObject>() })
 }
 
@@ -20,6 +26,7 @@ pub(super) fn set_hidden(handle: *mut c_void, hidden: bool) {
     let Some(view) = view(handle) else {
         return;
     };
+    // SAFETY: `view` is CEF's live NSView and `setHidden:` takes a BOOL.
     unsafe {
         let _: () = objc2::msg_send![view, setHidden: Bool::new(hidden)];
     }
@@ -31,6 +38,8 @@ pub(super) fn make_first_responder(handle: *mut c_void) -> bool {
     let Some(view) = view(handle) else {
         return false;
     };
+    // SAFETY: `view` is a live NSView; `window` and `makeFirstResponder:` are
+    // AppKit selectors returning an id and a BOOL respectively.
     unsafe {
         let window: *mut AnyObject = objc2::msg_send![view, window];
         if window.is_null() {
@@ -47,6 +56,8 @@ pub(super) fn send_to_back(handle: *mut c_void) {
     let Some(view) = view(handle) else {
         return;
     };
+    // SAFETY: `view` is a live NSView; re-adding it to its own superview with
+    // NSWindowBelow (-1) is AppKit's documented sibling reorder.
     unsafe {
         let superview: *mut AnyObject = objc2::msg_send![view, superview];
         if !superview.is_null() {
@@ -71,6 +82,8 @@ pub(super) fn force_redraw(handle: *mut c_void) {
     let Some(view) = view(handle) else {
         return;
     };
+    // SAFETY: `view` is a live NSView; its `layer` may be nil (checked) and
+    // `setNeedsDisplay` exists on both NSView and CALayer.
     unsafe {
         let _: () = objc2::msg_send![view, setNeedsDisplay: Bool::new(true)];
         let layer: *mut AnyObject = objc2::msg_send![view, layer];
@@ -94,6 +107,7 @@ pub(super) fn set_frame(handle: *mut c_void, bounds: ViewRect) {
             height: bounds.height.max(1) as f64,
         },
     };
+    // SAFETY: `view` is a live NSView and `setFrame:` takes a CGRect by value.
     unsafe {
         let _: () = objc2::msg_send![view, setFrame: frame];
     }
@@ -106,6 +120,8 @@ pub(super) fn enable_autoresize(handle: *mut c_void) {
         return;
     };
     let mask: usize = 2 | 16;
+    // SAFETY: `view` is a live NSView and `setAutoresizingMask:` takes an
+    // NSUInteger bitmask.
     unsafe {
         let _: () = objc2::msg_send![view, setAutoresizingMask: mask];
     }

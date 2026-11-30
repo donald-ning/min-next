@@ -1,11 +1,11 @@
 //! SQLite storage for Min-Next.
 //!
-//! Schema v1 keeps a deduplicated visit history keyed by URL. Full-text search
-//! (FTS5) and bookmarks/settings land in later migrations; the suggestion query
-//! here is a LIKE-based prefix/contains match that mirrors what the search panel
-//! needs today.
+//! Schema v10 keeps a deduplicated visit history with an FTS5 index, the
+//! task/tab workspace, bookmarks with JSON tags, saved-password metadata
+//! (secrets live in the Keychain) and settings. Suggestions use FTS5 with a
+//! LIKE fallback for punctuation and partial words.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use schema::{bookmark_entry, escape_like, fts_match_query, migrate, now_epoch};
 use std::path::Path;
 use thiserror::Error;
@@ -93,12 +93,32 @@ pub struct Storage {
     conn: Connection,
 }
 
+/// Removes rows of `table` whose ids are not in `ids`; the table name is a
+/// literal supplied by the caller, never user input.
+fn delete_missing(
+    transaction: &rusqlite::Transaction<'_>,
+    table: &str,
+    ids: &[i64],
+) -> rusqlite::Result<()> {
+    if ids.is_empty() {
+        transaction.execute(&format!("DELETE FROM {table}"), [])?;
+        return Ok(());
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    transaction.execute(
+        &format!("DELETE FROM {table} WHERE id NOT IN ({placeholders})"),
+        params_from_iter(ids.iter()),
+    )?;
+    Ok(())
+}
+
 impl Storage {
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let mut conn = Connection::open(path)?;
+        schema::install_functions(&conn)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         migrate(&mut conn)?;
         Ok(Self { conn })
@@ -106,6 +126,7 @@ impl Storage {
 
     pub fn open_in_memory() -> Result<Self, StorageError> {
         let mut conn = Connection::open_in_memory()?;
+        schema::install_functions(&conn)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         migrate(&mut conn)?;
         Ok(Self { conn })
@@ -271,16 +292,21 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    /// Replaces the persisted task workspace (tasks, ordered tabs, selection).
+    /// Persists the task workspace. Rows are upserted and rows the workspace
+    /// no longer contains are deleted, so a title or URL change does not rewrite
+    /// the whole tree.
     pub fn save_workspace(&mut self, workspace: &Workspace) -> Result<(), StorageError> {
         let transaction = self.conn.transaction()?;
-        transaction.execute("DELETE FROM closed_tabs", [])?;
-        transaction.execute("DELETE FROM tabs", [])?;
-        transaction.execute("DELETE FROM tasks", [])?;
         for (position, task) in workspace.tasks.iter().enumerate() {
             transaction.execute(
                 "INSERT INTO tasks (id, name, position, active_tab_id, collapsed, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                     name = excluded.name,
+                     position = excluded.position,
+                     active_tab_id = excluded.active_tab_id,
+                     collapsed = excluded.collapsed,
+                     created_at = excluded.created_at",
                 params![
                     task.id as i64,
                     task.name,
@@ -292,7 +318,15 @@ impl Storage {
             )?;
             for (tab_position, tab) in task.tabs.iter().enumerate() {
                 transaction.execute(
-                    "INSERT INTO tabs (id, task_id, url, title, position, private, last_activity) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO tabs (id, task_id, url, title, position, private, last_activity)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(id) DO UPDATE SET
+                         task_id = excluded.task_id,
+                         url = excluded.url,
+                         title = excluded.title,
+                         position = excluded.position,
+                         private = excluded.private,
+                         last_activity = excluded.last_activity",
                     params![
                         tab.id as i64,
                         task.id as i64,
@@ -304,6 +338,10 @@ impl Storage {
                     ],
                 )?;
             }
+            transaction.execute(
+                "DELETE FROM closed_tabs WHERE task_id = ?1",
+                params![task.id as i64],
+            )?;
             for (position, closed) in task.closed.iter().enumerate() {
                 transaction.execute(
                     "INSERT INTO closed_tabs (task_id, url, title, position) VALUES (?1, ?2, ?3, ?4)",
@@ -311,6 +349,16 @@ impl Storage {
                 )?;
             }
         }
+
+        let task_ids: Vec<i64> = workspace.tasks.iter().map(|task| task.id as i64).collect();
+        let tab_ids: Vec<i64> = workspace
+            .tasks
+            .iter()
+            .flat_map(|task| task.tabs.iter().map(|tab| tab.id as i64))
+            .collect();
+        delete_missing(&transaction, "tabs", &tab_ids)?;
+        delete_missing(&transaction, "tasks", &task_ids)?;
+
         match workspace.selected_task_id {
             Some(selected) => {
                 transaction.execute(
@@ -347,25 +395,32 @@ impl Storage {
         }
 
         let mut tab_statement = self.conn.prepare(
-            "SELECT id, url, title, private, last_activity FROM tabs WHERE task_id = ?1 ORDER BY position ASC",
+            "SELECT id, task_id, url, title, private, last_activity FROM tabs
+             ORDER BY task_id ASC, position ASC",
         )?;
+        let mut tabs_by_task: std::collections::BTreeMap<i64, Vec<WorkspaceTab>> =
+            std::collections::BTreeMap::new();
+        for row in tab_statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(1)?,
+                WorkspaceTab {
+                    id: row.get::<_, i64>(0)? as u64,
+                    url: row.get(2)?,
+                    title: row.get(3)?,
+                    private: row.get::<_, i64>(4)? != 0,
+                    last_activity: row.get(5)?,
+                },
+            ))
+        })? {
+            let (task_id, tab) = row?;
+            tabs_by_task.entry(task_id).or_default().push(tab);
+        }
         let mut tasks = Vec::with_capacity(task_rows.len());
         for (id, name, active_tab_id, collapsed, created_at) in task_rows {
-            let tabs: Vec<WorkspaceTab> = tab_statement
-                .query_map(params![id], |row| {
-                    Ok(WorkspaceTab {
-                        id: row.get::<_, i64>(0)? as u64,
-                        url: row.get(1)?,
-                        title: row.get(2)?,
-                        private: row.get::<_, i64>(3)? != 0,
-                        last_activity: row.get(4)?,
-                    })
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
             tasks.push(WorkspaceTask {
                 id: id as u64,
                 name,
-                tabs,
+                tabs: tabs_by_task.remove(&id).unwrap_or_default(),
                 active_tab_id: active_tab_id.map(|value| value as u64),
                 collapsed,
                 created_at,
@@ -557,9 +612,9 @@ impl Storage {
             .map_err(Into::into)
     }
 
-    /// Min's `!bookmarks` view: bookmarks newest first, optionally filtered.
     /// Min's `!bookmarks` view: newest first, filtered by text and `#tag`
-    /// prefixes (every tag must match one of the bookmark's tags).
+    /// prefixes (every tag must match one of the bookmark's tags, and the
+    /// limit applies after filtering).
     pub fn list_bookmarks(
         &self,
         query: &str,
@@ -567,44 +622,35 @@ impl Storage {
         limit: usize,
     ) -> Result<Vec<BookmarkEntry>, StorageError> {
         let query = query.trim();
-        let mut statement = if query.is_empty() {
-            self.conn.prepare(
-                "SELECT url, title, created_at, tags FROM bookmarks ORDER BY created_at DESC, id DESC LIMIT ?1",
-            )?
-        } else {
-            self.conn.prepare(
-                r#"
-                SELECT url, title, created_at, tags FROM bookmarks
-                WHERE url LIKE ?1 ESCAPE '\' OR title LIKE ?1 ESCAPE '\'
-                ORDER BY created_at DESC, id DESC
-                LIMIT ?2
-                "#,
-            )?
-        };
         let limit = limit.max(1);
-        // Tag filtering happens in Rust, so fetch a generous candidate window.
-        let fetch = limit.saturating_mul(50).max(500) as i64;
-        let mut rows = if query.is_empty() {
-            statement
-                .query_map(params![fetch], |row| bookmark_entry(row))?
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            let contains = format!("%{}%", escape_like(query));
-            statement
-                .query_map(params![contains, fetch], |row| bookmark_entry(row))?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        if !tags.is_empty() {
-            rows.retain(|bookmark| {
-                tags.iter().all(|tag| {
-                    bookmark
-                        .tags
-                        .iter()
-                        .any(|existing| existing.to_lowercase().starts_with(&tag.to_lowercase()))
-                })
-            });
+        let mut conditions: Vec<String> = Vec::new();
+        let mut values: Vec<Value> = Vec::new();
+        if !query.is_empty() {
+            values.push(Value::Text(format!("%{}%", escape_like(query))));
+            let index = values.len();
+            conditions.push(format!(
+                "(url LIKE ?{index} ESCAPE '\\' OR title LIKE ?{index} ESCAPE '\\')"
+            ));
         }
-        rows.truncate(limit);
+        for tag in tags {
+            values.push(Value::Text(tag.clone()));
+            conditions.push(format!("tag_has_prefix(tags, ?{})", values.len()));
+        }
+        let mut sql = String::from("SELECT url, title, created_at, tags FROM bookmarks");
+        if !conditions.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+        }
+        values.push(Value::Integer(limit as i64));
+        sql.push_str(&format!(
+            " ORDER BY created_at DESC, id DESC LIMIT ?{}",
+            values.len()
+        ));
+
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement
+            .query_map(params_from_iter(values), bookmark_entry)?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 

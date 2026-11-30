@@ -29,23 +29,11 @@ impl Shell {
         }
         tracing::info!("reader: injecting into tab {tab} ({url})");
         self.reader_tabs.insert(tab);
-        self.commands.borrow_mut().push(Command::ExecuteScript {
+        self.commands.push(Command::ExecuteScript {
             tab,
             code: SCRIPT.to_string(),
         });
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn script_marks_its_log_lines() {
-        let script = super::SCRIPT;
-        assert!(script.contains("var LOG = 'min-next-reader'"));
-        assert!(script.contains("': ok chars='"));
-        assert!(script.contains("querySelectorAll('p,pre,blockquote,li')"));
-        assert!(script.contains("data-min-reader"));
     }
 }
 
@@ -135,3 +123,15 @@ pub(crate) const SCRIPT: &str = r#"
   }
 })();
 "#;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn script_marks_its_log_lines() {
+        let script = super::SCRIPT;
+        assert!(script.contains("var LOG = 'min-next-reader'"));
+        assert!(script.contains("': ok chars='"));
+        assert!(script.contains("querySelectorAll('p,pre,blockquote,li')"));
+        assert!(script.contains("data-min-reader"));
+    }
+}

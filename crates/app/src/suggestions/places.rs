@@ -65,17 +65,6 @@ pub fn parse_tag_filter(text: &str) -> (String, Vec<String>) {
     (words.join(" "), tags)
 }
 
-/// Every filter must match one of the item's tags by prefix (Min's
-/// `itemMatchesTags`).
-#[cfg(test)]
-pub fn item_matches_tags(item_tags: &[String], filters: &[String]) -> bool {
-    filters.iter().all(|filter| {
-        item_tags
-            .iter()
-            .any(|tag| tag.to_lowercase().starts_with(&filter.to_lowercase()))
-    })
-}
-
 /// Builds the `!history` / `!bookmarks` list with date headings inserted
 /// whenever the relative date changes (entries are newest first).
 pub fn place_rows(

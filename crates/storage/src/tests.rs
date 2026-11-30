@@ -218,6 +218,53 @@ fn workspace_save_replaces_previous() {
 }
 
 #[test]
+fn workspace_save_drops_removed_rows() {
+    fn tab(id: u64, url: &str) -> WorkspaceTab {
+        WorkspaceTab {
+            id,
+            url: url.into(),
+            title: url.into(),
+            private: false,
+            last_activity: 0,
+        }
+    }
+    let mut storage = Storage::open_in_memory().unwrap();
+    let mut workspace = Workspace {
+        tasks: vec![
+            WorkspaceTask {
+                id: 1,
+                name: "One".into(),
+                tabs: vec![tab(1, "https://a.example/"), tab(2, "https://b.example/")],
+                active_tab_id: Some(2),
+                collapsed: false,
+                created_at: 1,
+                closed: Vec::new(),
+            },
+            WorkspaceTask {
+                id: 2,
+                name: "Two".into(),
+                tabs: vec![tab(3, "https://c.example/")],
+                active_tab_id: Some(3),
+                collapsed: false,
+                created_at: 2,
+                closed: Vec::new(),
+            },
+        ],
+        selected_task_id: Some(2),
+    };
+    storage.save_workspace(&workspace).unwrap();
+
+    workspace.tasks.truncate(1);
+    workspace.tasks[0].name = "Renamed".into();
+    workspace.tasks[0].tabs.truncate(1);
+    workspace.tasks[0].active_tab_id = Some(1);
+    workspace.selected_task_id = Some(1);
+    storage.save_workspace(&workspace).unwrap();
+
+    assert_eq!(storage.load_workspace().unwrap().unwrap(), workspace);
+}
+
+#[test]
 fn settings_and_history_clearing() {
     let storage = Storage::open_in_memory().unwrap();
     assert_eq!(storage.get_setting("record_history").unwrap(), None);
@@ -316,6 +363,30 @@ fn bookmark_view_lists_newest_first() {
     let filtered = storage.list_bookmarks("alpha", &[], 10).unwrap();
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].url, "https://a.example/");
+}
+
+/// Tag filtering used to run over a fixed "recent" candidate window, so a
+/// matching bookmark older than that window disappeared. The tagged row here
+/// is the oldest of 601, well outside the old 500-row window.
+#[test]
+fn tag_filter_finds_matches_outside_the_recent_window() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .add_bookmark("https://old.example/", "Old", &["deep".into()])
+        .unwrap();
+    for index in 0..600 {
+        storage
+            .add_bookmark(
+                &format!("https://new{index}.example/"),
+                &format!("New {index}"),
+                &[],
+            )
+            .unwrap();
+    }
+
+    let found = storage.list_bookmarks("", &["deep".into()], 10).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, "https://old.example/");
 }
 
 #[test]

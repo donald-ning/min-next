@@ -73,17 +73,15 @@ impl Shell {
             (insert_at, replaced)
         };
         if let Some(old) = replaced {
-            self.commands.borrow_mut().push(Command::Close { tab: old });
+            self.commands.push(Command::Close { tab: old });
         }
         if focus {
-            self.commands
-                .borrow_mut()
-                .push(Command::Activate { tab: id });
+            self.commands.push(Command::Activate { tab: id });
         }
         // A blank tab shows the new-tab page; navigating it to about:blank
         // would abort whatever the view is already loading.
         if let Some(url) = url {
-            self.commands.borrow_mut().push(Command::Navigate {
+            self.commands.push(Command::Navigate {
                 tab: id,
                 url: url.to_string(),
             });
@@ -131,7 +129,7 @@ impl Shell {
         }
         let ids: Vec<_> = self.tabs().iter().map(|tab| tab.id).collect();
         for id in ids {
-            self.commands.borrow_mut().push(Command::Close { tab: id });
+            self.commands.push(Command::Close { tab: id });
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
@@ -139,9 +137,7 @@ impl Shell {
         task.tabs.clear();
         task.tabs.push(TabInfo::new(id, ""));
         task.active = 0;
-        self.commands
-            .borrow_mut()
-            .push(Command::Activate { tab: id });
+        self.commands.push(Command::Activate { tab: id });
         self.mode = Mode::Search;
         self.query.clear();
         self.overlay = false;
@@ -195,7 +191,7 @@ impl Shell {
             task.active = index;
             task.tabs[index].last_activity = now;
             let tab = task.tabs[index].id;
-            self.commands.borrow_mut().push(Command::Activate { tab });
+            self.commands.push(Command::Activate { tab });
         }
         let url = self.active_tab().url.clone();
         if url.is_empty() || url == "about:blank" {
@@ -215,7 +211,7 @@ impl Shell {
         let factor = zoom_step(self.task().tabs[index].zoom, delta);
         self.task_mut().tabs[index].zoom = factor;
         self.zoom_hint = Some((factor, std::time::Instant::now()));
-        self.commands.borrow_mut().push(Command::Zoom {
+        self.commands.push(Command::Zoom {
             tab,
             level: zoom_level(factor),
         });
@@ -227,9 +223,7 @@ impl Shell {
         let tab = self.tabs()[index].id;
         self.task_mut().tabs[index].zoom = 1.0;
         self.zoom_hint = Some((1.0, std::time::Instant::now()));
-        self.commands
-            .borrow_mut()
-            .push(Command::Zoom { tab, level: 0.0 });
+        self.commands.push(Command::Zoom { tab, level: 0.0 });
         cx.notify();
     }
 
@@ -250,7 +244,7 @@ impl Shell {
                 task.closed.remove(0);
             }
         }
-        self.commands.borrow_mut().push(Command::Close { tab });
+        self.commands.push(Command::Close { tab });
         if self.tabs().is_empty() {
             if self.tasks.len() > 1 {
                 self.tasks.remove(self.selected);
@@ -258,9 +252,7 @@ impl Shell {
                 let next = self.active_index();
                 self.task_mut().tabs[next].last_activity = now_epoch();
                 let active = self.task_mut().tabs[next].id;
-                self.commands
-                    .borrow_mut()
-                    .push(Command::Activate { tab: active });
+                self.commands.push(Command::Activate { tab: active });
                 let url = self.active_tab().url.clone();
                 self.set_input(window, cx, &url);
                 cx.notify();
@@ -276,16 +268,13 @@ impl Shell {
         }
         task.tabs[task.active].last_activity = now;
         let active = self.active_tab().id;
-        self.commands
-            .borrow_mut()
-            .push(Command::Activate { tab: active });
+        self.commands.push(Command::Activate { tab: active });
         let url = self.active_tab().url.clone();
         self.set_input(window, cx, &url);
         cx.notify();
     }
 
     /// Reorder tabs (Min dragula drop handler): keeps the active tab selected.
-
     pub(crate) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         let task = self.task_mut();
         if from >= task.tabs.len() || to >= task.tabs.len() || from == to {
@@ -311,7 +300,6 @@ impl Shell {
 
     /// Moves a tab from one task to another (Min drag-between-task containers).
     /// The tab is appended to the destination; an emptied source keeps a new tab.
-
     pub(crate) fn move_tab_across(
         &mut self,
         from_task_id: TaskId,
@@ -382,9 +370,7 @@ impl Shell {
             // selection changes.
             let source = &self.tasks[from_pos];
             let new_active = source.tabs[source.active].id;
-            self.commands
-                .borrow_mut()
-                .push(Command::Activate { tab: new_active });
+            self.commands.push(Command::Activate { tab: new_active });
         }
         cx.notify();
     }
@@ -398,7 +384,6 @@ impl Shell {
 
     /// Min closes a tab when its wheel scrolls down past ~65 px (no modifiers,
     /// 900 ms debounce) — `js/navbar/tabBar.js`.
-
     pub(crate) fn maybe_wheel_close(
         &mut self,
         index: usize,
@@ -422,10 +407,10 @@ impl Shell {
             return;
         }
         let now = std::time::Instant::now();
-        if let Some(last) = self.last_wheel_close {
-            if now.duration_since(last).as_millis() < 900 {
-                return;
-            }
+        if let Some(last) = self.last_wheel_close
+            && now.duration_since(last).as_millis() < 900
+        {
+            return;
         }
         self.last_wheel_close = Some(now);
         self.close_tab(index, window, cx);
@@ -467,7 +452,6 @@ impl Shell {
     }
 
     /// Min's restoreTab: pop the closed-tab history and reopen it inactive-free.
-
     pub(crate) fn restore_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.blocked_in_focus(cx) {
             return;
@@ -484,10 +468,8 @@ impl Shell {
         let task = self.task_mut();
         task.tabs.push(tab);
         task.active = task.tabs.len() - 1;
-        self.commands
-            .borrow_mut()
-            .push(Command::Activate { tab: id });
-        self.commands.borrow_mut().push(Command::Navigate {
+        self.commands.push(Command::Activate { tab: id });
+        self.commands.push(Command::Navigate {
             tab: id,
             url: url.clone(),
         });

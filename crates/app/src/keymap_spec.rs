@@ -7,6 +7,7 @@ use crate::*;
 
 macro_rules! keymap {
     ($($key:literal => $action:path),* $(,)?) => {
+        #[cfg(test)]
         pub(crate) const KEYMAP: &[(&str, &str)] =
             &[$(($key, stringify!($action))),*];
 
@@ -87,7 +88,8 @@ keymap! {
     "cmd-[" => PrevTask,
 }
 
-/// Min `keyMap.js` defaults.
+/// Min `keyMap.js` defaults, checked by the audit tests.
+#[cfg(test)]
 const MIN_DEFAULT: &[(&str, &[&str])] = &[
     ("quitMin", &["mod+q"]),
     ("addTab", &["mod+t"]),
@@ -143,6 +145,7 @@ const MIN_DEFAULT: &[(&str, &[&str])] = &[
 ];
 
 /// Shortcuts registered by `defaultKeybindings.js` outside `keyMap.js`.
+#[cfg(test)]
 const MIN_DYNAMIC: &[(&str, &[&str])] = &[
     ("stop", &["esc"]),
     ("selectTab1", &["mod+1"]),

@@ -4,6 +4,10 @@
 //! driven through the Objective-C runtime. The panel copies a completed
 //! download to the chosen path; the original stays in `~/Downloads`.
 
+// Objective-C/FFI boundary: every `unsafe` block carries a SAFETY note for
+// the pointer and selector contract it relies on.
+#![allow(unsafe_code)]
+
 /// Shows a save panel for `source` (suggested name `name`) and copies the file
 /// there. Returns the destination, or `None` when cancelled or the copy failed.
 pub(crate) fn save_copy(source: &str, name: &str) -> Option<String> {
@@ -31,6 +35,10 @@ fn pick_destination(name: &str) -> Option<String> {
     use objc2::runtime::{AnyClass, AnyObject};
     use std::ffi::{CStr, CString};
 
+    // SAFETY: the classes are AppKit singletons, every selector below matches
+    // its declared signature, and each returned pointer is null-checked before
+    // use; `CStr::from_ptr` reads a NUL-terminated UTF-8 string owned by the
+    // returned NSURL for the duration of this call.
     unsafe {
         let panel_class = AnyClass::get(c"NSSavePanel")?;
         let string_class = AnyClass::get(c"NSString")?;
