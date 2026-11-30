@@ -29,6 +29,26 @@ pub(crate) fn save_copy(source: &str, name: &str) -> Option<String> {
     }
 }
 
+/// Shows a save panel and writes `text` to the chosen path.
+pub(crate) fn save_text(text: &str, name: &str) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let destination = pick_destination(name)?;
+        match std::fs::write(&destination, text) {
+            Ok(()) => Some(destination),
+            Err(error) => {
+                tracing::warn!("save panel: {destination}: {error}");
+                None
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (text, name);
+        None
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn pick_destination(name: &str) -> Option<String> {
     use objc2::msg_send;

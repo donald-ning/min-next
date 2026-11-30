@@ -63,6 +63,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - 标签栏源码复核（2026-11-29）：重新对照 `css/tabBar.css`、`js/navbar/tabBar.js`、`tabActivity.js`、`tabColor.js`、`tabEditor.js` 修正 FEATURES 第 1 节——标题 `substring(0,500)`、`nowrap` + 容器 `overflow:hidden` 硬裁切（无省略号）、激活 hover 显示域名而非完整 URL、标签内不渲染 favicon（favicon 只用于 navbar 站点配色与任务面板）、330 s 淡出、190 px 紧凑模式、`showDividerBetweenTabs`、`gu-mirror` 拖拽胶囊。实现同步：`tab_display_label` 加 500 字符上限与 Min 域名规则（单测覆盖两者），标签标题改回硬裁切，`DragGhost` 改为 32 px / 圆角 3 / 7 px 阴影；`cargo test -p min-next` 94 通过。
 - 拖拽幽灵宽度（2026-11-30）：标签条与任务面板标签行在 `on_children_prepainted` 中记录子元素布局宽度，`DragGhost` 按源盒宽度渲染并删除 240 px 上限，与 Min `gu-mirror` 保留源标签盒一致；Mock 运行日志确认单标签测得 `[901.0]`。
 - TDD 切片（标签条）：`min_rules::compact_tabs` 先测 190 px 边界；标签行改为横向滚动容器，紧凑模式标题 14 px。合成滚轮输入与视觉验收仍受环境限制。
+- TDD 切片（书签导入/导出）：先写 Netscape HTML 解析/导出测试（实体、单双引号、`TAGS`、畸形输入），再实现 `bookmark_io`；`!bookmarks` 面板新增 Import… / Export…，导入合并标签并刷新列表。文件面板点击未在无合成输入环境中验收。
 
 未验证：
 
@@ -88,7 +89,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - 密码：站点级忽略、System Passwords 深链已完成；Apple Passwords 凭据导入不可行（entitlement 限制）；仍缺编辑/查看、外部管理器、HTTP basic-auth。
 - 标签栏：横向滚动与 190 px 紧凑模式（标题 14 px）已接入（未人工验收）；关闭滑出动画、330 s 淡出、`showDividerBetweenTabs` 分隔线、站点主色染 navbar、原生 tooltip、内联标签编辑器、音频/阅读/权限图标未做。标签内 favicon/首字母是主动偏差（Min 不在标签内渲染页面图标）。
 - 建议面板：预览卡只在选中时出现；远程补全区分站点/搜索图标。
-- 书签：导入/导出、标签重命名与整组删除。
+- 书签：标签重命名与整组删除；导入/导出已完成（Netscape HTML，标签映射到 `TAGS`）。
 - 任务：移动或新建后 600 ms 提示。
 - 专注模式使用系统原生说明框；隐私/站点权限相关菜单。
 - 私密会话的持久化策略（当前仅运行期隔离）。

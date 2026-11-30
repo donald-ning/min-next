@@ -49,7 +49,7 @@
 | 远程补全 | 最多 3 条，本地结果 ≤3 时显示 | 同左；仅 DuckDuckGo | 部分 |
 | Bangs | 内置 + 自定义 + 频次排序 | 内置 `!w/!wiki/!gh/!npm/!crates/!yt/!mdn`，自定义 bang，频次排序 | 已复刻 |
 | 任务命令 bang | `!task` / `!movetotask` / `!closetask` / `!nametask` | 同左，含补全 | 已复刻 |
-| `!history` / `!bookmarks` | 相对日期分组、★、hover 删除、标签筛选 | 同左；最多 200 条，超出 420 px 在面板内滚动；长标题/URL 省略；无书签导入 | 部分（无导入/导出） |
+| `!history` / `!bookmarks` | 相对日期分组、★、hover 删除、标签筛选 | 同左；最多 200 条，超出 420 px 在面板内滚动；长标题/URL 省略；书签面板提供 Import… / Export…（Netscape HTML，标签写入 `TAGS`） | 部分（无标签重命名/整组删除） |
 | 搜索引擎 | 可配置 | DuckDuckGo / Google / Bing / Baidu，设置面板可选；非 DDG 时关闭即时答案/远程补全 | 已复刻 |
 
 ## 3. 任务（Tasks）
@@ -124,7 +124,7 @@ Min `keyMap.js` 的默认键位由 `keymap_spec` 统一绑定并逐条审计：�
 | 项目 | 状态 |
 | --- | --- |
 | 历史（URL 唯一、访问次数、FTS5 触发器同步） | 已复刻 |
-| 书签 + `#tag` 过滤/内联编辑 | 部分（无导入、无标签重命名/整组删除） |
+| 书签 + `#tag` 过滤/内联编辑；Netscape HTML 导入/导出 | 部分（无标签重命名/整组删除） |
 | 工作区恢复（任务、标签顺序、选中、关闭栈） | 已复刻 |
 | 设置持久化（记录历史开关、自定义 bang） | 部分（设置项很少） |
 | 密码元数据 + Keychain | 部分（仅主框架登录） |
@@ -137,7 +137,7 @@ Min `keyMap.js` 的默认键位由 `keymap_spec` 统一绑定并逐条审计：�
 - 站点主题色：用 active tab 的 favicon 主色给整条 navbar 染色（`siteTheme`，含夜间按小时调暗）。
 - 编辑模式页面占位层、阅读视图自动进入规则。
 - 隐私/站点权限设置、应用菜单中的相关项。
-- 书签导入/导出、标签重命名、整组删除。
+- 标签重命名、整组删除。
 - 截图、内容拦截等命令 bang。
 - Windows / Linux 构建与 CEF 集成。
 - CI。

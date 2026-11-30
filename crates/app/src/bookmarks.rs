@@ -118,6 +118,101 @@ impl Shell {
             .collect()
     }
 
+    /// Import/Export toolbar above the `!bookmarks` rows (Min has no
+    /// equivalent; this fills the bookmark-manager gap).
+    pub(crate) fn bookmark_transfer_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let import = div()
+            .id("bookmark-import")
+            .cursor_pointer()
+            .px(px(9.))
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .text_size(px(13.))
+            .bg(rgb(subtle_bg()))
+            .hover(|style| style.bg(rgb(subtle_hover())))
+            .on_click(cx.listener(|shell, _, _, cx| shell.import_bookmarks(cx)))
+            .child("Import…");
+        let export = div()
+            .id("bookmark-export")
+            .cursor_pointer()
+            .px(px(9.))
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .text_size(px(13.))
+            .bg(rgb(subtle_bg()))
+            .hover(|style| style.bg(rgb(subtle_hover())))
+            .on_click(cx.listener(|shell, _, _, cx| shell.export_bookmarks(cx)))
+            .child("Export…");
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(9.))
+            .py(px(6.))
+            .child(import)
+            .child(export)
+            .into_any_element()
+    }
+
+    /// Writes all bookmarks as Netscape bookmark HTML.
+    pub(crate) fn export_bookmarks(&mut self, cx: &mut Context<Self>) {
+        let Some(storage) = self.storage.as_ref() else {
+            return;
+        };
+        let Ok(rows) = storage.list_bookmarks("", &[], usize::MAX) else {
+            return;
+        };
+        let records: Vec<crate::bookmark_io::BookmarkRecord> = rows
+            .into_iter()
+            .map(|bookmark| crate::bookmark_io::BookmarkRecord {
+                url: bookmark.url,
+                title: bookmark.title,
+                tags: bookmark.tags,
+            })
+            .collect();
+        let html = crate::bookmark_io::export_netscape(&records);
+        match crate::save_panel::save_text(&html, "bookmarks.html") {
+            Some(path) => tracing::info!("bookmarks: exported {} entries to {path}", records.len()),
+            None => tracing::debug!("bookmarks: export cancelled"),
+        }
+        cx.notify();
+    }
+
+    /// Imports a Netscape bookmark HTML file, merging tags with existing rows.
+    pub(crate) fn import_bookmarks(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = crate::open_panel::pick_file() else {
+            return;
+        };
+        let html = match std::fs::read_to_string(&path) {
+            Ok(html) => html,
+            Err(error) => {
+                tracing::warn!("bookmarks: cannot read {path}: {error}");
+                return;
+            }
+        };
+        let records = crate::bookmark_io::parse_netscape(&html);
+        let Some(storage) = self.storage.as_ref() else {
+            return;
+        };
+        let mut imported = 0usize;
+        for record in &records {
+            if storage
+                .add_bookmark(&record.url, &record.title, &record.tags)
+                .is_ok()
+            {
+                imported += 1;
+            }
+        }
+        self.invalidate_places();
+        self.refresh_tag_options();
+        cx.notify();
+        tracing::info!("bookmarks: imported {imported} entries from {path}");
+    }
+
     /// Inline editor shown above the `!bookmarks` rows.
     pub(crate) fn bookmark_editor_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let edit = self.bookmark_edit.clone()?;

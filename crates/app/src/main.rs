@@ -14,6 +14,7 @@ use tracing_subscriber::EnvFilter;
 
 #[cfg(all(feature = "cef", target_os = "macos"))]
 mod appkit;
+mod bookmark_io;
 mod bookmarks;
 mod chrome;
 mod devscript;
@@ -33,6 +34,7 @@ mod menu;
 mod min_rules;
 mod navigation;
 mod newtab;
+mod open_panel;
 mod palette;
 mod password;
 mod platform;

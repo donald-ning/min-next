@@ -554,6 +554,7 @@ impl Shell {
         };
         let mut leading: Vec<AnyElement> = Vec::new();
         if view == PlaceView::Bookmarks {
+            leading.push(self.bookmark_transfer_bar(cx));
             if let Some(editor) = self.bookmark_editor_panel(cx) {
                 leading.push(editor);
             }
