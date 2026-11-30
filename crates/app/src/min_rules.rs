@@ -70,6 +70,27 @@ pub(crate) fn compact_tabs(viewport_width: f32, tab_count: usize) -> bool {
     tab_count > 0 && viewport_width / (tab_count as f32) < 190.0
 }
 
+/// Min `tabActivity.js`: inactive for 330 s (5.5 min) fades a tab to 55%.
+pub(crate) const TAB_FADE_AFTER_SECS: i64 = 330;
+
+pub(crate) fn tab_faded(active: bool, last_activity: i64, now: i64) -> bool {
+    !active && last_activity > 0 && now.saturating_sub(last_activity) >= TAB_FADE_AFTER_SECS
+}
+
+/// Min `showDividerBetweenTabs`: a 1 px right border on every tab but the last.
+pub(crate) fn tab_shows_divider(enabled: bool, index: usize, count: usize) -> bool {
+    enabled && count > 1 && index + 1 < count
+}
+
+/// Min `tabEl.title`: the full title (at most 500 chars), with a private suffix.
+pub(crate) fn tab_tooltip(title: &str, private: bool) -> String {
+    let mut text: String = title.chars().take(500).collect();
+    if private {
+        text.push_str(" (Private Tab)");
+    }
+    text
+}
+
 /// Min `addTaskFromMenu`: the task overlay flashes for 600 ms after ⌘N; the
 /// address editor opens only after that.
 pub(crate) const TASK_HINT_MS: u64 = 600;
@@ -231,6 +252,31 @@ mod tests {
             last_tab_title(&[(1, &long)]),
             format!("{}...", "x".repeat(40))
         );
+    }
+
+    #[test]
+    fn inactive_tabs_fade_after_330_seconds() {
+        let now = 1_700_000_000;
+        assert!(!tab_faded(true, now - 1000, now), "active tab never fades");
+        assert!(!tab_faded(false, now - 329, now));
+        assert!(tab_faded(false, now - 330, now));
+    }
+
+    #[test]
+    fn dividers_only_between_tabs() {
+        assert!(tab_shows_divider(true, 0, 3));
+        assert!(tab_shows_divider(true, 1, 3));
+        assert!(!tab_shows_divider(true, 2, 3));
+        assert!(!tab_shows_divider(false, 0, 3));
+        assert!(!tab_shows_divider(true, 0, 1));
+    }
+
+    #[test]
+    fn tooltip_carries_full_title_and_private_suffix() {
+        assert_eq!(tab_tooltip("Docs", false), "Docs");
+        assert_eq!(tab_tooltip("Docs", true), "Docs (Private Tab)");
+        let long = "x".repeat(501);
+        assert_eq!(tab_tooltip(&long, false).chars().count(), 500);
     }
 
     #[test]

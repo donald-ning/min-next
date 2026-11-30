@@ -204,6 +204,31 @@ impl Shell {
         cx.notify();
     }
 
+    /// Min `tabActivity.js`: refresh fade state every 7.5 s. Only notify when
+    /// a tab actually crosses the 330 s boundary, so idle tabs do not repaint.
+    pub(crate) fn tick_fade(&mut self, cx: &mut Context<Self>) {
+        const REFRESH: std::time::Duration = std::time::Duration::from_millis(7500);
+        if self.fade_tick.elapsed() < REFRESH {
+            return;
+        }
+        self.fade_tick = std::time::Instant::now();
+        let now = now_epoch();
+        let active = self.active_index();
+        let faded: Vec<browser_engine::TabId> = self
+            .tabs()
+            .iter()
+            .enumerate()
+            .filter(|(index, tab)| {
+                crate::min_rules::tab_faded(*index == active, tab.last_activity, now)
+            })
+            .map(|(_, tab)| tab.id)
+            .collect();
+        if faded != self.faded_tabs {
+            self.faded_tabs = faded;
+            cx.notify();
+        }
+    }
+
     /// Min's zoomIn/zoomOut (`webviewGestures.js`): ±0.2 within 0.5–3.0.
     pub(crate) fn zoom_tab(&mut self, delta: f64, cx: &mut Context<Self>) {
         let index = self.active_index();

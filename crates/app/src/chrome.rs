@@ -4,6 +4,7 @@ use crate::Shell;
 use crate::types::*;
 use gpui_kit::SharedString;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -19,6 +20,9 @@ impl Shell {
         let mode = self.mode;
         let hovered = self.hovered_tab;
         let current_task_id = self.task().id;
+        let now = crate::types::now_epoch();
+        let tab_count = self.tabs().len();
+        let show_dividers = self.show_tab_dividers;
         // Measured from the strip's children at prepaint; the drag ghost copies
         // the source tab's box (Min's `gu-mirror` keeps the tab's width).
         let tab_widths = Rc::new(RefCell::new(Vec::new()));
@@ -32,6 +36,8 @@ impl Shell {
                     .map(|(index, tab)| {
                         let tab_widths = tab_widths.clone();
                         let is_active = index == active;
+                        let faded = crate::min_rules::tab_faded(is_active, tab.last_activity, now);
+                        let tooltip = crate::min_rules::tab_tooltip(&tab.title, tab.private);
                         let label = tab_display_label(
                             &tab.title,
                             &tab.url,
@@ -74,7 +80,12 @@ impl Shell {
                                 chrome_bg()
                             }))
                             .text_size(px(if compact { 14. } else { 15. }))
+                            .opacity(if faded { 0.55 } else { 1.0 })
                             .text_color(rgb(text()))
+                            .tooltip(move |_, cx| {
+                                let text = tooltip.clone();
+                                cx.new(move |_| Tooltip::new(text)).into()
+                            })
                             .cursor_pointer()
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 if index == shell.active_index() {
@@ -118,6 +129,9 @@ impl Shell {
                                     shell.maybe_wheel_close(index, event, window, cx)
                                 },
                             ));
+                        if crate::min_rules::tab_shows_divider(show_dividers, index, tab_count) {
+                            cell = cell.border_r_1().border_color(rgb(border()));
+                        }
                         let favicon = if tab.private {
                             None
                         } else {

@@ -64,6 +64,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - 拖拽幽灵宽度（2026-11-30）：标签条与任务面板标签行在 `on_children_prepainted` 中记录子元素布局宽度，`DragGhost` 按源盒宽度渲染并删除 240 px 上限，与 Min `gu-mirror` 保留源标签盒一致；Mock 运行日志确认单标签测得 `[901.0]`。
 - TDD 切片（标签条）：`min_rules::compact_tabs` 先测 190 px 边界；标签行改为横向滚动容器，紧凑模式标题 14 px。合成滚轮输入与视觉验收仍受环境限制。
 - TDD 切片（书签导入/导出）：先写 Netscape HTML 解析/导出测试（实体、单双引号、`TAGS`、畸形输入），再实现 `bookmark_io`；`!bookmarks` 面板新增 Import… / Export…，导入合并标签并刷新列表。文件面板点击未在无合成输入环境中验收。
+- TDD 切片（标签淡出/分隔线/tooltip）：`tab_faded` 330 s 边界、`tab_shows_divider` 末尾规则、`tab_tooltip` 500 字与私密后缀先测；标签透明度 0.55、设置项 “Tab dividers”、GPUI 原生 tooltip 接入。7.5 s 刷新只在淡出状态变化时重绘。悬停 tooltip 与视觉透明度未人工验收。
 
 未验证：
 
@@ -84,10 +85,10 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 
 ### P1：Min 体验补齐
 
-- 地址编辑时页面占位层与标签淡出动画。
+- 地址编辑时页面占位层。
 - 查找：⌘Enter follow-link、PDF 查看器路径。
 - 密码：站点级忽略、System Passwords 深链已完成；Apple Passwords 凭据导入不可行（entitlement 限制）；仍缺编辑/查看、外部管理器、HTTP basic-auth。
-- 标签栏：横向滚动与 190 px 紧凑模式（标题 14 px）已接入（未人工验收）；关闭滑出动画、330 s 淡出、`showDividerBetweenTabs` 分隔线、站点主色染 navbar、原生 tooltip、内联标签编辑器、音频/阅读/权限图标未做。标签内 favicon/首字母是主动偏差（Min 不在标签内渲染页面图标）。
+- 标签栏：横向滚动、190 px 紧凑模式、330 s 淡出、`showDividerBetweenTabs` 分隔线与原生 tooltip 已接入（未人工验收）；关闭滑出动画、站点主色染 navbar、内联标签编辑器、音频/阅读/权限图标未做。标签内 favicon/首字母是主动偏差（Min 不在标签内渲染页面图标）。
 - 建议面板：预览卡只在选中时出现；远程补全区分站点/搜索图标。
 - 书签：标签重命名与整组删除；导入/导出已完成（Netscape HTML，标签映射到 `TAGS`）。
 - 任务：移动或新建后 600 ms 提示。

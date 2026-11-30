@@ -45,6 +45,21 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn toggle_tab_dividers(&mut self, cx: &mut Context<Self>) {
+        self.show_tab_dividers = !self.show_tab_dividers;
+        if let Some(storage) = &self.storage {
+            let value = if self.show_tab_dividers {
+                "true"
+            } else {
+                "false"
+            };
+            if let Err(error) = storage.set_setting("show_divider_between_tabs", value) {
+                tracing::debug!("settings save: {error}");
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn set_startup_option(&mut self, option: u8, cx: &mut Context<Self>) {
         self.startup_tab_option = option;
         if let Some(storage) = &self.storage
@@ -87,6 +102,7 @@ impl Shell {
             return None;
         }
         let record = self.record_history;
+        let show_tab_dividers = self.show_tab_dividers;
         let entries = self.history_entries;
         let saved_passwords = self.passwords.len();
         Some(
@@ -141,6 +157,30 @@ impl Shell {
                                             shell.toggle_record_history(cx)
                                         }))
                                         .child(if record { "On" } else { "Off" }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_size(px(14.)).child("Tab dividers"))
+                                .child(
+                                    div()
+                                        .id("toggle-dividers")
+                                        .cursor_pointer()
+                                        .h(px(26.))
+                                        .px(px(12.))
+                                        .rounded(px(6.))
+                                        .bg(rgb(subtle_bg()))
+                                        .hover(|style| style.bg(rgb(subtle_hover())))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(13.))
+                                        .on_click(cx.listener(|shell, _, _window, cx| {
+                                            shell.toggle_tab_dividers(cx)
+                                        }))
+                                        .child(if show_tab_dividers { "On" } else { "Off" }),
                                 ),
                         )
                         .child(

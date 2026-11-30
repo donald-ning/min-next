@@ -140,6 +140,12 @@ pub(crate) struct Shell {
     record_history: bool,
     startup_tab_option: u8,
     search_engine: crate::search_engine::SearchEngine,
+    /// Min `showDividerBetweenTabs`.
+    show_tab_dividers: bool,
+    /// Last 7.5 s tab-fade refresh.
+    fade_tick: std::time::Instant,
+    /// Tabs whose fade state was painted last; avoids repainting every tick.
+    faded_tabs: Vec<TabId>,
     zoom_hint: Option<(f64, std::time::Instant)>,
     suggest_index: Option<usize>,
     last_download_completed: Option<std::time::Instant>,

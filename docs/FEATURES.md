@@ -15,14 +15,14 @@
 | 紧凑标签 | `innerWidth / 标签数 < 190` 时 `#tabs.compact-tabs`：标题 14 px，激活 hover 缩放 78.57% | 视口宽度 / 标签数 < 190 时标题 14 px；`min_rules::compact_tabs` 有单测 | 部分（规则已接，未视觉验收） |
 | 标题来源 | 标题优先；已加载但无标题时显示 URL；否则 “New Tab”；JS `substring(0, 500)` | `tab_display_label`：标题优先，空标题显示 “New Tab”，500 字符上限；加载中追加 `…` | 部分（空标题不回落 URL；Min 用 2 px 进度条而非后缀） |
 | 标题排版 | 15 px（紧凑 14 px）、`white-space:nowrap` + 绝对定位，由 `.title-container{overflow:hidden}` **直接裁切，无省略号** | 15 px 单行 `nowrap + overflow_hidden` 硬裁切，无省略号 | 已复刻 |
-| 原生 tooltip | `tabEl.title` 存完整标题（≤500 字符）；私密标签追加 “ (Private Tab)” | 无 | 未做 |
+| 原生 tooltip | `tabEl.title` 存完整标题（≤500 字符）；私密标签追加 “ (Private Tab)” | GPUI 原生 tooltip；标题截 500 字，私密追加后缀 | 部分（未悬停验收） |
 | 标签图标 | 标签内**不渲染页面 favicon**；favicon 只用于 ① 提取主色给整个 navbar 染色（`siteTheme` 默认开，夜间按小时调暗，暗色主题再压暗）② 任务面板标签列表。标签右侧 icon-area 放私密/不安全/音频/阅读/权限图标 | 标签左侧 14 px favicon（按 origin 内存缓存），无图标时显示首字母色块；无站点配色；右侧只有 hover × | 部分（图标位置与 Min 不同、站点配色未做） |
 | 激活标签 hover | 有域名时：标题缩到 73.33%（紧凑 78.57%）并上移，下方出现 13 px 域名（`getDomain`：去协议/路径、小写，`www.` 仅三段以上去掉） | hover 时用域名替换标题（域名规则与 Min 一致），无缩放/双行 | 部分 |
 | 点击标签 | 非激活切换；激活打开内联标签编辑器 `tabEditor`（覆盖标签条，含地址输入、建议、书签星、内容拦截开关；页面进入 editMode 占位层） | 非激活切换；激活聚焦地址栏输入框（无内联编辑器/占位层） | 部分 |
 | 关闭标签 | 非触摸设备 hover 才显示关闭图标（icon-area 内）；中键；向下滚轮 `deltaY>65 && deltaX<10`、900 ms 去重，先 `translateY(-100%)` 150 ms 再关闭；专注模式拒绝并提示 | hover ×、中键、滚轮（65 px / 3 行、900 ms、忽略修饰键；未检查 deltaX）；无滑出动画/专注模式提示 | 部分 |
 | 拖动排序 | dragula 横向（`slideFactorX:25`）；mirror=`gu-mirror`：保持源标签盒（高 32、行高 32、`margin-top:2px`、圆角 3、`0 0 7px` 阴影、隐藏 icon-area）、标题硬裁切；原项 `gu-transit` 透明 | `DragGhost`：高 32、15 px 标题、圆角 3、7 px 阴影、无图标、标题硬裁切；宽度取源标签盒（标签格与任务面板行均在预绘制时测量，无固定上限）；无拖动阈值/原位透明 | 部分 |
-| 标签淡出 | 非激活且 330 s（5.5 min）未活动 → 透明度 .55；每 7.5 s 与切换时刷新；当前标签永不淡出 | 无 | 未做 |
-| 标签分隔线 | 设置 `showDividerBetweenTabs` 时非末尾标签显示 1 px 右边框（明/暗不同色） | 无 | 未做 |
+| 标签淡出 | 非激活且 330 s（5.5 min）未活动 → 透明度 .55；每 7.5 s 与切换时刷新；当前标签永不淡出 | `tab_faded` 规则 + 7.5 s tick；只在淡出状态变化时重绘；透明度 0.55 | 部分（未视觉验收） |
+| 标签分隔线 | 设置 `showDividerBetweenTabs` 时非末尾标签显示 1 px 右边框（明/暗不同色） | 设置面板 “Tab dividers” 持久化；非末尾标签 1 px `border_r`，颜色取主题 `border()` | 部分（未视觉验收） |
 | 新建标签位置 | 插入当前标签右侧并选中（`TabList.add`） | 同左；纯规则 `min_rules::insert_after` 有单测 | 已复刻 |
 | 空白标签替换 | 前台打开 URL/私密标签时销毁当前空白标签 | 同左；纯规则 `replaces_blank` 有单测 | 已复刻 |
 | 关闭后选中 | 优先左邻，没有则右邻 | 同左；`selected_after_close` 有单测 | 已复刻 |
@@ -133,7 +133,7 @@ Min `keyMap.js` 的默认键位由 `keymap_spec` 统一绑定并逐条审计：�
 
 ## 7. 明确未做的 Min 能力
 
-- 标签栏：330 s 标签淡出、`showDividerBetweenTabs` 分隔线、内联标签编辑器（`tabEditor`）、原生 tooltip、音频/阅读/权限图标、关闭滑出动画。
+- 标签栏：内联标签编辑器（`tabEditor`）、音频/阅读/权限图标、关闭滑出动画。
 - 站点主题色：用 active tab 的 favicon 主色给整条 navbar 染色（`siteTheme`，含夜间按小时调暗）。
 - 编辑模式页面占位层、阅读视图自动进入规则。
 - 隐私/站点权限设置、应用菜单中的相关项。

@@ -245,6 +245,16 @@ impl Shell {
             .and_then(|storage| storage.get_setting("record_history").ok().flatten())
             .map(|value| value != "false")
             .unwrap_or(true);
+        let show_tab_dividers = storage
+            .as_ref()
+            .and_then(|storage| {
+                storage
+                    .get_setting("show_divider_between_tabs")
+                    .ok()
+                    .flatten()
+            })
+            .map(|value| value == "true")
+            .unwrap_or(false);
         let history_entries = storage
             .as_ref()
             .and_then(|storage| storage.visit_count().ok())
@@ -309,6 +319,9 @@ impl Shell {
             record_history,
             startup_tab_option,
             search_engine,
+            show_tab_dividers,
+            fade_tick: std::time::Instant::now(),
+            faded_tabs: Vec::new(),
             zoom_hint: None,
             suggest_index: None,
             last_download_completed: None,
@@ -478,8 +491,7 @@ impl Shell {
         self.places_revision = self.places_revision.wrapping_add(1);
     }
 
-    /// Longest nap before a timed UI state expires: the zoom pill or the
-    /// download panel's auto-hide.
+    /// Longest nap before a timed UI state expires: zoom pill, download auto-hide, tab fade.
     pub(crate) fn next_wait(&self) -> Option<std::time::Duration> {
         let zoom = self.zoom_hint.map(|(_, shown)| {
             std::time::Duration::from_millis(crate::types::ZOOM_HINT_MS)
@@ -493,10 +505,15 @@ impl Shell {
         } else {
             None
         };
-        match (zoom, downloads) {
-            (Some(zoom), Some(downloads)) => Some(zoom.min(downloads)),
-            (zoom, downloads) => zoom.or(downloads),
-        }
+        let fade = self
+            .tabs()
+            .iter()
+            .enumerate()
+            .any(|(index, _)| index != self.active_index())
+            .then(|| {
+                std::time::Duration::from_millis(7500).saturating_sub(self.fade_tick.elapsed())
+            });
+        [zoom, downloads, fade].into_iter().flatten().min()
     }
 
     /// Writes the task workspace when the structure, URLs or titles changed.

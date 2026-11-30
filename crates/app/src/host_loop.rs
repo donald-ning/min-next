@@ -38,6 +38,7 @@ pub(crate) fn spawn(
         let mut wake_rx = wake_rx;
         loop {
             let tick_start = loop_profile::start();
+            entity.update(cx, |shell, cx| shell.tick_fade(cx));
             let pending = entity.update(cx, |shell, _cx| shell.palette_pending.take());
             if let Some(command) = pending {
                 let _ = window.update(cx, |_view, window, cx| {
