@@ -14,11 +14,14 @@ use tracing_subscriber::EnvFilter;
 
 #[cfg(all(feature = "cef", target_os = "macos"))]
 mod appkit;
+#[cfg(all(feature = "cef", target_os = "macos"))]
+mod appkit_page;
 mod bookmark_io;
 mod bookmarks;
 mod chrome;
 mod devscript;
 mod downloads;
+mod downloads_panel;
 mod editor;
 mod favicons;
 mod find;
@@ -324,7 +327,7 @@ fn main() {
             #[cfg(all(feature = "cef", target_os = "macos"))]
             let _ = window.update(cx, |_view, window, cx| {
                 appkit::set_page_backdrop(window);
-                appkit::install_page_hit_test(window);
+                appkit_page::install_page_hit_test(window);
                 appkit::make_page_transparent(window, cx);
             });
             cx.activate(true);

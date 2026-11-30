@@ -317,8 +317,9 @@ pub(crate) fn spawn(
                         if cfg!(debug_assertions)
                             || std::env::var_os("MIN_NEXT_LOG_STACK").is_some()
                         {
-                            let _ = window
-                                .update(cx, |_view, window, _cx| appkit::log_page_stack(window));
+                            let _ = window.update(cx, |_view, window, _cx| {
+                                crate::appkit_page::log_page_stack(window)
+                            });
                         }
                     }
                 }

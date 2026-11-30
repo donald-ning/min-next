@@ -12,7 +12,7 @@ impl Render for Shell {
         // without polling.
         let _ = self.wake.unbounded_send(());
         #[cfg(all(feature = "cef", target_os = "macos"))]
-        crate::appkit::set_page_capture(self.page_capture(window));
+        crate::appkit_page::set_page_capture(self.page_capture(window));
 
         let compact = crate::min_rules::compact_tabs(
             f32::from(window.viewport_size().width),
