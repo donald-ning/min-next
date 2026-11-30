@@ -16,7 +16,7 @@
 cargo fmt --all
 cargo check --workspace
 cargo test --workspace
-cargo run -p min-next-app           # Mock 引擎，不需要 CEF
+cargo run -p min-next           # Mock 引擎，不需要 CEF
 
 ./scripts/build-macos-app.sh                    # Mock，debug
 ./scripts/build-macos-app.sh --cef              # CEF，debug bundle
@@ -64,8 +64,8 @@ open "target/bundle/Min Next.app"
 ## 5. 日志与诊断
 
 ```sh
-RUST_LOG=info  cargo run -p min-next-app
-RUST_LOG=debug cargo run -p min-next-app
+RUST_LOG=info  cargo run -p min-next
+RUST_LOG=debug cargo run -p min-next
 ```
 
 - 默认 `info`。
@@ -93,7 +93,7 @@ Debug 构建接受 `MIN_NEXT_SCRIPT`，步骤用 `;` 分隔，约 240 ms 一步�
 
 ```sh
 MIN_NEXT_SCRIPT="focus-location;type:example.com;enter;sleep:1500;cmd-f;sleep:800" \
-  RUST_LOG=debug cargo run -p min-next-app
+  RUST_LOG=debug cargo run -p min-next
 ```
 
 - 每步日志前缀 `[script]`；Type 步骤同时打印地址框值与当前模式。
@@ -142,7 +142,7 @@ HOME=$(mktemp -d) ./scripts/benchmark-macos.sh --settle 60   # 单空白标签
 ```sh
 cargo update
 ./scripts/verify-m0.sh
-cargo run -p min-next-app   # 确认窗口仍能打开
+cargo run -p min-next   # 确认窗口仍能打开
 ```
 
 GPUI 升级按 UI 变更处理，必须实际启动检查。

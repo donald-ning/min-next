@@ -42,7 +42,7 @@ flowchart LR
 
 | crate | 包名 | 职责 |
 | --- | --- | --- |
-| `crates/app` | `min-next-app` | 窗口、chrome、任务、建议、面板、菜单、快捷键、焦点协调 |
+| `crates/app` | `min-next` | 窗口、chrome、任务、建议、面板、菜单、快捷键、焦点协调 |
 | `crates/browser-engine` | `browser-engine` | 引擎契约、Mock、CEF 后端、CEF→GPUI 快捷键白名单 |
 | `crates/storage` | `storage` | SQLite schema、迁移、历史/FTS5、工作区、书签、密码元数据 |
 

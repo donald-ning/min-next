@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build min-next-app on macOS.
+# Build min-next on macOS.
 #
 #   scripts/build-macos-app.sh              # mock engine, debug binary
 #   scripts/build-macos-app.sh --cef        # CEF engine, bundles the .app
@@ -44,7 +44,7 @@ if [ "$verify" -eq 1 ]; then
     ./scripts/verify-m0.sh
 fi
 
-cargo_args=(-p min-next-app)
+cargo_args=(-p min-next)
 if [ "$profile" = release ]; then
     cargo_args+=(--release)
 fi
@@ -58,7 +58,7 @@ if [ "$engine" = cef ]; then
     fi
     cargo build "${cargo_args[@]}" --features cef
     bundle_args=(
-        --binary "$target_dir/$profile/min-next-app"
+        --binary "$target_dir/$profile/min-next"
         --helper-binary "$target_dir/$profile/min-next-helper"
     )
     if [ "$profile" = debug ]; then
@@ -74,7 +74,7 @@ if [ "$engine" = cef ]; then
     fi
 else
     cargo build "${cargo_args[@]}"
-    binary="$target_dir/$profile/min-next-app"
+    binary="$target_dir/$profile/min-next"
     echo "built $binary (mock, $profile)"
     if [ "$run" -eq 1 ]; then
         exec "$binary"

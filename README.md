@@ -23,7 +23,7 @@
 Mock 引擎（不需要 CEF，界面可跑）：
 
 ```sh
-cargo run -p min-next-app
+cargo run -p min-next
 ```
 
 CEF 引擎（macOS，需要本地 CEF 运行时）：

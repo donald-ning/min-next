@@ -44,7 +44,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - TDD 切片（下载动作）：`copy_download`（临时目录复制、目标目录缺失报错）与 `file_drag_payload`（`ExternalDragPayload::Files`，目录标记 false）先写失败测试；完成后行新增 `Save…`（NSSavePanel → 复制副本）与原生文件拖出（GPUI `on_drag` + `external_drag_payload`）。CEF 调试包用页面内 blob 触发真实下载，截图确认 `Completed` 行与 `Save…`；原生拖拽与保存面板的交互未在无合成输入的环境中点击验证。
 - TDD 切片（任务信息）：`task_last_activity`、`task_date_label`（5 天阈值、`Month D, YYYY`）、`task_stale`（7 天默认折叠）、`last_tab_title`（40 字符）先写失败测试；`TabInfo.last_activity` 在新建/切换/关闭后选中时打点，随 workspace 持久化（schema v10）；任务面板显示最近标签标题与日期。迁移测试覆盖 v3→v10 与 v8→v10。
 - TDD 切片（标签）：新增 `min_rules` 纯规则模块，先写 3 个失败测试（新标签插入位置、关闭后选中、空白标签替换），再实现并接入 `open_tab`/`new_task`；接入后脚本验证标签顺序为 `[example.com, 新空白, example.org]`。
-- `CEF_PATH=… cargo check -p min-next-app --features cef`：通过。
+- `CEF_PATH=… cargo check -p min-next --features cef`：通过。
 - `./scripts/verify-m0.sh`：通过（含 750 行守卫）。
 - Debug CEF bundle：
   - 截图确认查找栏位于标签栏下方、页面仍在其下渲染。
@@ -60,7 +60,7 @@ M0（技术可行性）在 macOS arm64 上基本成立：GPUI Kit 窗口、CEF �
 - 标签关闭/新建：脚本验证 `⌘W` 隐藏并关闭旧视图、显示相邻标签，`⌘T` 新建空白标签且不残留旧页面。
 - AppKit 菜单快捷键：`post:cmd-t` / `post:cmd-w` / `post:cmd-q` 经 `NSEvent` 队列验证，日志出现 `host shortcut queued`，随后创建标签、关闭标签、进程退出（0）。这覆盖了“页面聚焦时 ⌘T/W/Q 被原生菜单吞掉”的路径。
 - 页面渲染实测：百度首页完整（Logo/搜索框/热搜/底部）；Google 首页完整渲染（google.com.hk），标签标题与页面一致；切换后无旧页面残留。
-- 标签栏源码复核（2026-11-29）：重新对照 `css/tabBar.css`、`js/navbar/tabBar.js`、`tabActivity.js`、`tabColor.js`、`tabEditor.js` 修正 FEATURES 第 1 节——标题 `substring(0,500)`、`nowrap` + 容器 `overflow:hidden` 硬裁切（无省略号）、激活 hover 显示域名而非完整 URL、标签内不渲染 favicon（favicon 只用于 navbar 站点配色与任务面板）、330 s 淡出、190 px 紧凑模式、`showDividerBetweenTabs`、`gu-mirror` 拖拽胶囊。实现同步：`tab_display_label` 加 500 字符上限与 Min 域名规则（单测覆盖两者），标签标题改回硬裁切，`DragGhost` 改为 32 px / 圆角 3 / 7 px 阴影；`cargo test -p min-next-app` 94 通过。
+- 标签栏源码复核（2026-11-29）：重新对照 `css/tabBar.css`、`js/navbar/tabBar.js`、`tabActivity.js`、`tabColor.js`、`tabEditor.js` 修正 FEATURES 第 1 节——标题 `substring(0,500)`、`nowrap` + 容器 `overflow:hidden` 硬裁切（无省略号）、激活 hover 显示域名而非完整 URL、标签内不渲染 favicon（favicon 只用于 navbar 站点配色与任务面板）、330 s 淡出、190 px 紧凑模式、`showDividerBetweenTabs`、`gu-mirror` 拖拽胶囊。实现同步：`tab_display_label` 加 500 字符上限与 Min 域名规则（单测覆盖两者），标签标题改回硬裁切，`DragGhost` 改为 32 px / 圆角 3 / 7 px 阴影；`cargo test -p min-next` 94 通过。
 - 拖拽幽灵宽度（2026-11-30）：标签条与任务面板标签行在 `on_children_prepainted` 中记录子元素布局宽度，`DragGhost` 按源盒宽度渲染并删除 240 px 上限，与 Min `gu-mirror` 保留源标签盒一致；Mock 运行日志确认单标签测得 `[901.0]`。
 - TDD 切片（标签条）：`min_rules::compact_tabs` 先测 190 px 边界；标签行改为横向滚动容器，紧凑模式标题 14 px。合成滚轮输入与视觉验收仍受环境限制。
 

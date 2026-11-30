@@ -34,7 +34,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: clippy (CEF backend)
-        run: cargo clippy -p min-next-app -p browser-engine --features cef --all-targets -- -D warnings
+        run: cargo clippy -p min-next -p browser-engine --features cef --all-targets -- -D warnings
 
   windows:
     # Early signal only. The mock engine and storage build on Windows, but the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble a macOS .app bundle for min-next-app with its CEF helpers.
+"""Assemble a macOS .app bundle for min-next with its CEF helpers.
 
 macOS CEF requires this layout (see cef-rs `bundle-cef-app`):
 
@@ -28,7 +28,7 @@ Usage:
                                 [--cef-dir DIR] [--output DIR]
 
 Defaults:
-    --binary         $CARGO_TARGET_DIR/release/min-next-app
+    --binary         $CARGO_TARGET_DIR/release/min-next
     --helper-binary  next to --binary as `min-next-helper`
     --cef-dir        $CEF_PATH, else ~/.local/share/cef
     --output         target/bundle
@@ -259,7 +259,7 @@ def main() -> int:
     parser.add_argument(
         "--binary",
         type=pathlib.Path,
-        default=target_dir / "release/min-next-app",
+        default=target_dir / "release/min-next",
     )
     parser.add_argument(
         "--helper-binary",
