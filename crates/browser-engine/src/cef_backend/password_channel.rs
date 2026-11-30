@@ -84,7 +84,7 @@ impl BrowserSideHandler for PasswordRouterHandler {
         push_event(BrowserEvent::PasswordMessage {
             tab_id,
             frame_url,
-            payload: request.to_string(),
+            payload: request.to_string().into(),
         });
         let callback = callback
             .lock()

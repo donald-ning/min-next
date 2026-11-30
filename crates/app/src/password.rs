@@ -57,6 +57,12 @@ pub(crate) fn origin_of(frame_url: &str) -> Option<String> {
     }
 }
 
+/// Autofill may only run on the page that requested it; a navigation while the
+/// Keychain read was in flight must not leak the old site's secret.
+pub(crate) fn same_origin(frame_url: &str, origin: &str) -> bool {
+    origin_of(frame_url).as_deref() == Some(origin)
+}
+
 pub(crate) fn parse_message(payload: &str) -> Option<PasswordQuery> {
     serde_json::from_str(payload).ok()
 }
@@ -641,6 +647,13 @@ mod tests {
         );
         assert_eq!(origin_of("about:blank"), None);
         assert_eq!(origin_of("file:///tmp/a.html"), None);
+    }
+
+    #[test]
+    fn autofill_requires_the_same_origin() {
+        assert!(same_origin("https://a.example/login", "https://a.example"));
+        assert!(!same_origin("https://b.example/login", "https://a.example"));
+        assert!(!same_origin("about:blank", "https://a.example"));
     }
 
     #[test]

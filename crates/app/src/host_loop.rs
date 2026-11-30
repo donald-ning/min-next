@@ -365,7 +365,7 @@ pub(crate) fn spawn(
             let events = task_engine.borrow_mut().take_events();
             if !events.is_empty() {
                 for event in &events {
-                    tracing::debug!("browser event: {event:?}");
+                    tracing::debug!("browser event: {}", event.log_label());
                     match event {
                         BrowserEvent::HostShortcut { keystroke } => {
                             let token = keystroke.clone();
@@ -393,7 +393,9 @@ pub(crate) fn spawn(
                                         });
                                         if let Some(request) = request {
                                             let engine = task_engine.clone();
+                                            let entity = entity.clone();
                                             let tab = *tab_id;
+                                            let origin = request.origin.clone();
                                             cx.spawn(async move |cx| {
                                                 let script = cx
                                                     .background_executor()
@@ -402,9 +404,21 @@ pub(crate) fn spawn(
                                                     })
                                                     .await;
                                                 if let Some(script) = script {
-                                                    let _ = engine
-                                                        .borrow_mut()
-                                                        .execute_script(tab, &script);
+                                                    let unchanged =
+                                                        entity.update(cx, |shell, _cx| {
+                                                            shell
+                                                                .tab_url_and_private(tab)
+                                                                .is_some_and(|(url, _)| {
+                                                                    password::same_origin(
+                                                                        &url, &origin,
+                                                                    )
+                                                                })
+                                                        });
+                                                    if unchanged {
+                                                        let _ = engine
+                                                            .borrow_mut()
+                                                            .execute_script(tab, &script);
+                                                    }
                                                 }
                                             })
                                             .detach();

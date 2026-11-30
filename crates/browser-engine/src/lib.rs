@@ -60,6 +60,53 @@ pub struct NavigationState {
     pub is_loading: bool,
 }
 
+/// JSON sent by the injected password script. Debug output is redacted so a
+/// stray `{:?}` can never put a captured password in the logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PasswordPayload(String);
+
+impl PasswordPayload {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Debug for PasswordPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<redacted {} bytes>", self.0.len())
+    }
+}
+
+impl std::ops::Deref for PasswordPayload {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for PasswordPayload {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for PasswordPayload {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for PasswordPayload {
+    fn from(value: &str) -> Self {
+        Self(value.to_string())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserEvent {
     NavigationChanged {
@@ -87,7 +134,7 @@ pub enum BrowserEvent {
     PasswordMessage {
         tab_id: TabId,
         frame_url: String,
-        payload: String,
+        payload: PasswordPayload,
     },
     /// The tab's renderer process died; the page must be reloaded.
     RenderProcessTerminated {
@@ -117,6 +164,23 @@ pub enum BrowserEvent {
         features: String,
         disposition: WindowOpenDisposition,
     },
+}
+
+impl BrowserEvent {
+    /// One-line form for host logs. Password payloads are never included.
+    pub fn log_label(&self) -> String {
+        match self {
+            Self::PasswordMessage {
+                tab_id,
+                frame_url,
+                payload,
+            } => format!(
+                "PasswordMessage {{ tab_id: {tab_id}, frame_url: {frame_url:?}, payload: <{} bytes> }}",
+                payload.len()
+            ),
+            other => format!("{other:?}"),
+        }
+    }
 }
 
 /// Where the page wanted the new window to go (Chromium's
@@ -632,5 +696,19 @@ mod tests {
             engine.set_focus(9, true),
             Err(BrowserError::UnknownTab(9))
         ));
+    }
+
+    #[test]
+    fn password_events_do_not_log_payloads() {
+        let event = BrowserEvent::PasswordMessage {
+            tab_id: 7,
+            frame_url: "https://example.com/login".into(),
+            payload: r#"{"action":"capture","password":"hunter2"}"#.into(),
+        };
+        let text = event.log_label();
+        assert!(text.contains("PasswordMessage"));
+        assert!(text.contains("https://example.com/login"));
+        assert!(!text.contains("hunter2"));
+        assert!(!format!("{event:?}").contains("hunter2"));
     }
 }
