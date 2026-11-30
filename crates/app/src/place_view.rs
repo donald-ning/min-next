@@ -18,17 +18,14 @@ impl Shell {
     ) -> Option<AnyElement> {
         let rows = self.cached_place_rows(view, filter);
         let marked = {
-            let storage = self.storage.as_ref()?;
-            let marked: Vec<bool> = match view {
+            self.storage.as_ref()?;
+            match view {
                 PlaceView::History => rows
                     .iter()
-                    .map(|row| {
-                        row.heading.is_none() && storage.is_bookmarked(&row.url).unwrap_or(false)
-                    })
-                    .collect(),
+                    .map(|row| row.heading.is_none() && self.bookmark_urls.contains(&row.url))
+                    .collect::<Vec<_>>(),
                 PlaceView::Bookmarks => vec![false; rows.len()],
-            };
-            marked
+            }
         };
         let mut leading: Vec<AnyElement> = Vec::new();
         if view == PlaceView::Bookmarks {

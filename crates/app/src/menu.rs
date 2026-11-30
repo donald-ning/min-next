@@ -97,11 +97,7 @@ impl Shell {
             return None;
         }
         let focus_check = if self.focus_mode { "✓" } else { "" };
-        let bookmarked = self
-            .storage
-            .as_ref()
-            .and_then(|storage| storage.is_bookmarked(&self.active_tab().url).ok())
-            .unwrap_or(false);
+        let bookmarked = self.bookmark_urls.contains(&self.active_tab().url);
         let bookmark_label = if bookmarked {
             "Remove Bookmark"
         } else {

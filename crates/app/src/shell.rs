@@ -303,7 +303,7 @@ impl Shell {
             .and_then(|storage| storage.all_tags().ok())
             .map(|tags| tags.into_iter().map(|(tag, _)| tag).collect())
             .unwrap_or_default();
-        let shell = Self {
+        let mut shell = Self {
             tasks,
             selected,
             next_task_id,
@@ -354,6 +354,7 @@ impl Shell {
             downloads_open: false,
             bookmark_edit: None,
             bookmark_tag_options,
+            bookmark_urls: BTreeSet::new(),
             place_cache: None,
             places_revision: 0,
             tag_input,
@@ -403,6 +404,7 @@ impl Shell {
         if start_in_editor {
             shell.input.update(cx, |state, cx| state.focus(window, cx));
         }
+        shell.refresh_bookmark_urls();
         crate::shell_actions::register_actions(cx, window);
         shell
     }

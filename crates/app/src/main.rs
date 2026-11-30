@@ -191,6 +191,9 @@ pub(crate) struct Shell {
     /// Distinct bookmark tags for editor suggestions; refreshed on open/edit
     /// instead of querying SQLite on every render.
     bookmark_tag_options: Vec<String>,
+    /// Bookmarked URLs, refreshed only when the places revision changes. Keeps
+    /// the tab strip and place rows off SQLite on every frame.
+    bookmark_urls: BTreeSet<String>,
     /// Cached `!history`/`!bookmarks` rows and the revision they belong to.
     place_cache: Option<PlaceCache>,
     places_revision: u64,

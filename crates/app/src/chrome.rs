@@ -44,11 +44,7 @@ impl Shell {
                             tab.is_loading,
                             is_active && hovered == Some(index),
                         );
-                        let bookmarked = self
-                            .storage
-                            .as_ref()
-                            .and_then(|storage| storage.is_bookmarked(&tab.url).ok())
-                            .unwrap_or(false);
+                        let bookmarked = self.bookmark_urls.contains(&tab.url);
                         let marker = if tab.private {
                             "⊘"
                         } else if bookmarked {

@@ -36,6 +36,17 @@ impl Shell {
     /// Drops cached place rows after any history/bookmark mutation.
     pub(crate) fn invalidate_places(&mut self) {
         self.places_revision = self.places_revision.wrapping_add(1);
+        self.refresh_bookmark_urls();
+    }
+
+    /// Reloads the bookmarked-URL set used by the tab strip and place rows.
+    pub(crate) fn refresh_bookmark_urls(&mut self) {
+        self.bookmark_urls = self
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.list_bookmarks("", &[], usize::MAX).ok())
+            .map(|rows| rows.into_iter().map(|bookmark| bookmark.url).collect())
+            .unwrap_or_default();
     }
 
     /// Longest nap before a timed UI state expires: zoom pill, download auto-hide, tab fade.
@@ -52,11 +63,18 @@ impl Shell {
         } else {
             None
         };
+        // Only refresh while a background tab can still fade: once every
+        // non-active tab is faded, no timed wake-up is needed.
+        let now = crate::types::now_epoch();
         let fade = self
             .tabs()
             .iter()
             .enumerate()
-            .any(|(index, _)| index != self.active_index())
+            .any(|(index, tab)| {
+                index != self.active_index()
+                    && tab.last_activity > 0
+                    && !crate::min_rules::tab_faded(false, tab.last_activity, now)
+            })
             .then(|| {
                 std::time::Duration::from_millis(7500).saturating_sub(self.fade_tick.elapsed())
             });
