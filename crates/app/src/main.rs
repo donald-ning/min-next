@@ -171,6 +171,7 @@ pub(crate) struct Shell {
     favicon_failed: BTreeMap<String, String>,
     palette_query: String,
     palette_selected: usize,
+    palette_scroll: gpui_kit::ScrollHandle,
     palette_pending: Option<PaletteCommand>,
     focus_mode: bool,
     focus_warning: bool,

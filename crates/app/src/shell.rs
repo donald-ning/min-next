@@ -339,6 +339,7 @@ impl Shell {
             favicon_pending: BTreeSet::new(),
             favicon_failed: BTreeMap::new(),
             palette_query: String::new(),
+            palette_scroll: gpui_kit::ScrollHandle::new(),
             palette_selected: 0,
             palette_pending: None,
             focus_mode: false,

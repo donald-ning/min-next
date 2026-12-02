@@ -87,7 +87,8 @@
 
 - 原生菜单：`Min Next`（Settings… / Quit Min Next）、`File`（New Tab / New Private Tab / New Task / Open Location / Bookmark This Page / Bookmarks / History / Reload / Close Tab / Close Window / Downloads / Command Palette / Settings…）、`Edit`（Find）、`View`（Task Sheet / Zoom In / Zoom Out / Actual Size / Reader View / Focus Mode / Toggle Full Screen）（`crates/app/src/menu.rs:16-54`）。
 - `⋯` 面板：宽 236 px，贴标题栏右 4 px；行文案带快捷键（`⌘T`、`⇧⌘P`、`⌘N`、`⌘R`、`⌘D`、`⌘E`、`⌘,`、`⇧⌘J`、`⌘Q`）；书签项在已收藏时变为 `Remove Bookmark`（`crates/app/src/menu.rs:95-185`）。
-- 命令面板：`⌘E`，23 项（New Tab … Quit Min Next），宽 520 px、距顶 64 px；空结果文案 `No matching commands`；过滤为大小写不敏感子串，↑/↓ 环绕（`crates/app/src/palette.rs:38-98`）。
+- 命令面板：`⌘E`，23 项（New Tab … Quit Min Next），宽 520 px、距顶 64 px，行区最高 420 px 可滚动；空结果文案 `No matching commands`；过滤为大小写不敏感子串，↑/↓ 环绕（`crates/app/src/palette.rs:38-98`）。
+- 快捷键列由 `keymap_spec` 的绑定表推导（`shortcut_for` / `format_keystroke`），不再硬编码；测试 `palette_shortcuts_come_from_the_keymap` 保证每个动作都有出处。
 - 专注模式：`⇧⌘F` 或 View 菜单；每次开启弹出说明：标题 `You're in Focus Mode.`、正文 `In focus mode, you can't create new tabs or switch tasks. Uncheck Focus Mode in the View menu to leave it.`、按钮 `OK`（`crates/app/src/menu.rs:57-93, 219-243`）。
 - 被专注模式拦截：新建/复制/全关标签、新建/切换/删除任务、恢复标签、`!task` / `!movetotask` / `!closetask`（`crates/app/src/tabs.rs:36,113,127`、`crates/app/src/tasks.rs:10,62,102,112,127,235,251,261,417`）。
 - 全屏：`⌃⌘F`；主题跟随 macOS 明暗实时切换，页面获得 `prefers-color-scheme`（`crates/app/src/theme.rs:23-42`）。

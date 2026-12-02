@@ -35,30 +35,57 @@ pub(crate) enum PaletteCommand {
     Quit,
 }
 
+/// `(command, label, action)`: the third field is the action name in
+/// `keymap_spec`, so the shortcut column is derived and cannot drift. An
+/// empty action means the command has no key binding.
 const PALETTE: &[(PaletteCommand, &str, &str)] = &[
-    (PaletteCommand::NewTab, "New Tab", "⌘T"),
-    (PaletteCommand::NewPrivateTab, "New Private Tab", "⇧⌘P"),
-    (PaletteCommand::NewTask, "New Task", "⌘N"),
-    (PaletteCommand::CloseTab, "Close Tab", "⌘W"),
-    (PaletteCommand::Bookmark, "Bookmark This Page", "⌘D"),
-    (PaletteCommand::ShowBookmarks, "Show Bookmarks", "⇧⌘B"),
-    (PaletteCommand::ShowHistory, "Show History", "⇧⌘H"),
-    (PaletteCommand::Find, "Find in Page", "⌘F"),
-    (PaletteCommand::ZoomIn, "Zoom In", "⌘="),
-    (PaletteCommand::ZoomOut, "Zoom Out", "⌘-"),
-    (PaletteCommand::ZoomReset, "Actual Size", "⌘0"),
-    (PaletteCommand::Reload, "Reload", "⌘R"),
-    (PaletteCommand::TaskSheet, "Open Task Sheet", "⇧⌘E"),
-    (PaletteCommand::ToggleFocus, "Toggle Focus Mode", ""),
-    (PaletteCommand::ReaderView, "Toggle Reader View", "⇧⌘R"),
-    (PaletteCommand::Downloads, "Downloads", "⇧⌘J"),
+    (PaletteCommand::NewTab, "New Tab", "NewTab"),
+    (
+        PaletteCommand::NewPrivateTab,
+        "New Private Tab",
+        "NewPrivateTab",
+    ),
+    (PaletteCommand::NewTask, "New Task", "NewTask"),
+    (PaletteCommand::CloseTab, "Close Tab", "CloseTab"),
+    (
+        PaletteCommand::Bookmark,
+        "Bookmark This Page",
+        "ToggleBookmark",
+    ),
+    (
+        PaletteCommand::ShowBookmarks,
+        "Show Bookmarks",
+        "ShowBookmarks",
+    ),
+    (PaletteCommand::ShowHistory, "Show History", "ShowHistory"),
+    (PaletteCommand::Find, "Find in Page", "FindInPage"),
+    (PaletteCommand::ZoomIn, "Zoom In", "ZoomIn"),
+    (PaletteCommand::ZoomOut, "Zoom Out", "ZoomOut"),
+    (PaletteCommand::ZoomReset, "Actual Size", "ZoomReset"),
+    (PaletteCommand::Reload, "Reload", "ReloadPage"),
+    (PaletteCommand::TaskSheet, "Open Task Sheet", "ToggleTasks"),
+    (
+        PaletteCommand::ToggleFocus,
+        "Toggle Focus Mode",
+        "ToggleFocusMode",
+    ),
+    (
+        PaletteCommand::ReaderView,
+        "Toggle Reader View",
+        "ToggleReaderView",
+    ),
+    (PaletteCommand::Downloads, "Downloads", "ToggleDownloads"),
     (PaletteCommand::Passwords, "Saved Passwords", ""),
-    (PaletteCommand::Fullscreen, "Toggle Full Screen", "⌃⌘F"),
-    (PaletteCommand::NextTask, "Next Task", "⌘]"),
-    (PaletteCommand::PrevTask, "Previous Task", "⌘["),
-    (PaletteCommand::NextTab, "Next Tab", "⌃⇥"),
-    (PaletteCommand::PrevTab, "Previous Tab", "⌃⇧⇥"),
-    (PaletteCommand::Quit, "Quit Min Next", "⌘Q"),
+    (
+        PaletteCommand::Fullscreen,
+        "Toggle Full Screen",
+        "ToggleFullscreen",
+    ),
+    (PaletteCommand::NextTask, "Next Task", "NextTask"),
+    (PaletteCommand::PrevTask, "Previous Task", "PrevTask"),
+    (PaletteCommand::NextTab, "Next Tab", "NextTab"),
+    (PaletteCommand::PrevTab, "Previous Tab", "PrevTab"),
+    (PaletteCommand::Quit, "Quit Min Next", "QuitApp"),
 ];
 
 fn palette_label(command: PaletteCommand) -> &'static str {
@@ -215,7 +242,8 @@ impl Shell {
         let rows: Vec<AnyElement> = matches
             .into_iter()
             .enumerate()
-            .map(|(index, (command, label, shortcut))| {
+            .map(|(index, (command, label, action))| {
+                let shortcut = crate::keymap_spec::shortcut_for(action);
                 let selected = index == self.palette_selected;
                 let mut row = div()
                     .id(label)
@@ -296,7 +324,14 @@ impl Shell {
                                         .with_size(Size::Medium),
                                 ),
                         )
-                        .children(body),
+                        .child(
+                            div()
+                                .id("palette-rows")
+                                .max_h(px(420.))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.palette_scroll)
+                                .child(div().flex().flex_col().gap(px(4.)).children(body)),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -324,5 +359,24 @@ mod tests {
         assert_eq!(next_suggestion(Some(2), 3, 1), Some(0));
         assert_eq!(next_suggestion(Some(1), 3, 1), Some(2));
         assert_eq!(next_suggestion(None, 0, 1), None);
+    }
+
+    #[test]
+    fn palette_shortcuts_come_from_the_keymap() {
+        for (_command, label, action) in PALETTE {
+            let shortcut = crate::keymap_spec::shortcut_for(action);
+            if action.is_empty() {
+                assert!(shortcut.is_empty(), "{label} should have no shortcut");
+            } else {
+                assert!(!shortcut.is_empty(), "{label} has no binding for {action}");
+            }
+        }
+        assert_eq!(crate::keymap_spec::shortcut_for("NewTab"), "⌘T");
+        assert_eq!(crate::keymap_spec::shortcut_for("NewPrivateTab"), "⇧⌘P");
+        assert_eq!(crate::keymap_spec::shortcut_for("NextTab"), "⌃⇥");
+        assert_eq!(crate::keymap_spec::shortcut_for("PrevTab"), "⌃⇧⇥");
+        assert_eq!(crate::keymap_spec::shortcut_for("ToggleFullscreen"), "⌃⌘F");
+        assert_eq!(crate::keymap_spec::shortcut_for("ToggleFocusMode"), "⇧⌘F");
+        assert_eq!(crate::keymap_spec::shortcut_for("ZoomOut"), "⌘-");
     }
 }

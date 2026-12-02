@@ -7,7 +7,8 @@ use crate::*;
 
 macro_rules! keymap {
     ($($key:literal => $action:path),* $(,)?) => {
-        #[cfg(test)]
+        /// Every binding as `(keystroke, action name)`. The palette reads the
+        /// same table, so a shortcut is spelled in exactly one place.
         pub(crate) const KEYMAP: &[(&str, &str)] =
             &[$(($key, stringify!($action))),*];
 
@@ -86,6 +87,59 @@ keymap! {
     "shift-cmd-e" => ToggleTasks,
     "cmd-]" => NextTask,
     "cmd-[" => PrevTask,
+}
+
+/// First shortcut bound to `action`, formatted for the palette (⌘T, ⇧⌘P).
+/// Empty when the action has no binding.
+pub(crate) fn shortcut_for(action: &str) -> String {
+    KEYMAP
+        .iter()
+        .find(|(_, name)| *name == action)
+        .map(|(keystroke, _)| format_keystroke(keystroke))
+        .unwrap_or_default()
+}
+
+/// Renders a GPUI keystroke (`shift-cmd-p`) the way Min shows it (⇧⌘P).
+pub(crate) fn format_keystroke(keystroke: &str) -> String {
+    const PREFIXES: [(&str, usize); 4] = [("ctrl-", 0), ("alt-", 1), ("shift-", 2), ("cmd-", 3)];
+    let mut rest = keystroke;
+    let mut modifiers = [false; 4];
+    while let Some((index, tail)) = PREFIXES
+        .iter()
+        .find_map(|(prefix, index)| rest.strip_prefix(prefix).map(|tail| (*index, tail)))
+    {
+        modifiers[index] = true;
+        rest = tail;
+    }
+    let mut label = String::new();
+    for (symbol, pressed) in [
+        ("⌃", modifiers[0]),
+        ("⌥", modifiers[1]),
+        ("⇧", modifiers[2]),
+        ("⌘", modifiers[3]),
+    ] {
+        if pressed {
+            label.push_str(symbol);
+        }
+    }
+    label.push_str(&format_key(rest));
+    label
+}
+
+fn format_key(key: &str) -> String {
+    match key {
+        "tab" => "⇥".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "up" => "↑".into(),
+        "down" => "↓".into(),
+        "pageup" => "⇞".into(),
+        "pagedown" => "⇟".into(),
+        "enter" => "⏎".into(),
+        "escape" => "Esc".into(),
+        "space" => "Space".into(),
+        other => other.to_uppercase(),
+    }
 }
 
 /// Min `keyMap.js` defaults, checked by the audit tests.
@@ -246,6 +300,21 @@ mod tests {
                 "{token} ({action}) is not a GPUI keystroke"
             );
         }
+    }
+
+    #[test]
+    fn keystrokes_format_like_min() {
+        assert_eq!(format_keystroke("cmd-t"), "⌘T");
+        assert_eq!(format_keystroke("shift-cmd-p"), "⇧⌘P");
+        assert_eq!(format_keystroke("ctrl-tab"), "⌃⇥");
+        assert_eq!(format_keystroke("ctrl-shift-tab"), "⌃⇧⇥");
+        assert_eq!(format_keystroke("cmd--"), "⌘-");
+        assert_eq!(format_keystroke("cmd-="), "⌘=");
+        assert_eq!(format_keystroke("cmd-["), "⌘[");
+        assert_eq!(format_keystroke("cmd-left"), "⌘←");
+        assert_eq!(format_keystroke("ctrl-cmd-f"), "⌃⌘F");
+        assert_eq!(format_keystroke("f5"), "F5");
+        assert_eq!(format_keystroke("shift-alt-cmd-1"), "⌥⇧⌘1");
     }
 
     #[test]
