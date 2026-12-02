@@ -9,8 +9,27 @@ use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Window, div, px, rgb};
 
+/// How long an import/export result stays visible above the bookmark rows.
+pub(crate) const BOOKMARK_STATUS_MS: u64 = 4000;
+
 impl Shell {
     /// Opens the inline tag editor for a bookmark row.
+    pub(crate) fn set_bookmark_status(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.bookmark_status = Some((text.into(), std::time::Instant::now()));
+        cx.notify();
+    }
+
+    pub(crate) fn expire_bookmark_status(&mut self, cx: &mut Context<Self>) {
+        if self
+            .bookmark_status
+            .as_ref()
+            .is_some_and(|(_, shown)| shown.elapsed().as_millis() >= BOOKMARK_STATUS_MS as u128)
+        {
+            self.bookmark_status = None;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn open_bookmark_editor(
         &mut self,
         url: &str,
@@ -208,15 +227,23 @@ impl Shell {
             .hover(|style| style.bg(rgb(subtle_hover())))
             .on_click(cx.listener(|shell, _, _, cx| shell.export_bookmarks(cx)))
             .child("Export…");
-        div()
+        let mut bar = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .px(px(9.))
             .py(px(6.))
             .child(import)
-            .child(export)
-            .into_any_element()
+            .child(export);
+        if let Some((text, _)) = &self.bookmark_status {
+            bar = bar.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(text_dim()))
+                    .child(text.clone()),
+            );
+        }
+        bar.into_any_element()
     }
 
     /// Writes all bookmarks as Netscape bookmark HTML.
@@ -237,7 +264,10 @@ impl Shell {
             .collect();
         let html = crate::bookmark_io::export_netscape(&records);
         match crate::save_panel::save_text(&html, "bookmarks.html") {
-            Some(path) => tracing::info!("bookmarks: exported {} entries to {path}", records.len()),
+            Some(path) => {
+                tracing::info!("bookmarks: exported {} entries to {path}", records.len());
+                self.set_bookmark_status(format!("Exported {} bookmarks", records.len()), cx);
+            }
             None => tracing::debug!("bookmarks: export cancelled"),
         }
         cx.notify();
@@ -252,6 +282,7 @@ impl Shell {
             Ok(html) => html,
             Err(error) => {
                 tracing::warn!("bookmarks: cannot read {path}: {error}");
+                self.set_bookmark_status("Import failed", cx);
                 return;
             }
         };
@@ -270,6 +301,11 @@ impl Shell {
         }
         self.invalidate_places();
         self.refresh_tag_options();
+        if records.is_empty() {
+            self.set_bookmark_status("No bookmarks found in that file", cx);
+        } else {
+            self.set_bookmark_status(format!("Imported {imported} bookmarks"), cx);
+        }
         cx.notify();
         tracing::info!("bookmarks: imported {imported} entries from {path}");
     }
@@ -459,7 +495,8 @@ impl Shell {
                 .items_center()
                 .gap(px(5.))
                 .px(px(9.))
-                .h(px(30.))
+                .min_h(px(30.))
+                .py(px(3.))
                 .children(bar_children)
                 .into_any_element(),
         )

@@ -370,6 +370,7 @@ impl Shell {
             tag_input,
             tag_rename: None,
             tag_rename_input,
+            bookmark_status: None,
             pending_add_tag: false,
             pending_focus_input: false,
             passwords: Vec::new(),

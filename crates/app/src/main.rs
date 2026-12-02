@@ -201,6 +201,8 @@ pub(crate) struct Shell {
     tag_input: Entity<InputState>,
     /// Tag being renamed from the `!bookmarks` tag bar.
     tag_rename: Option<String>,
+    /// Transient import/export result shown above the bookmark rows.
+    bookmark_status: Option<(String, std::time::Instant)>,
     tag_rename_input: Entity<InputState>,
     pending_add_tag: bool,
     /// The bookmark editor closed; refocus the address field on the next tick.

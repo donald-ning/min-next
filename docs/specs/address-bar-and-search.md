@@ -72,14 +72,14 @@
 - 相对日期标题原文：`Just now`、`A few minutes ago`、`In the past hour`、`Today`、`Yesterday`、`In the past week`、`In the past month`、`Longer ago`、`{Month} {Year}`（`crates/app/src/suggestions/places.rs:122-150`）。
 - 书签行最多显示 3 个 `#tag`；历史中已收藏行前置 `★`；悬停出现 `✎`（书签编辑）与 `×`（删除）（`crates/app/src/place_view.rs:64-176`）。
 - 标签过滤：`#tag` 前缀、大小写不敏感、多个标签为 AND（`crates/storage/src/bookmarks.rs:174-197`）。
-- 标签管理：未启用的标签 chip 带 `✎`（重命名，内联输入框，回车提交、Esc 取消）与 `×`（从所有书签删除该标签）；两者作用于整个标签组，底层是 `rename_tag` / `delete_tag`（`crates/storage/src/bookmarks.rs`）。
+- 标签管理：未启用的标签 chip 带 `✎`（重命名，内联输入框，回车提交、Esc 取消）与 `×`（从所有书签删除该标签）；两者作用于整个标签组，底层是 `rename_tag` / `delete_tag`（`crates/storage/src/bookmarks.rs`）。标签条最小高 30 px，chip 可换行，不再被固定高度裁掉（`crates/app/src/bookmarks.rs`）。
 - ``#`` 过滤在 SQL 侧完成，避免旧实现只筛最近一页（`crates/storage/src/schema.rs:266-285`）。
 
 ## 8. 书签编辑与导入导出
 
 - 编辑器行内展开：`Add tag` 输入框、最多 5 个建议标签、`Save`、`Delete`、`Suggested`（`crates/app/src/bookmarks.rs:116-335`、`crates/app/src/shell.rs:88`）。
 - 导入：`Import…` 选择 Netscape HTML，解析实体、单双引号、`TAGS`；合并标签并刷新列表。导出：`Export…` 写 Netscape HTML（`crates/app/src/bookmark_io.rs:10-46`、`crates/app/src/bookmarks.rs:162-217`）。
-- 导入/导出的成功与失败只有 `tracing` 日志，界面无 toast（`crates/app/src/bookmarks.rs:178-213`）。
+- 导入/导出结果在工具栏就地显示 4 秒（`BOOKMARK_STATUS_MS`）：`Imported {n} bookmarks`、`Exported {n} bookmarks`、`Import failed`、`No bookmarks found in that file`；日志仍保留原文（`crates/app/src/bookmarks.rs`）。
 
 ## 9. 设置面板
 
