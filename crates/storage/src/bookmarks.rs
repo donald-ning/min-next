@@ -17,9 +17,19 @@ impl Storage {
         if url.is_empty() {
             return Ok(());
         }
-        let mut merged = self
-            .bookmark(url)?
-            .map(|bookmark| bookmark.tags)
+        // Read-merge-write in one transaction: without it two writers can
+        // drop each other's tags (the bug was invisible on one connection).
+        let tx = self.conn.unchecked_transaction()?;
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT tags FROM bookmarks WHERE url = ?1",
+                params![url],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut merged = existing
+            .as_deref()
+            .map(crate::schema::decode_tags)
             .unwrap_or_default();
         for tag in tags {
             let tag = tag.trim();
@@ -31,7 +41,7 @@ impl Storage {
                 merged.push(tag.to_string());
             }
         }
-        self.conn.execute(
+        tx.execute(
             r#"
             INSERT INTO bookmarks (url, title, created_at, tags) VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT(url) DO UPDATE SET
@@ -41,6 +51,7 @@ impl Storage {
             "#,
             params![url, title, now_epoch(), crate::schema::encode_tags(&merged)],
         )?;
+        tx.commit()?;
         Ok(())
     }
 

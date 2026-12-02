@@ -2,7 +2,8 @@
 //!
 //! Modelled on Min's `js/searchbar/searchbarPlugins.js`: plugins are queried in
 //! order and their results are concatenated (deduplicated by URL) until the
-//! panel is full. History leads, open tabs follow, then the search row.
+//! panel is full: calculator, history, bookmarks, top sites, open tabs, bangs,
+//! remote completions, then the search row (`search_suggest.rs`).
 
 mod bangs;
 mod calculator;

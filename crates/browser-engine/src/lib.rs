@@ -350,6 +350,13 @@ mod tests {
     fn missing_tab_returns_error() {
         let mut engine = MockBrowserEngine::default();
         assert!(matches!(engine.stop(99), Err(BrowserError::UnknownTab(99))));
+
+        // A rejected navigation must not leave a count behind for the probe.
+        assert!(matches!(
+            engine.navigate(99, "https://example.com"),
+            Err(BrowserError::UnknownTab(99))
+        ));
+        assert_eq!(engine.navigation_count(99), 0);
     }
 
     #[test]

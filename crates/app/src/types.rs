@@ -15,7 +15,7 @@ pub(crate) const TITLEBAR_LEFT_INSET: f32 = 75.;
 pub(crate) const TITLEBAR_LEFT_INSET: f32 = 5.;
 
 /// Entries listed by the `!history` / `!bookmarks` views. Min lazily renders up
-/// to 1000; this panel has no scrolling yet, so it shows the newest few.
+/// to 1000; this panel scrolls past 420 px but still caps the row count.
 pub(crate) const PLACE_VIEW_LIMIT: usize = 200;
 
 pub(crate) const ENGINE_NAME: &str = if cfg!(all(feature = "cef", target_os = "macos")) {

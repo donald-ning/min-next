@@ -1,7 +1,7 @@
 //! DuckDuckGo instant answers (`js/searchbar/instantAnswerPlugin.js`).
 //!
 //! Min fetches `api.duckduckgo.com` for every search-bar edit longer than three
-//! characters (debounced 150 ms, skipped for URLs and private tabs) and shows
+//! characters (debounced 180 ms, skipped for URLs and private tabs) and shows
 //! the answer above the suggestion list. The same endpoint is used here; the
 //! request runs on the background executor and the card renders from the
 //! shell's stored answer.

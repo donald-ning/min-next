@@ -86,15 +86,16 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn navigate(&mut self, tab_id: TabId, url: &str) -> Result<(), BrowserError> {
-        self.navigations
-            .entry(tab_id)
-            .and_modify(|count| *count += 1)
-            .or_insert(1);
+        // Validate first: a rejected navigation must not bump the probe count.
         let state = self.update(tab_id, |state| {
             state.url = url.to_owned();
             state.title = url.to_owned();
             state.is_loading = true;
         })?;
+        self.navigations
+            .entry(tab_id)
+            .and_modify(|count| *count += 1)
+            .or_insert(1);
         self.tabs.get_mut(&tab_id).expect("tab exists").is_loading = false;
         self.events.push(BrowserEvent::LoadFinished { tab_id });
         self.events.push(BrowserEvent::NavigationChanged {

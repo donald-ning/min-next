@@ -49,7 +49,8 @@ impl Shell {
             .unwrap_or_default();
     }
 
-    /// Longest nap before a timed UI state expires: zoom pill, download auto-hide, tab fade.
+    /// Shortest wait before a timed UI state expires: zoom pill, download
+    /// auto-hide, tab fade. The host loop sleeps for the smallest of these.
     pub(crate) fn next_wait(&self) -> Option<std::time::Duration> {
         let zoom = self.zoom_hint.map(|(_, shown)| {
             std::time::Duration::from_millis(crate::types::ZOOM_HINT_MS)

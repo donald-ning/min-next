@@ -165,7 +165,9 @@ impl Shell {
                     };
                     rows.push(
                         div()
-                            .id(("task-tab", task_index * 50 + tab_index))
+                            // Tab ids are unique across tasks; index math
+                            // collided once a task held 50+ tabs.
+                            .id(("task-tab", tab.id as usize))
                             .cursor_pointer()
                             .flex()
                             .items_center()

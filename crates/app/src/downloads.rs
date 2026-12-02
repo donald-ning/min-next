@@ -262,7 +262,10 @@ pub(crate) fn download_status(entry: &DownloadEntry) -> String {
         DownloadState::Failed => "Failed".to_string(),
         DownloadState::Paused => "Paused".to_string(),
         DownloadState::Active if entry.total > 0 => {
-            let percent = (entry.received as f64 / entry.total as f64 * 100.0).round() as i64;
+            // CEF can over-report bytes (unknown length, or a server that keeps
+            // sending); Min never shows more than 100%.
+            let fraction = (entry.received as f64 / entry.total as f64).clamp(0.0, 1.0);
+            let percent = (fraction * 100.0).round() as i64;
             format!(
                 "{} of {} ({percent}%)",
                 format_size(entry.received),
@@ -303,6 +306,18 @@ mod tests {
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(10 * 1024 * 1024), "10 MB");
         assert_eq!(format_size(-5), "0 B");
+    }
+
+    #[test]
+    fn progress_never_exceeds_one_hundred_percent() {
+        let status = download_status(&DownloadEntry {
+            file: "/tmp/a".into(),
+            name: "a".into(),
+            received: 200,
+            total: 100,
+            state: DownloadState::Active,
+        });
+        assert_eq!(status, "200 B of 100 B (100%)");
     }
 
     #[test]

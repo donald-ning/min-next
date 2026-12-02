@@ -244,7 +244,7 @@ pub(crate) fn encode_tags(tags: &[String]) -> String {
     serde_json::to_string(tags).unwrap_or_else(|_| "[]".to_string())
 }
 
-fn decode_tags(raw: &str) -> Vec<String> {
+pub(crate) fn decode_tags(raw: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
 }
 

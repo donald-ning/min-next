@@ -12,6 +12,9 @@ static HTTPS_TOP_SITES: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../assets/https_top_sites.json")).unwrap_or_default()
 });
 
+/// Test helper: the DuckDuckGo default. Production callers pass the engine
+/// the user picked to `normalize_with`.
+#[cfg(test)]
 pub fn normalize(input: &str) -> String {
     normalize_with(input, SearchEngine::DuckDuckGo)
 }
@@ -22,7 +25,8 @@ pub fn normalize_with(input: &str, engine: SearchEngine) -> String {
         return "about:blank".into();
     }
     if let Some(rest) = text.strip_prefix("view-source:") {
-        return format!("view-source:{}", normalize(rest));
+        // Keep the caller's engine: the inner text may be a search, not a URL.
+        return format!("view-source:{}", normalize_with(rest, engine));
     }
     if is_url(text) {
         // Min prefers HTTPS over HTTP when the domain is in its upgrade list.
@@ -177,6 +181,21 @@ mod tests {
         assert_eq!(complete("example"), "example.com");
         assert_eq!(complete("example.com"), "example.com");
         assert_eq!(complete("https://example.com/x"), "https://example.com/x");
+    }
+
+    #[test]
+    fn view_source_keeps_the_selected_engine() {
+        assert_eq!(
+            normalize_with("view-source:niagara falls", SearchEngine::Google),
+            format!(
+                "view-source:{}",
+                SearchEngine::Google.search_url("niagara falls")
+            )
+        );
+        assert_eq!(
+            normalize("view-source:example.com"),
+            "view-source:https://example.com"
+        );
     }
 
     #[test]

@@ -19,7 +19,7 @@
 - 公共后缀（PSL crate）、`localhost`、IPv4/IPv6、带端口的主机视为 URL。
 - 裸 `http://` 仅当域名在 Min 的 HTTPS 升级名单内才升级为 `https://`，其余保持；无 scheme 的域名默认 `http://`，由站点自行重定向。
 - 其余（含空格、未知 TLD）作为搜索词交给当前搜索引擎；空输入得到 `about:blank`（`crates/app/src/suggestions/url.rs:21-45`）。
-- 已知偏差：`view-source:` 的内层解析固定走 DuckDuckGo，用户在设置里选了 Google/Bing/Baidu 时内层仍按 DDG 搜索（`crates/app/src/suggestions/url.rs:24-26`）。
+- `view-source:` 的内层文本沿用当前搜索引擎（设置成 Google 时，`view-source:niagara falls` 用 Google 搜索）。
 
 ## 3. 建议流水线
 

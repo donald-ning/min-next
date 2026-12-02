@@ -41,7 +41,7 @@
 - 日期规则：仅当最后活动早于“今天 − 5 天”时显示 `Month D, YYYY`（`crates/app/src/min_rules.rs:111-120`）。
 - 搜索：占位符 `Search tasks and tabs`；对 `url + " " + title` 做子串过滤；非空查询时无匹配标签的任务整段隐藏（`crates/app/src/shell.rs:45`、`crates/app/src/task_sheet.rs:35-42`）。
 - 底部 `New Task` 按钮 44 px 高（`crates/app/src/task_sheet.rs:312-327`）。
-- 行 ElementId 为 `task_index * 50 + tab_index`；单任务超过 50 个标签时序号会与其它任务撞车，代码未防护（`crates/app/src/task_sheet.rs:168`）。
+- 行 ElementId 使用全局唯一的 `tab.id`，跨任务不会撞车（`crates/app/src/task_sheet.rs:168`）。
 
 ## 4. 启动策略
 
@@ -83,7 +83,7 @@
 | `!nametask` | 重命名当前任务 | 新名字 |
 
 - `!task` / `!movetotask` 的建议列表最多 8 条并排除当前任务（`crates/app/src/tasks.rs:217-231`）。
-- `!nametask` 未做专注模式拦截（其它三个都做了），这是实现与其它 bang 的不一致（`crates/app/src/tasks.rs:274-285`）。
+- 四个任务 bang 在专注模式下都直接返回，不修改任务（`crates/app/src/tasks.rs:274-285`）。
 
 ## 8. 失败与边界
 

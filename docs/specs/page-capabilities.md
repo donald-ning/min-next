@@ -56,7 +56,7 @@
 
 - 目标目录 `~/Downloads`（`HOME` 缺失时为临时目录）；重名从 ` (1)` 递增到 ` (999)`，仅替换 `/ \ :` 三个字符，空文件名回落 `download`（`crates/app/src/platform.rs:91-98`、`crates/browser-engine/src/cef_backend/handlers.rs:227-333`）。
 - 标题栏入口 `⤓`（进行中显示数量）；面板标题 `Downloads`，按钮 `Clear`、`×`（`crates/app/src/downloads_panel.rs:28-64`）。
-- 状态文案：`Completed`、`Failed`、`Paused`、`{received} of {total} ({pct}%)`、`{n} downloaded`（`crates/app/src/downloads.rs:259-274`）。
+- 状态文案：`Completed`、`Failed`、`Paused`、`{received} of {total} ({pct}%)`、`{n} downloaded`；百分比夹在 0–100（CEF 可能报 `received > total`）（`crates/app/src/downloads.rs:259-274`）。
 - 行按钮：进行中 `Pause` / `Resume`、`Cancel`；完成 `Save…` 与在 Finder 中显示 `⌕`；失败 `×`（`crates/app/src/downloads_panel.rs:131-220`）。
 - 完成行可拖出为原生文件（Finder 等可接收）；`Save…` 是**复制副本**到选定路径，原文件保留（`crates/app/src/save_panel.rs:13-30`）。
 - 自动隐藏：没有进行中项且距最后一次完成 ≥120 s 时关闭面板，但保留已结束条目直到 Clear/关闭（`crates/app/src/downloads.rs:22-35,204-215`）。

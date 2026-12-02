@@ -148,7 +148,9 @@ impl Shell {
             ));
             self.selected = 0;
             self.commands.push(Command::Activate { tab: tab_id });
+            self.set_page_focus(false);
             self.set_input(window, cx, "");
+            self.input.update(cx, |state, cx| state.focus(window, cx));
             self.mode = Mode::Search;
         } else if was_selected {
             self.selected = index.min(self.tasks.len() - 1);
@@ -272,6 +274,9 @@ impl Shell {
     }
 
     fn name_task_arg(&mut self, arg: &str, cx: &mut Context<Self>) {
+        if self.blocked_in_focus(cx) {
+            return;
+        }
         let name = arg.trim();
         if name.is_empty() {
             return;
