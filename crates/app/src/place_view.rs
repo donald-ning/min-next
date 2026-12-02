@@ -199,7 +199,9 @@ impl Shell {
                         .max_h(px(420.))
                         .overflow_y_scroll()
                         .track_scroll(&self.place_scroll)
-                        .child(div().flex().flex_col().children(children)),
+                        .flex()
+                        .flex_col()
+                        .children(children),
                 )
                 .into_any_element(),
         )

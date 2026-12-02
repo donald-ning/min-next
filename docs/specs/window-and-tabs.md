@@ -46,6 +46,7 @@
 - **私密标签**：`⇧⌘P` 新建，标题 `New Private Tab`，标记 `⊘`；不写历史、不写建议、不注入密码脚本（`crates/app/src/tabs.rs:45`、`crates/app/src/navigation.rs:160-171`）。
 - **切换**：`activate` 隐藏其它所有 live 视图再显示目标；页面状态、滚动位置、前进/后退历史保留（`crates/app/src/view_runtime.rs:87-112`）。
 - **关闭**：`⌘W`、中键、或向下滚轮（像素 >65 或行数 >3，无修饰键，900 ms 去重）；关闭后选中左邻，没有则右邻（`crates/app/src/tab_nav.rs:10-40`、`crates/app/src/min_rules.rs`）。
+- **关闭动画**：先播放 150 ms 动画再从数据里移除（`TAB_CLOSE_MS`）。Min 是向上滑出；GPUI 这一版没有元素级 translate，这里改为同长度淡出，属于有意偏差（`crates/app/src/tabs.rs` 的 `close_tab` / `finish_close_tab`、`crates/app/src/chrome.rs` 的 `with_animation`）。
 - **关闭栈**：每个任务 25 条，`⇧⌘T` 恢复最近一条，超出丢弃最旧（`crates/app/src/tabs.rs:266-270`）。
 - **复制标签**：`⇧⌘D`；**关闭全部**：`⌥⇧⌘N`，保留一个空白标签（`crates/app/src/tabs.rs:110-130`）。
 - **打开页面请求的窗口**：`target=_blank` / `window.open` 被引擎取消并上报，宿主按 disposition 开前台/后台标签，继承私密状态（`crates/browser-engine/src/lib.rs:155-166`、`crates/app/src/tabs.rs:161-178`）。
@@ -87,7 +88,7 @@
 
 - 原生菜单：`Min Next`（Settings… / Quit Min Next）、`File`（New Tab / New Private Tab / New Task / Open Location / Bookmark This Page / Bookmarks / History / Reload / Close Tab / Close Window / Downloads / Command Palette / Settings…）、`Edit`（Find）、`View`（Task Sheet / Zoom In / Zoom Out / Actual Size / Reader View / Focus Mode / Toggle Full Screen）（`crates/app/src/menu.rs:16-54`）。
 - `⋯` 面板：宽 236 px，贴标题栏右 4 px；行文案带快捷键（`⌘T`、`⇧⌘P`、`⌘N`、`⌘R`、`⌘D`、`⌘E`、`⌘,`、`⇧⌘J`、`⌘Q`）；书签项在已收藏时变为 `Remove Bookmark`（`crates/app/src/menu.rs:95-185`）。
-- 命令面板：`⌘E`，23 项（New Tab … Quit Min Next），宽 520 px、距顶 64 px，行区最高 420 px 可滚动；空结果文案 `No matching commands`；过滤为大小写不敏感子串，↑/↓ 环绕（`crates/app/src/palette.rs:38-98`）。
+- 命令面板：`⌘E`，23 项（New Tab … Quit Min Next），宽 520 px、距顶 64 px，行区最高 420 px 可滚动，↑/↓ 移动时把选中行滚进视野；空结果文案 `No matching commands`；过滤为大小写不敏感子串，↑/↓ 环绕（`crates/app/src/palette.rs:38-98`）。
 - 快捷键列由 `keymap_spec` 的绑定表推导（`shortcut_for` / `format_keystroke`），不再硬编码；测试 `palette_shortcuts_come_from_the_keymap` 保证每个动作都有出处。
 - 专注模式：`⇧⌘F` 或 View 菜单；每次开启弹出说明：标题 `You're in Focus Mode.`、正文 `In focus mode, you can't create new tabs or switch tasks. Uncheck Focus Mode in the View menu to leave it.`、按钮 `OK`（`crates/app/src/menu.rs:57-93, 219-243`）。
 - 被专注模式拦截：新建/复制/全关标签、新建/切换/删除任务、恢复标签、`!task` / `!movetotask` / `!closetask`（`crates/app/src/tabs.rs:36,113,127`、`crates/app/src/tasks.rs:10,62,102,112,127,235,251,261,417`）。

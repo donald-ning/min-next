@@ -166,6 +166,9 @@ impl Shell {
                 if let Some((view, filter)) = parse_place_view(&self.query) {
                     let rows = self.cached_place_rows(view, &filter);
                     self.place_selected = next_place_row(&rows, self.place_selected, delta);
+                    if let Some(index) = self.place_selected {
+                        self.place_scroll.scroll_to_item(index);
+                    }
                     cx.notify();
                     return;
                 }
@@ -187,6 +190,7 @@ impl Shell {
             return;
         }
         self.palette_selected = move_selection(self.palette_selected, len, delta);
+        self.palette_scroll.scroll_to_item(self.palette_selected);
         cx.notify();
     }
 
@@ -330,7 +334,10 @@ impl Shell {
                                 .max_h(px(420.))
                                 .overflow_y_scroll()
                                 .track_scroll(&self.palette_scroll)
-                                .child(div().flex().flex_col().gap(px(4.)).children(body)),
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .children(body),
                         ),
                 )
                 .into_any_element(),

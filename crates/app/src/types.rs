@@ -163,6 +163,21 @@ pub(crate) fn zoom_percent(factor: f64) -> i32 {
 /// Min's zoom hint stays visible for 900 ms after the last zoom step.
 pub(crate) const ZOOM_HINT_MS: u64 = 900;
 
+/// Min animates a closing tab for 150 ms. GPUI has no element-level
+/// translate here, so this build fades the tab out over the same window.
+pub(crate) const TAB_CLOSE_MS: u64 = 150;
+
+/// A tab playing its close animation before it is removed.
+pub(crate) struct ClosingTab {
+    pub(crate) id: TabId,
+}
+
+impl ClosingTab {
+    pub(crate) fn new(id: TabId) -> Self {
+        Self { id }
+    }
+}
+
 /// The hint stays visible for `ZOOM_HINT_MS` after the last zoom step.
 pub(crate) fn zoom_hint_active(shown: std::time::Instant, now: std::time::Instant) -> bool {
     now.saturating_duration_since(shown) < std::time::Duration::from_millis(ZOOM_HINT_MS)

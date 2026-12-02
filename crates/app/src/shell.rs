@@ -379,6 +379,7 @@ impl Shell {
             remote_query: String::new(),
             remote_generation: 0,
             hovered_tab: None,
+            closing_tabs: Vec::new(),
             hovered_place: None,
             place_selected: None,
             place_scroll: gpui_kit::ScrollHandle::new(),

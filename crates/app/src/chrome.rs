@@ -8,8 +8,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, MouseButton, ObjectFit, ScrollEvent, Stateful, WindowControlArea,
-    div, img, px, rgb,
+    Animation, AnimationExt, AnyElement, Context, Div, MouseButton, ObjectFit, ScrollEvent,
+    Stateful, WindowControlArea, div, img, px, rgb,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -189,6 +189,17 @@ impl Shell {
                                     .child("×"),
                             );
                         }
+                        if self.closing_tabs.iter().any(|closing| closing.id == tab.id) {
+                            // GPUI has no element-level translate, so Min's
+                            // slide-out becomes a fade over the same 150 ms.
+                            return cell
+                                .with_animation(
+                                    ("tab-closing", tab.id as usize),
+                                    Animation::new(std::time::Duration::from_millis(TAB_CLOSE_MS)),
+                                    |cell, progress| cell.opacity(1.0 - progress),
+                                )
+                                .into_any_element();
+                        }
                         cell.into_any_element()
                     })
                     .collect();
@@ -273,7 +284,24 @@ impl Shell {
                             .appearance(false)
                             .bordered(false)
                             .with_size(Size::Large),
-                    ),
+                    )
+                    .child({
+                        // Min's tab editor keeps a bookmark star next to the
+                        // address field.
+                        let url = self.active_tab().url.clone();
+                        let star: AnyElement = if url.starts_with("http") {
+                            let marked = self.bookmark_urls.contains(&url);
+                            icon_button("edit-bookmark", if marked { "★" } else { "☆" })
+                                .text_size(px(16.))
+                                .on_click(
+                                    cx.listener(|shell, _, _window, cx| shell.toggle_bookmark(cx)),
+                                )
+                                .into_any_element()
+                        } else {
+                            div().w(px(0.)).into_any_element()
+                        };
+                        star
+                    }),
             ),
         };
 

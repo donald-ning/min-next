@@ -7,7 +7,7 @@
 ## 1. 打开与提交
 
 - `⌘L` / `⌘K` 或点击当前标签进入编辑模式：地址栏替换标签条，填入当前 URL 并全选；空白标签启动时自动进入该模式（`crates/app/src/shell.rs:286-289,339-348`、`crates/app/src/editor.rs:319-370`）。
-- 占位符 `Search or enter address`（`crates/app/src/shell.rs:25`）。
+- 占位符 `Search or enter address`；栏右侧有书签星（已收藏 `★`、未收藏 `☆`，非 http(s) 页面不显示），点击切换当前页书签（`crates/app/src/chrome.rs` 的 `Mode::Search` 分支）。
 - 编辑真实网页时，页面区盖一层半透明占位层（浅色白、深色黑）；点击页面拦截并退出编辑。空白标签的新标签页不遮盖（`crates/app/src/render.rs:50-75`）。
 - Enter 提交：优先打开建议列表选中项；否则按 URL 规则解析后导航（`crates/app/src/editor.rs:37-51,103`）。
 - `⌘Enter`：非 URL 的输入补全为 `.com` 后提交（`crates/app/src/editor.rs:14-29`）。
@@ -67,7 +67,7 @@
 ## 7. `!history` / `!bookmarks`
 
 - 入口：`⇧⌘H` / `⇧⌘B`、命令面板、菜单；地址栏写入 `!history ` / `!bookmarks ` 前缀（`crates/app/src/search_panel.rs:38-52`）。
-- ↑/↓ 在行之间移动（跳过日期标题，两端环绕），选中行高亮；Enter 打开选中行，即使还没输入过滤词也生效。空过滤词且没有选中时，Enter 只把 `!history ` / `!bookmarks ` 补进地址栏；有过滤词且没有选中时打开最新一条（`crates/app/src/palette.rs:133-150`、`crates/app/src/editor.rs:53-90`、`crates/app/src/suggestions/places.rs:38-60`）。
+- ↑/↓ 在行之间移动（跳过日期标题，两端环绕），选中行高亮并自动滚进视野；Enter 打开选中行，即使还没输入过滤词也生效。空过滤词且没有选中时，Enter 只把 `!history ` / `!bookmarks ` 补进地址栏；有过滤词且没有选中时打开最新一条（`crates/app/src/palette.rs:133-150`、`crates/app/src/editor.rs:53-90`、`crates/app/src/suggestions/places.rs:38-60`）。
 - 行数上限 200（`PLACE_VIEW_LIMIT`），面板最大高 420 px 后可纵向滚动；行 40 px，标题 15 px、URL 13 px，均省略号（`crates/app/src/types.rs:17-19`、`crates/app/src/place_view.rs:180-203`）。
 - 相对日期标题原文：`Just now`、`A few minutes ago`、`In the past hour`、`Today`、`Yesterday`、`In the past week`、`In the past month`、`Longer ago`、`{Month} {Year}`（`crates/app/src/suggestions/places.rs:122-150`）。
 - 书签行最多显示 3 个 `#tag`；历史中已收藏行前置 `★`；悬停出现 `✎`（书签编辑）与 `×`（删除）（`crates/app/src/place_view.rs:64-176`）。

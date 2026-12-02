@@ -214,6 +214,8 @@ pub(crate) struct Shell {
     remote_query: String,
     remote_generation: u64,
     hovered_tab: Option<usize>,
+    /// Tabs fading out before removal (Min closes after a 150 ms animation).
+    closing_tabs: Vec<ClosingTab>,
     hovered_place: Option<usize>,
     /// Focused row in a `!history` / `!bookmarks` list (headings included).
     place_selected: Option<usize>,

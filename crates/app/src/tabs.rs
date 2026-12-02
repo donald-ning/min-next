@@ -2,6 +2,7 @@
 
 use crate::Shell;
 use crate::types::*;
+use browser_engine::TabId;
 use browser_engine::WindowOpenDisposition;
 use gpui_kit::{ClipboardItem, Context, Window};
 
@@ -252,7 +253,74 @@ impl Shell {
         cx.notify();
     }
 
+    /// Starts Min's 150 ms close animation; `finish_close_tab` removes the
+    /// tab when it ends. The tab stays clickable (and guarded) meanwhile.
     pub(crate) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs().get(index).map(|tab| tab.id) else {
+            return;
+        };
+        if self.closing_tabs.iter().any(|closing| closing.id == tab) {
+            return;
+        }
+        self.closing_tabs.push(ClosingTab::new(tab));
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(TAB_CLOSE_MS))
+                .await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                shell.finish_close_tab(tab, window, cx)
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn finish_close_tab(
+        &mut self,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.closing_tabs.retain(|closing| closing.id != tab);
+        tracing::debug!("tab {tab}: close animation finished");
+        let location = self
+            .tasks
+            .iter()
+            .enumerate()
+            .find_map(|(task_index, task)| {
+                task.tabs
+                    .iter()
+                    .position(|candidate| candidate.id == tab)
+                    .map(|tab_index| (task_index, tab_index))
+            });
+        let Some((task_index, tab_index)) = location else {
+            cx.notify();
+            return;
+        };
+        if task_index == self.selected {
+            self.remove_tab(tab_index, window, cx);
+        } else {
+            self.remove_tab_in_background_task(task_index, tab_index);
+        }
+        cx.notify();
+    }
+
+    /// Removes a tab whose task is not selected: no selection change, but the
+    /// view closes and an emptied task disappears.
+    fn remove_tab_in_background_task(&mut self, task_index: usize, tab_index: usize) {
+        let removed = self.tasks[task_index].tabs.remove(tab_index);
+        self.commands.push(Command::Close { tab: removed.id });
+        let task = &mut self.tasks[task_index];
+        task.active = task.active.min(task.tabs.len().saturating_sub(1));
+        if task.tabs.is_empty() {
+            self.tasks.remove(task_index);
+            if task_index < self.selected {
+                self.selected -= 1;
+            }
+        }
+    }
+
+    fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index >= self.tabs().len() {
             return;
         }
