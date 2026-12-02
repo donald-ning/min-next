@@ -51,6 +51,7 @@ impl Shell {
         self.query = phrase.to_string();
         self.hovered_place = None;
         self.place_selected = None;
+        self.panel_selected = None;
         self.tag_rename = None;
         self.bookmark_edit = None;
         if view == PlaceView::Bookmarks {
@@ -83,10 +84,14 @@ impl Shell {
         if results.is_empty() && instant.is_none() {
             return None;
         }
+        // The instant card leads the list, so it takes index 0 and every
+        // result shifts by one while it is visible.
+        let offset = usize::from(instant.is_some());
 
         let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(answer) = instant {
             let url = answer.url.clone();
+            let selected = self.suggest_index == Some(0);
             rows.push(
                 div()
                     .id("suggest-instant")
@@ -97,6 +102,7 @@ impl Shell {
                     .px(px(9.))
                     .py(px(8.))
                     .hover(|style| style.bg(rgb(hover_bg())))
+                    .when(selected, |this| this.bg(rgb(selection_bg())))
                     .on_click(
                         cx.listener(move |shell, _, _window, cx| shell.commit_location(&url, cx)),
                     )
@@ -132,7 +138,7 @@ impl Shell {
             );
         }
         for (index, suggestion) in results.iter().enumerate() {
-            let selected = self.suggest_index == Some(index);
+            let selected = self.suggest_index == Some(offset + index);
             let row = if suggestion.kind == SuggestionKind::Calculator {
                 let copied = self.calculator_copied;
                 div()
@@ -339,26 +345,14 @@ impl Shell {
     /// `showSuggestions`): the other tasks with a name/number filter, plus a
     /// create row for `!movetotask <new name>`.
     pub(crate) fn task_bang_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let text = self.query.trim_start();
-        let (phrase, rest) = match text.split_once(char::is_whitespace) {
-            Some((phrase, rest)) => (phrase, rest.trim()),
-            None => (text, ""),
-        };
-        let command = match phrase {
-            "!task" => BangCommand::SwitchTask,
-            "!movetotask" => BangCommand::MoveToTask,
-            _ => return None,
-        };
-        let rows = self.matching_tasks(rest);
-        let create = command == BangCommand::MoveToTask && !rest.is_empty() && rows.is_empty();
-        if rows.is_empty() && !create {
-            return None;
-        }
+        let (command, rows, create, rest) = self.task_bang_options()?;
+        let create_index = rows.len();
 
         let mut children: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
             .map(|(index, (task_index, name))| {
+                let selected = self.panel_selected == Some(index);
                 div()
                     .id(("task-bang", index))
                     .cursor_pointer()
@@ -368,6 +362,7 @@ impl Shell {
                     .h(px(40.))
                     .px(px(9.))
                     .hover(|style| style.bg(rgb(hover_bg())))
+                    .when(selected, |this| this.bg(rgb(selection_bg())))
                     .on_click(cx.listener(move |shell, _, window, cx| match command {
                         BangCommand::SwitchTask => shell.select_task(task_index, window, cx),
                         BangCommand::MoveToTask => shell.move_tab_to_task(task_index, window, cx),
@@ -392,7 +387,8 @@ impl Shell {
             .collect();
 
         if create {
-            let name = rest.to_string();
+            let name = rest.clone();
+            let selected = self.panel_selected == Some(create_index);
             children.push(
                 div()
                     .id("task-bang-create")
@@ -403,6 +399,7 @@ impl Shell {
                     .h(px(40.))
                     .px(px(9.))
                     .hover(|style| style.bg(rgb(hover_bg())))
+                    .when(selected, |this| this.bg(rgb(selection_bg())))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.move_active_tab_to_new_task(&name, window, cx)
                     }))
@@ -457,6 +454,7 @@ impl Shell {
                 let phrase = row.phrase.clone();
                 let title = row.title.clone();
                 let clicked = row.clone();
+                let selected = self.panel_selected == Some(index);
                 div()
                     .id(("bang-row", index))
                     .cursor_pointer()
@@ -466,6 +464,7 @@ impl Shell {
                     .h(px(40.))
                     .px(px(9.))
                     .hover(|style| style.bg(rgb(hover_bg())))
+                    .when(selected, |this| this.bg(rgb(selection_bg())))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run_bang_match(clicked.clone(), window, cx)
                     }))

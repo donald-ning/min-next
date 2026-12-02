@@ -33,13 +33,72 @@ impl Shell {
     /// space Min needs before the argument. Everything else goes through the
     /// bang resolution first, then the normal URL/search behaviour.
     pub(crate) fn press_enter(&mut self, text: &str, cx: &mut Context<Self>) {
+        // A focused row in the `!` autocomplete or `!task` panel wins; the
+        // panels replace the result list while they are visible.
+        if self.mode == Mode::Search
+            && !self.palette_open
+            && let Some(index) = self.panel_selected
+        {
+            let matches = crate::suggestions::bang_autocomplete(
+                &self.query,
+                &self.custom_bangs,
+                &self.bang_counts,
+                8,
+            );
+            if let Some(row) = matches.get(index).cloned() {
+                self.panel_selected = None;
+                self.bump_bang(&row.phrase);
+                match row.action {
+                    crate::suggestions::BangMatchAction::Run(command) => {
+                        self.mode = Mode::Tabs;
+                        self.query.clear();
+                        self.hovered_place = None;
+                        self.pending_bang = Some(command);
+                    }
+                    crate::suggestions::BangMatchAction::Fill => {
+                        self.pending_fill = Some(format!("{} ", row.phrase));
+                    }
+                }
+                cx.notify();
+                return;
+            }
+            if let Some((command, rows, create, rest)) = self.task_bang_options() {
+                self.panel_selected = None;
+                let arg = rows
+                    .get(index)
+                    .map(|(task_index, _)| format!("{}", task_index + 1))
+                    .or_else(|| create.then_some(rest));
+                if let Some(arg) = arg {
+                    self.mode = Mode::Tabs;
+                    self.query.clear();
+                    self.hovered_place = None;
+                    self.pending_arg_bang = Some((command, arg));
+                }
+                cx.notify();
+                return;
+            }
+        }
         // Min's keyboardNavigationHelper: Enter opens the focused result.
         if self.mode == Mode::Search
             && !self.palette_open
             && let Some(index) = self.suggest_index
         {
             let query = text.trim().to_string();
-            if let Some(suggestion) = self.suggestions_for(&query).get(index).cloned() {
+            let instant = self.current_instant(&query).cloned();
+            let offset = usize::from(instant.is_some());
+            if offset == 1
+                && index == 0
+                && let Some(answer) = instant
+            {
+                self.suggest_index = None;
+                self.commit_location(&answer.url, cx);
+                return;
+            }
+            if let Some(suggestion) = self
+                .suggestions_for(&query)
+                .get(index.saturating_sub(offset))
+                .cloned()
+            {
                 self.suggest_index = None;
                 if suggestion.kind == crate::suggestions::SuggestionKind::Calculator {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(suggestion.title));
@@ -169,6 +228,7 @@ impl Shell {
 
     /// Fills the editor from the pump (Input handlers have no window).
     pub(crate) fn apply_fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::debug!("editor: filled {text:?}");
         self.overlay = false;
         self.mode = Mode::Search;
         self.set_page_focus(false);
@@ -176,6 +236,7 @@ impl Shell {
         self.query = text.to_string();
         self.suggest_index = None;
         self.hovered_place = None;
+        self.panel_selected = None;
         self.set_input(window, cx, text);
         self.input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
@@ -305,6 +366,7 @@ impl Shell {
         self.calculator_copied = false;
         self.hovered_place = None;
         self.place_selected = None;
+        self.panel_selected = None;
         self.bookmark_edit = None;
         self.set_page_focus(true);
         cx.notify();
@@ -332,6 +394,7 @@ impl Shell {
             self.mode = Mode::Tabs;
             self.query.clear();
             self.place_selected = None;
+            self.panel_selected = None;
             self.tag_rename = None;
             self.bookmark_edit = None;
             self.set_page_focus(true);

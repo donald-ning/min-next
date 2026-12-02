@@ -1,7 +1,7 @@
 //! Command palette: catalog, filtering, execution and panel.
 
 use crate::Shell;
-use crate::suggestions::{PlaceView, next_place_row, parse_place_view};
+use crate::suggestions::{PlaceView, bang_autocomplete, next_place_row, parse_place_view};
 use crate::types::*;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable, Size};
@@ -172,8 +172,25 @@ impl Shell {
                     cx.notify();
                     return;
                 }
+                // The bang and task panels replace the result list while
+                // they are visible, so they own the arrows too.
+                let bangs =
+                    bang_autocomplete(&self.query, &self.custom_bangs, &self.bang_counts, 8);
+                if !bangs.is_empty() {
+                    self.panel_selected = next_suggestion(self.panel_selected, bangs.len(), delta);
+                    cx.notify();
+                    return;
+                }
+                if let Some((_, rows, create, _)) = self.task_bang_options() {
+                    let len = rows.len() + usize::from(create);
+                    self.panel_selected = next_suggestion(self.panel_selected, len, delta);
+                    cx.notify();
+                    return;
+                }
                 let query = self.query.trim().to_string();
-                let len = self.suggestions_for(&query).len();
+                // A visible instant card occupies index 0.
+                let offset = usize::from(self.current_instant(&query).is_some());
+                let len = self.suggestions_for(&query).len() + offset;
                 self.suggest_index = next_suggestion(self.suggest_index, len, delta);
                 tracing::debug!(
                     "suggest: {:?} q={:?} len={len} index={:?}",

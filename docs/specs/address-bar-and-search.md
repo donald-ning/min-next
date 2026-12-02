@@ -32,7 +32,7 @@
 4. 常用站点（仅空查询，按 `visit_count`）
 5. 已打开标签
 6. 内置 bang / 自定义 bang
-7. DuckDuckGo 即时答案卡片（只在 DDG 引擎下）
+7. DuckDuckGo 即时答案卡片（只在 DDG 引擎下）；键盘导航时它占 index 0，其后每个结果后移一位，Enter 打开答案链接
 8. 远程补全（只在本地结果 ≤3 时）
 9. 搜索行
 
@@ -53,7 +53,7 @@
 - 命令 12 条（任务、书签、历史类），其中 `!task` / `!movetotask` / `!closetask` / `!nametask` / `!bookmark` 接受参数（`crates/app/src/suggestions/bangs.rs:118-220`）。
 - 自定义 bang：短语不以 `!` 开头、无空白、`redirect` 必须含 `%s`，否则静默拒绝（`crates/app/src/suggestions/bangs.rs:247-270`）。存 `meta.custom_bangs`，设置面板只列前 8 条。
 - 使用计数：每次运行/填充 +1；某值 >100 时全表 ×0.8 并丢弃 <2 的条目（`crates/app/src/editor.rs:107-123`）。
-- `!` 补全：输入含空白即停止补全；前缀匹配大小写不敏感；按计数降序；最多 8 条（`crates/app/src/suggestions/bangs.rs:328-387`、`crates/app/src/search_panel.rs:441`）。
+- `!` 补全：输入含空白即停止补全；前缀匹配大小写不敏感；按计数降序；最多 8 条（`crates/app/src/suggestions/bangs.rs:328-387`、`crates/app/src/search_panel.rs:441`）。面板可见时 ↑/↓ 在行间移动并高亮，Enter 执行选中行（填充短语或直接运行命令）。
 - 不认识的 bang 落回普通 URL/搜索提交（`crates/app/src/suggestions/bangs.rs:419-443`）。
 
 ## 6. 搜索引擎与网络

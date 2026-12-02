@@ -34,6 +34,7 @@ impl Shell {
                 shell.calculator_copied = false;
                 shell.hovered_place = None;
                 shell.place_selected = None;
+                shell.panel_selected = None;
                 shell.bookmark_edit = None;
                 shell.request_instant(cx);
                 shell.request_remote_suggestions(cx);
@@ -383,6 +384,7 @@ impl Shell {
             closing_tabs: Vec::new(),
             hovered_place: None,
             place_selected: None,
+            panel_selected: None,
             place_scroll: gpui_kit::ScrollHandle::new(),
             find_open: false,
             find_query: String::new(),

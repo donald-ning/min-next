@@ -221,6 +221,8 @@ pub(crate) struct Shell {
     hovered_place: Option<usize>,
     /// Focused row in a `!history` / `!bookmarks` list (headings included).
     place_selected: Option<usize>,
+    /// Focused row in the `!` autocomplete or `!task` panel.
+    panel_selected: Option<usize>,
     place_scroll: gpui_kit::ScrollHandle,
     /// Find-in-page bar (Min's `js/findinpage.js`).
     find_open: bool,

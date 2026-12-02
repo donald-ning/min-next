@@ -5,6 +5,10 @@ use crate::suggestions::BangCommand;
 use crate::types::*;
 use gpui_kit::{Context, Window};
 
+/// Parsed `!task` / `!movetotask` state: command, matching tasks (task index,
+/// name), whether the panel offers a create row, and the raw argument.
+pub(crate) type TaskBangOptions = (BangCommand, Vec<(usize, String)>, bool, String);
+
 impl Shell {
     pub(crate) fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.blocked_in_focus(cx) {
@@ -212,6 +216,26 @@ impl Shell {
             .enumerate()
             .find(|(index, task)| allowed(*index) && task.name.to_lowercase().contains(&needle))
             .map(|(index, _)| index)
+    }
+
+    /// Parsed `!task` / `!movetotask` state for the panel and the keyboard.
+    pub(crate) fn task_bang_options(&self) -> Option<TaskBangOptions> {
+        let text = self.query.trim_start();
+        let (phrase, rest) = match text.split_once(char::is_whitespace) {
+            Some((phrase, rest)) => (phrase, rest.trim()),
+            None => (text, ""),
+        };
+        let command = match phrase {
+            "!task" => BangCommand::SwitchTask,
+            "!movetotask" => BangCommand::MoveToTask,
+            _ => return None,
+        };
+        let rows = self.matching_tasks(rest);
+        let create = command == BangCommand::MoveToTask && !rest.is_empty() && rows.is_empty();
+        if rows.is_empty() && !create {
+            return None;
+        }
+        Some((command, rows, create, rest.to_string()))
     }
 
     /// Tasks listed by `!task` / `!movetotask` argument suggestions, excluding

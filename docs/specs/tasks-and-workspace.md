@@ -82,7 +82,7 @@
 | `!closetask` | 删除指定任务 | 同上 |
 | `!nametask` | 重命名当前任务 | 新名字 |
 
-- `!task` / `!movetotask` 的建议列表最多 8 条并排除当前任务（`crates/app/src/tasks.rs:217-231`）。
+- `!task` / `!movetotask` 的建议列表最多 8 条并排除当前任务（`crates/app/src/tasks.rs:217-231`）。面板可见时 ↑/↓ 选中行，Enter 切到/移到该任务；`!movetotask` 无匹配时最后一行是 `New task “…”`，Enter 走同一路径创建。
 - 四个任务 bang 在专注模式下都直接返回，不修改任务（`crates/app/src/tasks.rs:274-285`）。
 
 ## 8. 失败与边界
