@@ -7,6 +7,7 @@
 
 use super::password_channel::browser_router;
 use super::{push_event, tab_for, update_state};
+use crate::throttle::should_emit;
 use crate::{BrowserEvent, DownloadEvent};
 use cef::wrapper::message_router::MessageRouterBrowserSideHandlerCallbacks;
 use cef::*;
@@ -17,6 +18,9 @@ use std::path::PathBuf;
 thread_local! {
     /// Live download callbacks for pause/resume/cancel.
     static DOWNLOAD_CALLBACKS: RefCell<BTreeMap<String, DownloadItemCallback>> =
+        const { RefCell::new(BTreeMap::new()) };
+    /// Last forwarded progress time per file (see `crate::throttle`).
+    static DOWNLOAD_EMITS: RefCell<BTreeMap<String, std::time::Instant>> =
         const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -268,6 +272,8 @@ wrap_download_handler! {
             }
             let complete = item.is_complete() != 0;
             let canceled = item.is_canceled() != 0;
+            let interrupted = item.is_interrupted() != 0;
+            let paused = item.is_paused() != 0;
             if let Some(callback) = callback {
                 DOWNLOAD_CALLBACKS.with(|callbacks| {
                     let mut callbacks = callbacks.borrow_mut();
@@ -278,17 +284,37 @@ wrap_download_handler! {
                     }
                 });
             }
+            // Chromium calls this for every chunk: forward state changes at
+            // once and plain progress at most once per interval.
+            let received = item.received_bytes();
+            let force = complete || canceled || interrupted || paused || received <= 0;
+            let emit = DOWNLOAD_EMITS.with(|emits| {
+                let mut emits = emits.borrow_mut();
+                let now = std::time::Instant::now();
+                if !should_emit(emits.get(&file).copied(), now, force) {
+                    return false;
+                }
+                if complete || canceled {
+                    emits.remove(&file);
+                } else {
+                    emits.insert(file.clone(), now);
+                }
+                true
+            });
+            if !emit {
+                return;
+            }
             push_event(BrowserEvent::Download(DownloadEvent {
                 tab_id: browser.and_then(tab_for),
                 url: userfree_string(item.url()),
                 file,
                 mime: userfree_string(item.mime_type()),
-                received: item.received_bytes(),
+                received,
                 total: item.total_bytes(),
                 complete,
                 canceled,
-                interrupted: item.is_interrupted() != 0,
-                paused: item.is_paused() != 0,
+                interrupted,
+                paused,
             }));
         }
     }

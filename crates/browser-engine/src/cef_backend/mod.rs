@@ -190,8 +190,9 @@ pub struct CefEngine {
     _app: Option<App>,
     download_dir: PathBuf,
     started: bool,
-    /// Shared in-memory request context for every private tab of this run.
-    private_context: Option<RequestContext>,
+    /// One in-memory request context per private tab, so two private tabs
+    /// never share cookies or storage.
+    private_contexts: BTreeMap<TabId, RequestContext>,
     _loader: Option<library_loader::LibraryLoader>,
 }
 
@@ -202,7 +203,7 @@ impl CefEngine {
             download_dir,
             _app: None,
             started: false,
-            private_context: None,
+            private_contexts: BTreeMap::new(),
             _loader: None,
         }
     }
@@ -418,25 +419,25 @@ impl BrowserEngine for CefEngine {
             },
         );
 
-        if private && self.private_context.is_none() {
+        if private && !self.private_contexts.contains_key(&tab_id) {
             let settings = RequestContextSettings {
                 cache_path: CefString::from(""),
                 persist_session_cookies: 0,
                 ..Default::default()
             };
-            self.private_context = request_context_create_context(Some(&settings), None);
-            if self.private_context.is_none() {
+            let Some(context) = request_context_create_context(Some(&settings), None) else {
                 return Err(BrowserError::Startup(
                     "failed to create the private request context".into(),
                 ));
-            }
-            tracing::info!("cef: in-memory private request context created");
+            };
+            tracing::debug!("cef: tab {tab_id} private request context created");
+            self.private_contexts.insert(tab_id, context);
         }
 
         let mut client = CefClientImpl::new(self.download_dir.clone());
         let url = CefString::from("about:blank");
         let private_context = if private {
-            self.private_context.as_mut()
+            self.private_contexts.get_mut(&tab_id)
         } else {
             None
         };
@@ -610,6 +611,7 @@ impl BrowserEngine for CefEngine {
         if let Some(host) = browser.host() {
             host.close_browser(1);
         }
+        self.private_contexts.remove(&tab_id);
         STATES.with(|states| states.borrow_mut().remove(&tab_id));
         Ok(())
     }

@@ -10,6 +10,8 @@ use thiserror::Error;
 #[cfg(any(test, all(feature = "cef", target_os = "macos")))]
 mod pump;
 pub mod shortcut;
+#[cfg(any(test, all(feature = "cef", target_os = "macos")))]
+mod throttle;
 
 pub type TabId = u64;
 

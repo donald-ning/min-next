@@ -111,7 +111,7 @@
 ## 8. 私密数据边界
 
 - 私密标签不写历史、不进建议、不保存密码、不取 favicon；拦截发生在 app 层，storage 的 history 表没有 private 列（`crates/app/src/navigation.rs:160-171`、`crates/storage/src/schema.rs:100-109`）。
-- 私密标签使用内存 request context，paint 与网络缓存不落盘；同一次运行内所有私密标签共享该 context（`crates/browser-engine/src/cef_backend/mod.rs:421-434`）。
+- 私密标签使用内存 request context，paint 与网络缓存不落盘；每个私密标签一个独立 context，标签关闭时释放，因此私密标签之间也不共享登录态（`crates/browser-engine/src/cef_backend/mod.rs`）。
 - 不写遥测、无账号、无云同步。
 
 ## 9. 故障与降级

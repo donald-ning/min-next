@@ -61,6 +61,7 @@
 - 完成行可拖出为原生文件（Finder 等可接收）；`Save…` 是**复制副本**到选定路径，原文件保留（`crates/app/src/save_panel.rs:13-30`）。
 - 自动隐藏：没有进行中项且距最后一次完成 ≥120 s 时关闭面板，但保留已结束条目直到 Clear/关闭（`crates/app/src/downloads.rs:22-35,204-215`）。
 - 状态机：`Done` / `Failed` 为终态，后续事件不再改状态；`canceled || interrupted` → `Failed`（`crates/app/src/downloads.rs:39-60`）。
+- 进度事件按文件节流：纯进度最多每 120 ms 一条；完成、取消、中断、暂停/恢复与首条事件立即转发（`crates/browser-engine/src/throttle.rs`）。
 
 ## 8. 密码
 
@@ -88,7 +89,8 @@
 
 ## 11. 私密标签
 
-- 独立的内存 CEF request context：`cache_path: ""`、不持久 session cookie；同一次运行内所有私密标签共享，退出丢弃（`crates/browser-engine/src/cef_backend/mod.rs:421-434`）。
+- 独立的内存 CEF request context：`cache_path: ""`、不持久 session cookie；每个私密标签一个 context，关闭标签即释放（`crates/browser-engine/src/cef_backend/mod.rs`）。
+- 每个私密标签有独立的 CEF request context：互不共享 cookie、缓存与存储，关闭标签即丢弃（`crates/browser-engine/src/cef_backend/mod.rs`）。从私密页开出的新标签也是独立 context，不再继承原标签的登录态。
 - 不写历史、不进建议、不保存密码、不取 favicon（`crates/app/src/navigation.rs:160-171`、`crates/app/src/favicons.rs:28-33`）。
 - 从页面开出的新标签继承私密状态（`crates/app/src/tabs.rs:161-178`）。
 

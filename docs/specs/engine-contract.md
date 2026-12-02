@@ -152,10 +152,10 @@
 ## 8. 已知缺口
 
 - 视图回收不在引擎：`BROWSERS` 无上限，只有宿主 `ViewRuntime` 限制 10 个并按 LRU 关闭。
-- 事件队列无界、无节流；下载进度逐条入队。
+- 事件队列无界；下载进度已改为按文件节流（默认 120 ms，状态变化立即转发），但其余事件（导航、favicon）仍不节流。
 - 导航类方法忽略 CEF 返回值，宿主无法区分“已执行”与“被拒绝”；`reload` 不可靠，崩溃后宿主改用 Navigate。
 - `shutdown` 是固定 50×4 ms 轮询，不是事件驱动；`CefEngine` 未实现 `Drop`，必须由宿主显式调用。
-- 私有标签共享一个 request context，不是每标签隔离。
+- 私有标签按标签隔离 request context；从私密页打开的新标签不会继承原页面的 cookie。
 - `WindowOpen.features` 注释说是 `window.open` 的 feature 字符串，实际只写 `"scripted"` 或空串。
 - 未开 `cef` 或非 macOS 时没有真实后端，只能跑 Mock，trait 无编译期提示。
 
