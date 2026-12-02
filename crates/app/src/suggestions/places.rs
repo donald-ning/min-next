@@ -33,6 +33,30 @@ pub fn parse_place_view(query: &str) -> Option<(PlaceView, String)> {
     None
 }
 
+/// Next selectable row for Up/Down in a places view: headings are skipped and
+/// the selection wraps, like Min's `keyboardNavigationHelper`.
+pub fn next_place_row(rows: &[PlaceRow], current: Option<usize>, delta: isize) -> Option<usize> {
+    let selectable: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.heading.is_none())
+        .map(|(index, _)| index)
+        .collect();
+    if selectable.is_empty() {
+        return None;
+    }
+    let position = current.and_then(|index| selectable.iter().position(|&row| row == index));
+    let next = match (position, delta) {
+        (None, delta) if delta < 0 => selectable.len() - 1,
+        (None, _) => 0,
+        (Some(position), delta) => {
+            let len = selectable.len() as isize;
+            ((position as isize + delta % len + len) % len) as usize
+        }
+    };
+    Some(selectable[next])
+}
+
 /// One line of a places view: either a Min-style relative-date heading or an
 /// entry (`heading` is `Some` for headings).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -435,3 +435,26 @@ fn normalizes_hosts_and_searches() {
         "https://duckduckgo.com/?q=niagara+falls"
     );
 }
+
+#[test]
+fn place_selection_skips_headings_and_wraps() {
+    let row = |heading: Option<&str>, title: &str, url: &str| PlaceRow {
+        heading: heading.map(str::to_string),
+        title: title.into(),
+        url: url.into(),
+        tags: Vec::new(),
+    };
+    let rows = vec![
+        row(Some("Today"), "", ""),
+        row(None, "A", "https://a.example/"),
+        row(Some("Yesterday"), "", ""),
+        row(None, "B", "https://b.example/"),
+    ];
+
+    assert_eq!(next_place_row(&rows, None, 1), Some(1));
+    assert_eq!(next_place_row(&rows, None, -1), Some(3));
+    assert_eq!(next_place_row(&rows, Some(1), 1), Some(3));
+    assert_eq!(next_place_row(&rows, Some(3), 1), Some(1));
+    assert_eq!(next_place_row(&rows, Some(1), -1), Some(3));
+    assert_eq!(next_place_row(&[], None, 1), None);
+}

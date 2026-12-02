@@ -2,7 +2,7 @@
 
 use crate::types::*;
 use crate::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Window, div, px, rgb};
+use gpui_kit::{AnyElement, Context, FontWeight, Window, div, px, rgb, rgba};
 
 type ErrorAction = fn(&mut Shell, &mut Window, &mut Context<Shell>);
 
@@ -57,6 +57,15 @@ impl Render for Shell {
                             .left_0()
                             .right_0()
                             .bottom_0()
+                            // Min's edit mode veils the page while the address
+                            // bar is open; a blank tab keeps its new-tab page.
+                            .bg(if self.active_tab_is_blank() {
+                                rgba(0x00000000)
+                            } else if is_dark() {
+                                rgba(0x00000066)
+                            } else {
+                                rgba(0xFFFFFFA6)
+                            })
                             .on_click(
                                 cx.listener(|shell, _, _window, cx| shell.dismiss_search(cx)),
                             ),

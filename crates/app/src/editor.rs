@@ -64,11 +64,20 @@ impl Shell {
             let Some(storage) = self.storage.as_ref() else {
                 return;
             };
-            let rows = place_rows(view, storage, &filter, 1, now_epoch());
-            if let Some(row) = rows.iter().find(|row| row.heading.is_none()) {
-                let url = row.url.clone();
-                self.commit_location(&url, cx);
-            }
+            // Up/Down picks a row; Enter opens the focused row. Without a
+            // selection this falls back to the newest entry (Min's
+            // keyboardNavigationHelper).
+            let rows = place_rows(view, storage, &filter, PLACE_VIEW_LIMIT, now_epoch());
+            let target = self
+                .place_selected
+                .filter(|&index| rows.get(index).is_some_and(|row| row.heading.is_none()))
+                .or_else(|| rows.iter().position(|row| row.heading.is_none()));
+            let Some(row) = target.and_then(|index| rows.get(index)) else {
+                return;
+            };
+            let url = row.url.clone();
+            self.place_selected = None;
+            self.commit_location(&url, cx);
             return;
         }
         match resolve_bang(text, &self.custom_bangs) {
@@ -283,6 +292,7 @@ impl Shell {
         self.query.clear();
         self.calculator_copied = false;
         self.hovered_place = None;
+        self.place_selected = None;
         self.bookmark_edit = None;
         self.set_page_focus(true);
         cx.notify();
@@ -309,6 +319,7 @@ impl Shell {
         if self.mode == Mode::Search {
             self.mode = Mode::Tabs;
             self.query.clear();
+            self.place_selected = None;
             self.bookmark_edit = None;
             self.set_page_focus(true);
             cx.notify();

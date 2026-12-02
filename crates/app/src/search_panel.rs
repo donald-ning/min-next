@@ -50,6 +50,7 @@ impl Shell {
         self.mode = Mode::Search;
         self.query = phrase.to_string();
         self.hovered_place = None;
+        self.place_selected = None;
         self.bookmark_edit = None;
         if view == PlaceView::Bookmarks {
             self.refresh_tag_options();

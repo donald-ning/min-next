@@ -33,6 +33,7 @@ impl Shell {
                 shell.suggest_index = None;
                 shell.calculator_copied = false;
                 shell.hovered_place = None;
+                shell.place_selected = None;
                 shell.bookmark_edit = None;
                 shell.request_instant(cx);
                 shell.request_remote_suggestions(cx);
@@ -368,6 +369,7 @@ impl Shell {
             remote_generation: 0,
             hovered_tab: None,
             hovered_place: None,
+            place_selected: None,
             place_scroll: gpui_kit::ScrollHandle::new(),
             find_open: false,
             find_query: String::new(),

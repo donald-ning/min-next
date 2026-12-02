@@ -104,7 +104,6 @@
 | 后台标签节流 | 未做；CEF Alloy 在 macOS 不响应 `WasHidden`，隐藏视图定时器继续跑，只靠 10 视图 LRU |
 | 网页内输入法 / 滚动 / resize / DPI | 已实现但未人工验收（ROADMAP P0） |
 | 关闭滑出动画、站点主色染 navbar、内联标签编辑器、音频/阅读/权限图标 | 未实现 |
-| 编辑模式页面占位层 | 未实现 |
 | 查找的 PDF 路径、⌘Enter follow-link 已做 | PDF 路径未做 |
 | 扩展 / 广告拦截 / 站点权限 | 未实现（见 out-of-scope） |
 | 应用内明暗主题覆盖 | 未实现（见 out-of-scope） |

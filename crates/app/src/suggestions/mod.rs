@@ -19,7 +19,9 @@ pub use bangs::{
     CustomBangPlugin, bang_autocomplete, parse_tags, resolve_bang,
 };
 pub use calculator::CalculatorPlugin;
-pub use places::{PlaceRow, PlaceView, parse_place_view, parse_tag_filter, place_rows};
+pub use places::{
+    PlaceRow, PlaceView, next_place_row, parse_place_view, parse_tag_filter, place_rows,
+};
 pub use plugins::{BookmarkPlugin, HistoryPlugin, OpenTabsPlugin, SearchPlugin, TopSitesPlugin};
 #[cfg(test)]
 pub use url::normalize as normalize_location;

@@ -41,6 +41,7 @@ impl Shell {
             return None;
         }
         let hovered = self.hovered_place;
+        let selected = self.place_selected;
 
         let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + leading.len());
         children.extend(leading);
@@ -79,6 +80,7 @@ impl Shell {
                 .px(px(9.))
                 .pr(px(30.))
                 .hover(|style| style.bg(rgb(hover_bg())))
+                .when(selected == Some(index), |this| this.bg(rgb(selection_bg())))
                 .on_hover(cx.listener(move |shell, is_hovered: &bool, _window, cx| {
                     let target = if *is_hovered { Some(index) } else { None };
                     if shell.hovered_place != target {

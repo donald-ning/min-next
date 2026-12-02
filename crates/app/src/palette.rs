@@ -1,7 +1,7 @@
 //! Command palette: catalog, filtering, execution and panel.
 
 use crate::Shell;
-use crate::suggestions::PlaceView;
+use crate::suggestions::{PlaceView, next_place_row, parse_place_view};
 use crate::types::*;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable, Size};
@@ -133,6 +133,15 @@ impl Shell {
     pub(crate) fn palette_move(&mut self, delta: isize, cx: &mut Context<Self>) {
         if !self.palette_open {
             if self.mode == Mode::Search {
+                // Places views own Up/Down: the visible rows are not
+                // suggestions, so moving `suggest_index` would be invisible
+                // and Enter would open the wrong row.
+                if let Some((view, filter)) = parse_place_view(&self.query) {
+                    let rows = self.cached_place_rows(view, &filter);
+                    self.place_selected = next_place_row(&rows, self.place_selected, delta);
+                    cx.notify();
+                    return;
+                }
                 let query = self.query.trim().to_string();
                 let len = self.suggestions_for(&query).len();
                 self.suggest_index = next_suggestion(self.suggest_index, len, delta);
