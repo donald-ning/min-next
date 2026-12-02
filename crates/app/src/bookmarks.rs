@@ -105,6 +105,67 @@ impl Shell {
             .unwrap_or_default();
     }
 
+    /// Starts renaming a tag group from the `!bookmarks` tag bar.
+    pub(crate) fn begin_tag_rename(
+        &mut self,
+        tag: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tag_rename = Some(tag.to_string());
+        self.tag_rename_input.update(cx, |state, cx| {
+            state.set_value(tag.to_string(), window, cx);
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_tag_rename(&mut self, cx: &mut Context<Self>) {
+        if self.tag_rename.take().is_some() {
+            self.pending_focus_input = true;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn commit_tag_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(from) = self.tag_rename.take() else {
+            return;
+        };
+        let value = self.tag_rename_input.read(cx).value().to_string();
+        let to = value.trim().trim_start_matches('#').trim().to_string();
+        if !to.is_empty() && !to.eq_ignore_ascii_case(&from) {
+            if let Some(storage) = &self.storage
+                && let Err(error) = storage.rename_tag(&from, &to)
+            {
+                tracing::debug!("bookmark tag rename: {error}");
+            }
+            self.refresh_tag_options();
+            self.invalidate_places();
+        }
+        self.pending_focus_input = true;
+        cx.notify();
+    }
+
+    /// Deletes a tag from every bookmark (the `!bookmarks` tag bar).
+    pub(crate) fn delete_tag_group(&mut self, tag: &str, cx: &mut Context<Self>) {
+        if let Some(storage) = &self.storage
+            && let Err(error) = storage.delete_tag(tag)
+        {
+            tracing::debug!("bookmark tag delete: {error}");
+        }
+        self.refresh_tag_options();
+        self.invalidate_places();
+        if self
+            .tag_rename
+            .as_deref()
+            .is_some_and(|current| current.eq_ignore_ascii_case(tag))
+        {
+            self.tag_rename = None;
+        }
+        cx.notify();
+    }
+
     fn tag_suggestions(&self, selected: &[String]) -> Vec<String> {
         self.bookmark_tag_options
             .iter()
@@ -365,6 +426,31 @@ impl Shell {
                 .into_iter()
                 .map(|tag| add_filter_tag(tag, &text, &tags, cx)),
         );
+        let mut bar_children: Vec<AnyElement> = Vec::with_capacity(chips.len() + 1);
+        if self.tag_rename.is_some() {
+            bar_children.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(text_dim()))
+                            .child("Rename tag"),
+                    )
+                    .child(
+                        div().w(px(180.)).h(px(24.)).child(
+                            Input::new(&self.tag_rename_input)
+                                .appearance(false)
+                                .bordered(false)
+                                .with_size(Size::Small),
+                        ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        bar_children.extend(chips);
         Some(
             div()
                 .id("bookmark-tag-bar")
@@ -374,7 +460,7 @@ impl Shell {
                 .gap(px(5.))
                 .px(px(9.))
                 .h(px(30.))
-                .children(chips)
+                .children(bar_children)
                 .into_any_element(),
         )
     }
@@ -478,6 +564,8 @@ fn add_filter_tag(tag: String, text: &str, tags: &[String], cx: &mut Context<She
     let mut next = tags.to_vec();
     next.push(tag.clone());
     let phrase = bookmark_phrase(text, &next);
+    let rename = tag.clone();
+    let delete = tag.clone();
     div()
         .id(format!("add-tag-{tag}"))
         .cursor_pointer()
@@ -485,6 +573,7 @@ fn add_filter_tag(tag: String, text: &str, tags: &[String], cx: &mut Context<She
         .h(px(24.))
         .flex()
         .items_center()
+        .gap(px(4.))
         .rounded(px(5.))
         .border_1()
         .border_color(rgb(border()))
@@ -493,5 +582,31 @@ fn add_filter_tag(tag: String, text: &str, tags: &[String], cx: &mut Context<She
         .hover(|style| style.bg(rgb(hover_bg())))
         .on_click(cx.listener(move |shell, _, window, cx| shell.apply_fill(&phrase, window, cx)))
         .child(format!("#{tag}"))
+        .child(
+            div()
+                .id(format!("rename-tag-{tag}"))
+                .cursor_pointer()
+                .px(px(1.))
+                .text_size(px(11.))
+                .hover(|style| style.text_color(rgb(crate::theme::text())))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    shell.begin_tag_rename(&rename, window, cx);
+                }))
+                .child("✎"),
+        )
+        .child(
+            div()
+                .id(format!("delete-tag-{tag}"))
+                .cursor_pointer()
+                .px(px(1.))
+                .text_size(px(12.))
+                .hover(|style| style.text_color(rgb(crate::theme::text())))
+                .on_click(cx.listener(move |shell, _, _window, cx| {
+                    cx.stop_propagation();
+                    shell.delete_tag_group(&delete, cx);
+                }))
+                .child("×"),
+        )
         .into_any_element()
 }

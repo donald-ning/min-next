@@ -86,6 +86,64 @@ impl Storage {
         Ok(())
     }
 
+    /// Deletes a tag from every bookmark (the whole tag group). Returns the
+    /// number of bookmarks that changed.
+    pub fn delete_tag(&self, tag: &str) -> Result<usize, StorageError> {
+        self.retag(tag, None)
+    }
+
+    /// Renames a tag on every bookmark; an existing target keeps one copy.
+    pub fn rename_tag(&self, from: &str, to: &str) -> Result<usize, StorageError> {
+        let to = to.trim();
+        if to.is_empty() {
+            return Ok(0);
+        }
+        self.retag(from, Some(to))
+    }
+
+    fn retag(&self, from: &str, to: Option<&str>) -> Result<usize, StorageError> {
+        let from = from.trim().trim_start_matches('#').trim();
+        if from.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let rows: Vec<(String, String)> = {
+            let mut statement = tx.prepare("SELECT url, tags FROM bookmarks")?;
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let mut changed = 0;
+        for (url, raw) in rows {
+            let mut next: Vec<String> = Vec::with_capacity(4);
+            let mut touched = false;
+            for tag in crate::schema::decode_tags(&raw) {
+                if tag.eq_ignore_ascii_case(from) {
+                    touched = true;
+                    if let Some(to) = to
+                        && !next
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(to))
+                    {
+                        next.push(to.to_string());
+                    }
+                } else {
+                    next.push(tag);
+                }
+            }
+            if !touched {
+                continue;
+            }
+            tx.execute(
+                "UPDATE bookmarks SET tags = ?2 WHERE url = ?1",
+                params![url, crate::schema::encode_tags(&next)],
+            )?;
+            changed += 1;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// Distinct tags ranked by bookmark count (Min's tag suggestions).
     pub fn all_tags(&self) -> Result<Vec<(String, i64)>, StorageError> {
         let mut statement = self

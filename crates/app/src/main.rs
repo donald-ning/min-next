@@ -198,6 +198,9 @@ pub(crate) struct Shell {
     place_cache: Option<PlaceCache>,
     places_revision: u64,
     tag_input: Entity<InputState>,
+    /// Tag being renamed from the `!bookmarks` tag bar.
+    tag_rename: Option<String>,
+    tag_rename_input: Entity<InputState>,
     pending_add_tag: bool,
     /// The bookmark editor closed; refocus the address field on the next tick.
     pending_focus_input: bool,
@@ -252,6 +255,7 @@ pub(crate) struct Shell {
     _bang_subscription: Subscription,
     _find_subscription: Subscription,
     _tag_subscription: Subscription,
+    _tag_rename_subscription: Subscription,
     _appearance_subscription: Subscription,
 }
 fn main() {

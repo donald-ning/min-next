@@ -94,6 +94,14 @@ impl Shell {
             }
         });
 
+        let tag_rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tag name"));
+        let tag_rename_subscription =
+            cx.subscribe(&tag_rename_input, |shell, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    shell.commit_tag_rename(cx);
+                }
+            });
+
         crate::theme::apply(window, cx);
         let appearance_subscription = window.observe_window_appearance(crate::theme::apply);
 
@@ -359,6 +367,8 @@ impl Shell {
             place_cache: None,
             places_revision: 0,
             tag_input,
+            tag_rename: None,
+            tag_rename_input,
             pending_add_tag: false,
             pending_focus_input: false,
             passwords: Vec::new(),
@@ -401,6 +411,7 @@ impl Shell {
             _bang_subscription: bang_subscription,
             _find_subscription: find_subscription,
             _tag_subscription: tag_subscription,
+            _tag_rename_subscription: tag_rename_subscription,
             _appearance_subscription: appearance_subscription,
         };
         if start_in_editor {

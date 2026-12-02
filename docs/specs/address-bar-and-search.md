@@ -38,6 +38,7 @@
 
 - 条数：空查询 5 条、非空查询 6 条（`crates/app/src/search_suggest.rs:55`）。
 - 去重键：计算器用 `title`，其它用 `url`；空键与 `about:blank` 直接丢弃（`crates/app/src/suggestions/mod.rs:54-61`）。
+- 行内图标：站点类结果（历史/书签/常用站点/已开标签）左侧 16 px 站点图标（favicon，缺失时首字母色块），搜索行 `⌕`，bang 行 `!`（`crates/app/src/search_panel.rs` 的 `suggestion_icon`）。
 - 评价：历史 FTS 排序为 URL 前缀优先 → bm25 → visit_count → id；LIKE 回退为 URL 前缀 → 标题前缀 → 其它（`crates/storage/src/history.rs:46-80`）。
 
 ## 4. 计算器
@@ -66,11 +67,12 @@
 ## 7. `!history` / `!bookmarks`
 
 - 入口：`⇧⌘H` / `⇧⌘B`、命令面板、菜单；地址栏写入 `!history ` / `!bookmarks ` 前缀（`crates/app/src/search_panel.rs:38-52`）。
-- ↑/↓ 在行之间移动（跳过日期标题，两端环绕），选中行高亮；Enter 打开选中行，没有选中时打开最新一条（`crates/app/src/palette.rs:133-150`、`crates/app/src/editor.rs:53-80`、`crates/app/src/suggestions/places.rs:38-60`）。
+- ↑/↓ 在行之间移动（跳过日期标题，两端环绕），选中行高亮；Enter 打开选中行，即使还没输入过滤词也生效。空过滤词且没有选中时，Enter 只把 `!history ` / `!bookmarks ` 补进地址栏；有过滤词且没有选中时打开最新一条（`crates/app/src/palette.rs:133-150`、`crates/app/src/editor.rs:53-90`、`crates/app/src/suggestions/places.rs:38-60`）。
 - 行数上限 200（`PLACE_VIEW_LIMIT`），面板最大高 420 px 后可纵向滚动；行 40 px，标题 15 px、URL 13 px，均省略号（`crates/app/src/types.rs:17-19`、`crates/app/src/place_view.rs:180-203`）。
 - 相对日期标题原文：`Just now`、`A few minutes ago`、`In the past hour`、`Today`、`Yesterday`、`In the past week`、`In the past month`、`Longer ago`、`{Month} {Year}`（`crates/app/src/suggestions/places.rs:122-150`）。
 - 书签行最多显示 3 个 `#tag`；历史中已收藏行前置 `★`；悬停出现 `✎`（书签编辑）与 `×`（删除）（`crates/app/src/place_view.rs:64-176`）。
 - 标签过滤：`#tag` 前缀、大小写不敏感、多个标签为 AND（`crates/storage/src/bookmarks.rs:174-197`）。
+- 标签管理：未启用的标签 chip 带 `✎`（重命名，内联输入框，回车提交、Esc 取消）与 `×`（从所有书签删除该标签）；两者作用于整个标签组，底层是 `rename_tag` / `delete_tag`（`crates/storage/src/bookmarks.rs`）。
 - ``#`` 过滤在 SQL 侧完成，避免旧实现只筛最近一页（`crates/storage/src/schema.rs:266-285`）。
 
 ## 8. 书签编辑与导入导出
@@ -111,6 +113,6 @@
 
 已实测：`example.org` → `http://example.org`；`niagara falls` → DuckDuckGo；Google 搜索 URL 与设置截图；`!history` 多行截断与 420 px 滚动容器；建议面板首行高亮、预览卡、Enter 打开选中项（Mock 截图）。
 
-2026-12-02：places 列表的 ↑/↓ 选择规则由 `place_selection_skips_headings_and_wraps` 单测覆盖；Mock 脚本跑通 `focus-location → type:!history → down → enter → quit`，未崩溃。选中行高亮与滚动跟随仍未人工验收。
+2026-12-02：places 列表的 ↑/↓ 规则由 `place_selection_skips_headings_and_wraps` 单测覆盖；Mock 隔离 profile 写入 2 条书签后，脚本 `focus-location → type:!bookmarks → down → enter` 导航到选中的 `https://rust-lang.org/`（debug 日志确认）。选中行高亮与滚动跟随仍未人工验收。
 
 未验证：滚轮在建议列表中移动、`!bookmarks` 导入/导出的文件面板点击、真实网络下的远程补全延迟。

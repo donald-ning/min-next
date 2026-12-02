@@ -4,7 +4,7 @@ use crate::Shell;
 use crate::suggestions::*;
 use crate::types::*;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Window, div, px, rgb};
+use gpui_kit::{AnyElement, Context, ObjectFit, Window, div, img, px, rgb};
 use gpui_kit::{ClipboardItem, FontWeight};
 
 impl Shell {
@@ -51,6 +51,7 @@ impl Shell {
         self.query = phrase.to_string();
         self.hovered_place = None;
         self.place_selected = None;
+        self.tag_rename = None;
         self.bookmark_edit = None;
         if view == PlaceView::Bookmarks {
             self.refresh_tag_options();
@@ -188,10 +189,15 @@ impl Shell {
                             .w(px(16.))
                             .text_size(px(13.))
                             .text_color(rgb(text_dim()))
-                            .child("⌕"),
+                            .child(if suggestion.kind == SuggestionKind::Bang {
+                                "!"
+                            } else {
+                                "⌕"
+                            }),
                     )
                     .child(div().text_size(px(15.)).child(suggestion.title.clone()))
             } else {
+                let icon = self.suggestion_icon(&suggestion.url);
                 let mut url_cell = div()
                     .flex()
                     .items_center()
@@ -228,6 +234,7 @@ impl Shell {
                         let url = suggestion.url.clone();
                         move |shell, _, _window, cx| shell.commit_location(&url, cx)
                     }))
+                    .child(icon)
                     .child(url_cell)
                     .child(
                         div()
@@ -502,6 +509,36 @@ impl Shell {
                 .children(rows)
                 .into_any_element(),
         )
+    }
+
+    /// Min shows the site's icon on place suggestions; without a cached
+    /// favicon it falls back to the site initial on its avatar colour, the
+    /// same rule the tab strip uses.
+    fn suggestion_icon(&self, url: &str) -> AnyElement {
+        if let Some(image) = self.favicon_for(url) {
+            return img(image)
+                .w(px(16.))
+                .h(px(16.))
+                .flex_none()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element();
+        }
+        if url.starts_with("http") {
+            let host = crate::sites::host(url);
+            return div()
+                .flex_none()
+                .size(px(16.))
+                .rounded(px(4.))
+                .bg(rgb(crate::sites::color(&host)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.))
+                .text_color(rgb(0xffffff))
+                .child(crate::sites::initial(&host).to_string())
+                .into_any_element();
+        }
+        div().w(px(16.)).into_any_element()
     }
 
     /// Queries the places list only when the filter, day or data changed.

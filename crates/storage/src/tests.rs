@@ -440,6 +440,30 @@ fn bookmark_tags_merge_filter_and_rank() {
 }
 
 #[test]
+fn tags_can_be_renamed_and_deleted_as_a_group() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .add_bookmark("https://a.example/", "A", &["work".into(), "read".into()])
+        .unwrap();
+    storage
+        .add_bookmark("https://b.example/", "B", &["Work".into()])
+        .unwrap();
+
+    assert_eq!(storage.rename_tag("work", "job").unwrap(), 2);
+    let tags = storage.all_tags().unwrap();
+    assert!(
+        tags.iter()
+            .any(|(tag, count)| tag.eq_ignore_ascii_case("job") && *count == 2)
+    );
+    assert!(!tags.iter().any(|(tag, _)| tag.eq_ignore_ascii_case("work")));
+
+    assert_eq!(storage.delete_tag("job").unwrap(), 2);
+    let tags = storage.all_tags().unwrap();
+    assert!(!tags.iter().any(|(tag, _)| tag.eq_ignore_ascii_case("job")));
+    assert!(tags.iter().any(|(tag, _)| tag.eq_ignore_ascii_case("read")));
+}
+
+#[test]
 fn passwords_save_list_and_remove() {
     let storage = Storage::open_in_memory().unwrap();
     storage.save_password("https://a.example", "alice").unwrap();

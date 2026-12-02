@@ -55,29 +55,41 @@ impl Shell {
                 PlaceView::History => "!history",
                 PlaceView::Bookmarks => "!bookmarks",
             };
+            // A focused row wins even before a filter is typed: "!bookmarks"
+            // plus Down/Enter must open that row instead of refilling the
+            // phrase.
+            let focused = self.place_selected.and_then(|index| {
+                let storage = self.storage.as_ref()?;
+                let rows = place_rows(view, storage, &filter, PLACE_VIEW_LIMIT, now_epoch());
+                rows.get(index)
+                    .filter(|row| row.heading.is_none())
+                    .map(|row| row.url.clone())
+            });
+            if let Some(url) = focused {
+                self.place_selected = None;
+                self.commit_location(&url, cx);
+                return;
+            }
             if filter.is_empty() {
                 self.bump_bang(phrase);
                 self.pending_fill = Some(format!("{phrase} "));
                 cx.notify();
                 return;
             }
-            let Some(storage) = self.storage.as_ref() else {
-                return;
+            // No focused row: the newest entry, like Min's
+            // keyboardNavigationHelper.
+            let newest = {
+                let Some(storage) = self.storage.as_ref() else {
+                    return;
+                };
+                let rows = place_rows(view, storage, &filter, PLACE_VIEW_LIMIT, now_epoch());
+                rows.iter()
+                    .find(|row| row.heading.is_none())
+                    .map(|row| row.url.clone())
             };
-            // Up/Down picks a row; Enter opens the focused row. Without a
-            // selection this falls back to the newest entry (Min's
-            // keyboardNavigationHelper).
-            let rows = place_rows(view, storage, &filter, PLACE_VIEW_LIMIT, now_epoch());
-            let target = self
-                .place_selected
-                .filter(|&index| rows.get(index).is_some_and(|row| row.heading.is_none()))
-                .or_else(|| rows.iter().position(|row| row.heading.is_none()));
-            let Some(row) = target.and_then(|index| rows.get(index)) else {
-                return;
-            };
-            let url = row.url.clone();
-            self.place_selected = None;
-            self.commit_location(&url, cx);
+            if let Some(url) = newest {
+                self.commit_location(&url, cx);
+            }
             return;
         }
         match resolve_bang(text, &self.custom_bangs) {
@@ -320,6 +332,7 @@ impl Shell {
             self.mode = Mode::Tabs;
             self.query.clear();
             self.place_selected = None;
+            self.tag_rename = None;
             self.bookmark_edit = None;
             self.set_page_focus(true);
             cx.notify();
@@ -344,6 +357,10 @@ impl Shell {
         }
         if self.palette_open {
             self.close_palette(cx);
+            return;
+        }
+        if self.tag_rename.is_some() {
+            self.cancel_tag_rename(cx);
             return;
         }
         if self.bookmark_edit.is_some() {
