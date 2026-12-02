@@ -371,7 +371,7 @@ impl Shell {
             tag_input,
             tag_rename: None,
             tag_rename_input,
-            bookmark_status: None,
+            status_message: None,
             pending_add_tag: false,
             pending_focus_input: false,
             passwords: Vec::new(),
@@ -473,5 +473,25 @@ impl Shell {
     pub(crate) fn set_input(&self, window: &mut Window, cx: &mut Context<Self>, text: &str) {
         self.input
             .update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+}
+
+impl Shell {
+    /// Shows a transient status line shared by the bookmark bar, settings and
+    /// the password panel.
+    pub(crate) fn set_status(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.status_message = Some((text.into(), std::time::Instant::now()));
+        cx.notify();
+    }
+
+    pub(crate) fn expire_status(&mut self, cx: &mut Context<Self>) {
+        if self
+            .status_message
+            .as_ref()
+            .is_some_and(|(_, shown)| shown.elapsed().as_millis() >= UI_STATUS_MS as u128)
+        {
+            self.status_message = None;
+            cx.notify();
+        }
     }
 }

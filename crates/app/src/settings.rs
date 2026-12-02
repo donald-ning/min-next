@@ -87,13 +87,20 @@ impl Shell {
     }
 
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
-        if let Some(storage) = &self.storage
-            && let Err(error) = storage.clear_history()
-        {
-            tracing::debug!("history clear: {error}");
-        }
+        let cleared = self
+            .storage
+            .as_ref()
+            .and_then(|storage| match storage.clear_history() {
+                Ok(count) => Some(count),
+                Err(error) => {
+                    tracing::debug!("history clear: {error}");
+                    None
+                }
+            })
+            .unwrap_or(0);
         self.invalidate_places();
         self.history_entries = 0;
+        self.set_status(format!("Cleared {cleared} history entries"), cx);
         cx.notify();
     }
 
@@ -408,6 +415,12 @@ impl Shell {
                                         ),
                                 ),
                         )
+                        .children(self.status_message.as_ref().map(|(text, _)| {
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(text_dim()))
+                                .child(text.clone())
+                        }))
                         .child(
                             div().flex().justify_end().child(
                                 div()

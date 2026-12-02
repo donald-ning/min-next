@@ -163,6 +163,10 @@ pub(crate) fn zoom_percent(factor: f64) -> i32 {
 /// Min's zoom hint stays visible for 900 ms after the last zoom step.
 pub(crate) const ZOOM_HINT_MS: u64 = 900;
 
+/// How long a transient status line (import/export, clear history, …)
+/// stays visible.
+pub(crate) const UI_STATUS_MS: u64 = 4000;
+
 /// Min animates a closing tab for 150 ms. GPUI has no element-level
 /// translate here, so this build fades the tab out over the same window.
 pub(crate) const TAB_CLOSE_MS: u64 = 150;

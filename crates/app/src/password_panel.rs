@@ -36,6 +36,7 @@ impl Shell {
         let origin = origin.to_string();
         let username = username.to_string();
         self.refresh_passwords();
+        self.set_status(format!("Removed login for {origin}"), cx);
         cx.notify();
         // `security` may block; delete the Keychain item off the UI thread.
         cx.spawn(async move |_this, cx| {
@@ -190,6 +191,12 @@ impl Shell {
                                 .text_color(rgb(text_dim()))
                                 .child("Passwords are stored in the macOS Keychain."),
                         )
+                        .children(self.status_message.as_ref().map(|(text, _)| {
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(text_dim()))
+                                .child(text.clone())
+                        }))
                         .child(div().flex().flex_col().gap(px(2.)).children(rows)),
                 )
                 .into_any_element(),

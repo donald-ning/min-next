@@ -174,7 +174,7 @@ pub(crate) fn spawn(
             entity.update(cx, |shell, cx| {
                 shell.expire_zoom_hint(cx);
                 shell.expire_download_panel(cx);
-                shell.expire_bookmark_status(cx);
+                shell.expire_status(cx);
             });
 
             #[cfg(all(feature = "cef", target_os = "macos"))]

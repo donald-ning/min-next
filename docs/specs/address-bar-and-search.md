@@ -79,7 +79,7 @@
 
 - 编辑器行内展开：`Add tag` 输入框、最多 5 个建议标签、`Save`、`Delete`、`Suggested`（`crates/app/src/bookmarks.rs:116-335`、`crates/app/src/shell.rs:88`）。
 - 导入：`Import…` 选择 Netscape HTML，解析实体、单双引号、`TAGS`；合并标签并刷新列表。导出：`Export…` 写 Netscape HTML（`crates/app/src/bookmark_io.rs:10-46`、`crates/app/src/bookmarks.rs:162-217`）。
-- 导入/导出结果在工具栏就地显示 4 秒（`BOOKMARK_STATUS_MS`）：`Imported {n} bookmarks`、`Exported {n} bookmarks`、`Import failed`、`No bookmarks found in that file`；日志仍保留原文（`crates/app/src/bookmarks.rs`）。
+- 导入/导出结果在工具栏就地显示 4 秒（`UI_STATUS_MS`）：`Imported {n} bookmarks`、`Exported {n} bookmarks`、`Import failed`、`No bookmarks found in that file`；同一状态行也用于设置里的 `Clear History` 与密码删除，日志仍保留原文（`crates/app/src/shell.rs` 的 `set_status`）。
 
 ## 9. 设置面板
 

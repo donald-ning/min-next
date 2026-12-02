@@ -79,8 +79,8 @@ impl Shell {
             .then(|| {
                 std::time::Duration::from_millis(7500).saturating_sub(self.fade_tick.elapsed())
             });
-        let status = self.bookmark_status.as_ref().map(|(_, shown)| {
-            std::time::Duration::from_millis(crate::bookmarks::BOOKMARK_STATUS_MS)
+        let status = self.status_message.as_ref().map(|(_, shown)| {
+            std::time::Duration::from_millis(crate::types::UI_STATUS_MS)
                 .saturating_sub(shown.elapsed())
         });
         [zoom, downloads, fade, status].into_iter().flatten().min()
