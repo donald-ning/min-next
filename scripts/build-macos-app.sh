@@ -7,7 +7,7 @@
 #   scripts/build-macos-app.sh --cef --run  # build + bundle + open the app
 #
 # The CEF build needs the runtime in $CEF_PATH (default ~/.local/share/cef);
-# see docs/DEVELOPMENT.md. The bundle is written to target/bundle/Min Next.app.
+# see docs/deployment-guide.md. The bundle is written to target/bundle/Min Next.app.
 set -euo pipefail
 
 usage() {
@@ -53,7 +53,7 @@ if [ "$engine" = cef ]; then
     export CEF_PATH="${CEF_PATH:-$HOME/.local/share/cef}"
     if [ ! -d "$CEF_PATH" ]; then
         echo "CEF runtime not found at $CEF_PATH" >&2
-        echo "run export-cef-dir from a cef-rs checkout first (see docs/DEVELOPMENT.md)" >&2
+        echo "run export-cef-dir from a cef-rs checkout first (see docs/deployment-guide.md)" >&2
         exit 1
     fi
     cargo build "${cargo_args[@]}" --features cef

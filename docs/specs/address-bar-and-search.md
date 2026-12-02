@@ -1,0 +1,112 @@
+# 地址栏与搜索
+
+> 读者：下一个会话的 AI。行为与数字来自源码；行号为 2026-12-02 的工作区。
+> 范围：地址栏、URL 判定、建议流水线、bang、搜索引擎、即时答案与远程补全、`!history` / `!bookmarks`、书签导入导出。
+> 不在本规格：SQLite 表与 FTS5 细节见 `data-and-privacy.md`；下载/查找/阅读视图见 `page-capabilities.md`。
+
+## 1. 打开与提交
+
+- `⌘L` / `⌘K` 或点击当前标签进入编辑模式：地址栏替换标签条，填入当前 URL 并全选；空白标签启动时自动进入该模式（`crates/app/src/shell.rs:286-289,339-348`、`crates/app/src/editor.rs:319-370`）。
+- 占位符 `Search or enter address`（`crates/app/src/shell.rs:25`）。
+- Enter 提交：优先打开建议列表选中项；否则按 URL 规则解析后导航（`crates/app/src/editor.rs:37-51,103`）。
+- `⌘Enter`：非 URL 的输入补全为 `.com` 后提交（`crates/app/src/editor.rs:14-29`）。
+
+## 2. URL 判定（对齐 Min `urlParser.js`）
+
+`crates/app/src/suggestions/url.rs`：
+
+- 保留 `view-source:` 等显式 scheme；带 scheme 的 `http(s)` 直接当 URL。
+- 公共后缀（PSL crate）、`localhost`、IPv4/IPv6、带端口的主机视为 URL。
+- 裸 `http://` 仅当域名在 Min 的 HTTPS 升级名单内才升级为 `https://`，其余保持；无 scheme 的域名默认 `http://`，由站点自行重定向。
+- 其余（含空格、未知 TLD）作为搜索词交给当前搜索引擎；空输入得到 `about:blank`（`crates/app/src/suggestions/url.rs:21-45`）。
+- 已知偏差：`view-source:` 的内层解析固定走 DuckDuckGo，用户在设置里选了 Google/Bing/Baidu 时内层仍按 DDG 搜索（`crates/app/src/suggestions/url.rs:24-26`）。
+
+## 3. 建议流水线
+
+顺序固定、按 URL 去重、填满即停（`crates/app/src/search_suggest.rs:46-74`、`crates/app/src/suggestions/mod.rs:50-78`）：
+
+1. 计算器
+2. 历史（FTS5 前缀，bm25）
+3. 书签（LIKE）
+4. 常用站点（仅空查询，按 `visit_count`）
+5. 已打开标签
+6. 内置 bang / 自定义 bang
+7. DuckDuckGo 即时答案卡片（只在 DDG 引擎下）
+8. 远程补全（只在本地结果 ≤3 时）
+9. 搜索行
+
+- 条数：空查询 5 条、非空查询 6 条（`crates/app/src/search_suggest.rs:55`）。
+- 去重键：计算器用 `title`，其它用 `url`；空键与 `about:blank` 直接丢弃（`crates/app/src/suggestions/mod.rs:54-61`）。
+- 评价：历史 FTS 排序为 URL 前缀优先 → bm25 → visit_count → id；LIKE 回退为 URL 前缀 → 标题前缀 → 其它（`crates/storage/src/history.rs:46-80`）。
+
+## 4. 计算器
+
+- 输入长度 3–100 字符才尝试；支持 `+ - * / % ^`、括号、一元负号、`pi`/`e`，`^` 右结合（`crates/app/src/suggestions/calculator.rs:12-162`）。
+- 结果保留 10 位小数后裁零；除零/非有限/尾随字符返回无结果（不弹错误行）。
+- 行内左侧 `=`，右侧 `Click to copy`；点击写剪贴板后变 `Copied!`，点击不导航（`crates/app/src/search_panel.rs:145-167`）。
+
+## 5. Bang
+
+- 内置 7 条：`!w`、`!wiki`、`!gh`、`!npm`、`!crates`、`!yt`、`!mdn`（`crates/app/src/suggestions/bangs.rs:44-80`）。
+- 命令 12 条（任务、书签、历史类），其中 `!task` / `!movetotask` / `!closetask` / `!nametask` / `!bookmark` 接受参数（`crates/app/src/suggestions/bangs.rs:118-220`）。
+- 自定义 bang：短语不以 `!` 开头、无空白、`redirect` 必须含 `%s`，否则静默拒绝（`crates/app/src/suggestions/bangs.rs:247-270`）。存 `meta.custom_bangs`，设置面板只列前 8 条。
+- 使用计数：每次运行/填充 +1；某值 >100 时全表 ×0.8 并丢弃 <2 的条目（`crates/app/src/editor.rs:107-123`）。
+- `!` 补全：输入含空白即停止补全；前缀匹配大小写不敏感；按计数降序；最多 8 条（`crates/app/src/suggestions/bangs.rs:328-387`、`crates/app/src/search_panel.rs:441`）。
+- 不认识的 bang 落回普通 URL/搜索提交（`crates/app/src/suggestions/bangs.rs:419-443`）。
+
+## 6. 搜索引擎与网络
+
+- 可选 DuckDuckGo（默认）、Google、Bing、Baidu；`meta.search_engine` 存 id，非法值回落 DDG（`crates/app/src/search_engine.rs:6-42`、`crates/app/src/shell.rs:127-131`）。
+- 即时答案：仅 DDG；输入 >3 字符、非 URL、非 `!`、非私密标签；180 ms 去抖，代际号丢弃过期响应（`crates/app/src/instant.rs:21-56`）。标题裁到 120 字符、描述 400 字符（`crates/app/src/instant.rs:144-155`）。
+- 远程补全：仅 DDG；非空、非 `!`、非私密；150 ms 去抖；本地结果 ≤3 时补最多 3 行；请求超时 JSON 4 s / 二进制 6 s、响应上限 512 KiB、UA `Min-Next/0.1`（`crates/app/src/remote.rs:21-166`）。
+- 网络直连用 `ureq`，**不读 macOS 系统代理、不带 CEF cookies**（`crates/app/src/remote.rs:73-99`）。
+- 两处注释与实现不一致：`instant.rs` 文件头写 150 ms、代码 180 ms；`suggestions/mod.rs` 头部注释的插件顺序已过期。
+
+## 7. `!history` / `!bookmarks`
+
+- 入口：`⇧⌘H` / `⇧⌘B`、命令面板、菜单；地址栏写入 `!history ` / `!bookmarks ` 前缀（`crates/app/src/search_panel.rs:38-52`）。
+- 行数上限 200（`PLACE_VIEW_LIMIT`），面板最大高 420 px 后可纵向滚动；行 40 px，标题 15 px、URL 13 px，均省略号（`crates/app/src/types.rs:17-19`、`crates/app/src/place_view.rs:180-203`）。
+- 相对日期标题原文：`Just now`、`A few minutes ago`、`In the past hour`、`Today`、`Yesterday`、`In the past week`、`In the past month`、`Longer ago`、`{Month} {Year}`（`crates/app/src/suggestions/places.rs:122-150`）。
+- 书签行最多显示 3 个 `#tag`；历史中已收藏行前置 `★`；悬停出现 `✎`（书签编辑）与 `×`（删除）（`crates/app/src/place_view.rs:64-176`）。
+- 标签过滤：`#tag` 前缀、大小写不敏感、多个标签为 AND（`crates/storage/src/bookmarks.rs:174-197`）。
+- ``#`` 过滤在 SQL 侧完成，避免旧实现只筛最近一页（`crates/storage/src/schema.rs:266-285`）。
+
+## 8. 书签编辑与导入导出
+
+- 编辑器行内展开：`Add tag` 输入框、最多 5 个建议标签、`Save`、`Delete`、`Suggested`（`crates/app/src/bookmarks.rs:116-335`、`crates/app/src/shell.rs:88`）。
+- 导入：`Import…` 选择 Netscape HTML，解析实体、单双引号、`TAGS`；合并标签并刷新列表。导出：`Export…` 写 Netscape HTML（`crates/app/src/bookmark_io.rs:10-46`、`crates/app/src/bookmarks.rs:162-217`）。
+- 导入/导出的成功与失败只有 `tracing` 日志，界面无 toast（`crates/app/src/bookmarks.rs:178-213`）。
+
+## 9. 设置面板
+
+宽 460 px，遮罩 `rgba(0x00000026)`（`crates/app/src/settings.rs:116-128`）：
+
+| 行 | 取值 | 持久化键 |
+| --- | --- | --- |
+| `Record browsing history` | `On` / `Off`，默认 On | `record_history`（仅字面 `false` 关闭） |
+| `Tab dividers` | `On` / `Off`，默认 Off | `show_divider_between_tabs` |
+| `Search engine` | DuckDuckGo / Google / Bing / Baidu | `search_engine` |
+| `On startup` | `Reopen previous task` / `New task, keep old tabs` / `New task, discard old tabs` | `startup_tab_option` |
+| `History entries: {n}` + `Clear History` | 行数 + 清空 | — |
+| `Saved Passwords` + `Manage ({n})` | 打开密码面板 | — |
+| `Custom bangs` | 输入 `!phrase https://example.com/?q=%s`、`Add`、`×` 删除 | `custom_bangs` |
+
+- 底部 `Done` 关闭（`crates/app/src/settings.rs:136-429`）。
+- 设置写入失败只记 `debug!`，界面不提示（`crates/app/src/settings.rs:41-93`）。
+
+## 10. 失败与边界
+
+| 场景 | 行为 | 依据 |
+| --- | --- | --- |
+| 历史/书签查询失败 | 返回空建议，只记 `debug!` | `crates/app/src/suggestions/plugins.rs:26-57` |
+| 远程请求失败/超时 | 静默返回空，不提示 | `crates/app/src/remote.rs:134-137` |
+| 即时答案失败 | 无卡片 | `crates/app/src/instant.rs:106-111` |
+| 无匹配命令 | 面板保持打开 | `crates/app/src/shell.rs:61-67` |
+| 书签标签 JSON 损坏 | 解码为空，下次保存覆盖 | `crates/storage/src/schema.rs:247-249` |
+| 空 tag 过滤 | 只返回“至少有一个标签”的书签 | `crates/storage/src/schema.rs:281` |
+
+## 11. 验收状态（2026-11）
+
+已实测：`example.org` → `http://example.org`；`niagara falls` → DuckDuckGo；Google 搜索 URL 与设置截图；`!history` 多行截断与 420 px 滚动容器；建议面板首行高亮、预览卡、Enter 打开选中项（Mock 截图）。
+
+未验证：滚轮在建议列表中移动、`!bookmarks` 导入/导出的文件面板点击、真实网络下的远程补全延迟。

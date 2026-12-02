@@ -1,0 +1,15 @@
+docs/specs/window-and-tabs.md
+docs/specs/tasks-and-workspace.md
+docs/specs/address-bar-and-search.md
+docs/specs/page-capabilities.md
+docs/specs/data-and-privacy.md
+docs/specs/engine-contract.md
+docs/adr/0001-desktop-stack.md
+docs/adr/0002-sqlite-fts5.md
+docs/adr/0003-one-cef-view-per-tab.md
+docs/adr/0004-shortcut-whitelist.md
+docs/adr/0005-keychain-passwords.md
+docs/adr/0006-single-window.md
+docs/out-of-scope/not-doing.md
+docs/deployment-guide.md
+scripts/verify-m0.sh

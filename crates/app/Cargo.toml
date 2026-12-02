@@ -19,7 +19,7 @@ required-features = ["cef"]
 
 [features]
 # Optional CEF backend (macOS only). Requires the CEF binaries at build time;
-# see docs/DEVELOPMENT.md.
+# see docs/deployment-guide.md.
 cef = ["browser-engine/cef", "dep:raw-window-handle", "dep:objc2-core-foundation"]
 
 [dependencies]

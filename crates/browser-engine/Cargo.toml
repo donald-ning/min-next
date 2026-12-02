@@ -7,7 +7,7 @@ license.workspace = true
 
 [features]
 # Optional CEF backend (macOS only). Building it requires the CEF binaries;
-# set CEF_PATH to a CEF distribution (see docs/DEVELOPMENT.md).
+# set CEF_PATH to a CEF distribution (see docs/deployment-guide.md).
 cef = ["dep:cef", "dep:objc2", "dep:objc2-core-foundation", "dep:tracing"]
 
 [dependencies]

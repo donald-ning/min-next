@@ -3,3 +3,13 @@ build/
 .idea/
 .DS_Store
 __pycache__/
+
+# Secrets and local machine material never enter the repository.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
